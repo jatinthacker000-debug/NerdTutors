@@ -1611,6 +1611,19 @@ export function printMatrixPdf() {
     const grandPct = grandP > 0 ? Math.round((grandE / grandP) * 100) : 0;
     tfoot += `<td class="avg" style="color:${avgColor(grandPct)}">${grandPct}%</td></tr>`;
 
+    // Simple ranking: student name + marks, highest to lowest
+    const ranked = students.map(st => ({
+        name: st.studentName || 'Anonymous Student',
+        total: st.score !== undefined ? Number(st.score) : Number(st.totalScore || 0),
+        max: Number(st.maxMarks) || 40
+    })).sort((x, y) => (y.total - x.total) || x.name.localeCompare(y.name));
+    let rankRows = '';
+    let prevTotal = null, rank = 0;
+    ranked.forEach((r, i) => {
+        if (r.total !== prevTotal) { rank = i + 1; prevTotal = r.total; }
+        rankRows += `<tr><td class="rk">${rank}</td><td class="nm">${escapeHtml(r.name)}</td><td class="mk">${r.total} / ${r.max}</td></tr>`;
+    });
+
     // Shrink text for wide matrices so they still fit a landscape page
     const n = students.length;
     const fontSize = n <= 8 ? 10 : n <= 12 ? 9 : n <= 16 ? 8 : n <= 22 ? 7 : 6;
@@ -1647,6 +1660,15 @@ td.empty { background: #f1f5f9; color: #94a3b8; font-weight: 400; }
 td.avg, th.avg { background: #f8fafc; font-weight: 800; white-space: nowrap; }
 tbody tr:last-child td { border-bottom: 1px solid #cbd5e1; }
 .tot td { background: #f1f5f9; border-top: 2px solid #1e3c72; }
+.rank { margin-top: 14px; break-inside: avoid; page-break-inside: avoid; }
+.rank h2 { font-size: 11pt; color: #1e3c72; margin: 0 0 6px; }
+.rank table { width: auto; min-width: 260px; font-size: 10pt; }
+.rank th { text-align: left; padding: 4px 10px; }
+.rank td { padding: 3px 10px; }
+.rank td.rk { text-align: center; font-weight: 700; color: #475569; width: 40px; }
+.rank td.nm { text-align: left; font-weight: 600; }
+.rank td.mk { text-align: right; font-weight: 800; white-space: nowrap; }
+.rank tbody tr:nth-child(even) td { background: #f8fafc; }
 .foot { margin-top: 6px; font-size: 7pt; color: #94a3b8; text-align: right; }
 </style></head><body>
 <div class="hdr">
@@ -1668,6 +1690,13 @@ tbody tr:last-child td { border-bottom: 1px solid #cbd5e1; }
   <tbody>${tbody}</tbody>
   <tfoot class="tot">${tfoot}</tfoot>
 </table>
+<div class="rank">
+  <h2>Student Ranking (Highest to Lowest)</h2>
+  <table>
+    <thead><tr><th style="text-align:center">#</th><th>Student Name</th><th style="text-align:right">Marks</th></tr></thead>
+    <tbody>${rankRows}</tbody>
+  </table>
+</div>
 <div class="foot">NerdTutors Admin Dashboard</div>
 </body></html>`;
 
