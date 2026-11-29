@@ -1381,7 +1381,7 @@ function setupMatrixDomListeners(appState) {
     // Print button
     const printBtn = document.getElementById('matrixPrintBtn');
     if (printBtn) {
-        printBtn.addEventListener('click', () => window.print());
+        printBtn.addEventListener('click', () => printMatrixPdf());
     }
 
     // Export Matrix CSV
@@ -1507,6 +1507,201 @@ export function exportMatrixCsv() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+}
+
+
+/**
+ * Build a clean, print-optimised report of the matrix (all rows, no scroll
+ * clipping, no sidebar) and open the browser print dialog, where the user can
+ * print it or choose "Save as PDF".
+ */
+export function printMatrixPdf() {
+    const students = matrixState.activeStudents || [];
+    const questions = matrixState.activeQuestions || [];
+    const qIndex = matrixState.questionIndex;
+
+    if (!students.length || !questions.length || !qIndex) {
+        alert("No matrix data to print.");
+        return;
+    }
+
+    const sessionSel = document.getElementById('matrixSessionFilter');
+    const sessionVal = sessionSel?.value || 'all';
+    const activeSession = matrixState.sessions.find(s => s.id === sessionVal);
+    const sessionLabel = sessionSel?.selectedOptions?.[0]?.textContent?.trim() || 'All Test Sessions';
+
+    const filterLabel = (id) => {
+        const el = document.getElementById(id);
+        return el?.selectedOptions?.[0]?.textContent?.trim() || '';
+    };
+    const searchVal = document.getElementById('matrixStudentSearch')?.value?.trim();
+    const filterParts = [
+        filterLabel('matrixClassFilter'),
+        filterLabel('matrixSubjectFilter'),
+        filterLabel('matrixBatchFilter'),
+        filterLabel('matrixQuestionTypeFilter'),
+        searchVal ? `Search: "${searchVal}"` : ''
+    ].filter(Boolean);
+
+    const topics = new Map();
+    questions.forEach(q => {
+        const rec = qIndex.get(q);
+        if (rec) topics.set(q, resolveQuestionTopic(q, rec, activeSession, matrixState.sessions));
+    });
+    const showTopic = [...topics.values()].some(t => t && t !== '-');
+    const topicTh = showTopic ? '<th class="topic">Topic</th>' : '';
+
+    const avgColor = (pct) => pct >= 75 ? '#15803d' : (pct >= 45 ? '#b45309' : '#b91c1c');
+
+    // Header row
+    let thead = `<tr><th class="q">Question</th>${topicTh}`;
+    students.forEach(st => {
+        const total = st.score !== undefined ? Number(st.score) : Number(st.totalScore || 0);
+        const max = Number(st.maxMarks) || 40;
+        thead += `<th><div class="sn">${escapeHtml(st.studentName)}</div><div class="sb">${escapeHtml(st.batch || 'Both')} · ${total}/${max}</div></th>`;
+    });
+    thead += '<th class="avg">Class Avg</th></tr>';
+
+    // Body rows
+    let tbody = '';
+    questions.forEach(qNum => {
+        const qRec = qIndex.get(qNum);
+        if (!qRec) return;
+        const maxM = qRec.maxMarks;
+        const topic = topics.get(qNum);
+        let earned = 0, possible = 0, cells = '';
+
+        students.forEach(st => {
+            const resp = qRec.responses.get(st.id);
+            if (!resp) {
+                cells += '<td class="c empty">-</td>';
+                return;
+            }
+            const score = resp.score;
+            const max = resp.maxMarks || maxM;
+            const pct = max > 0 ? (score / max) * 100 : 0;
+            earned += score;
+            possible += max;
+            let cls = 'white', sym = '✓';
+            if (pct <= 30) { cls = 'red'; sym = score <= 0 ? '✗' : '!'; }
+            else if (pct <= 60) { cls = 'light'; sym = '!'; }
+            cells += `<td class="c ${cls}">${sym} ${score}/${max}</td>`;
+        });
+
+        const avg = possible > 0 ? Math.round((earned / possible) * 100) : 0;
+        tbody += `<tr>
+            <td class="q"><b>${escapeHtml(qNum)}</b> <span class="m">${maxM}M</span></td>
+            ${showTopic ? `<td class="topic">${topic && topic !== '-' ? escapeHtml(topic) : '-'}</td>` : ''}
+            ${cells}
+            <td class="avg" style="color:${avgColor(avg)}">${possible > 0 ? avg + '%' : '-'}</td>
+        </tr>`;
+    });
+
+    // Totals row
+    let grandE = 0, grandP = 0;
+    let tfoot = `<tr><td class="q"><b>TOTAL</b></td>${showTopic ? '<td class="topic">All Topics</td>' : ''}`;
+    students.forEach(st => {
+        const total = st.score !== undefined ? Number(st.score) : Number(st.totalScore || 0);
+        const max = Number(st.maxMarks) || 40;
+        const pct = max > 0 ? Math.round((total / max) * 100) : 0;
+        grandE += total; grandP += max;
+        const col = pct >= 80 ? '#15803d' : (pct < 50 ? '#b91c1c' : '#b45309');
+        tfoot += `<td class="c"><b>${total}/${max}</b><div style="color:${col};font-weight:800">${pct}%</div></td>`;
+    });
+    const grandPct = grandP > 0 ? Math.round((grandE / grandP) * 100) : 0;
+    tfoot += `<td class="avg" style="color:${avgColor(grandPct)}">${grandPct}%</td></tr>`;
+
+    // Shrink text for wide matrices so they still fit a landscape page
+    const n = students.length;
+    const fontSize = n <= 8 ? 10 : n <= 12 ? 9 : n <= 16 ? 8 : n <= 22 ? 7 : 6;
+    const dateStr = new Date().toLocaleString();
+    const title = `Question Matrix - ${sessionLabel}`;
+
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>
+@page { size: A4 landscape; margin: 10mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: Inter, "Segoe UI", Arial, sans-serif; color: #1e293b; margin: 0; font-size: ${fontSize}pt; }
+.hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1e3c72; padding-bottom: 6px; margin-bottom: 8px; }
+.hdr h1 { margin: 0; font-size: 15pt; color: #1e3c72; }
+.hdr .sub { font-size: 9pt; color: #475569; margin-top: 2px; }
+.hdr .meta { text-align: right; font-size: 8pt; color: #64748b; }
+.legend { font-size: 8pt; color: #475569; margin-bottom: 6px; display: flex; gap: 12px; align-items: center; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid #cbd5e1; vertical-align: middle; margin-right: 3px; }
+table { width: 100%; border-collapse: collapse; table-layout: auto; }
+thead { display: table-header-group; }
+tfoot { display: table-row-group; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+th, td { border: 1px solid #cbd5e1; padding: 2px 4px; text-align: center; vertical-align: middle; }
+th { background: #eef2ff; color: #1e293b; font-weight: 700; }
+th .sn { font-weight: 800; }
+th .sb { font-weight: 600; color: #475569; font-size: 0.85em; }
+td.q { text-align: left; white-space: nowrap; background: #f8fafc; }
+td.q .m { background: #e2e8f0; border-radius: 3px; padding: 0 3px; font-size: 0.85em; font-weight: 700; color: #475569; }
+td.topic, th.topic { text-align: left; max-width: 140px; color: #475569; font-size: 0.9em; }
+td.c { white-space: nowrap; font-weight: 700; }
+td.white { background: #ffffff; }
+td.light { background: #fef9c3; color: #854d0e; }
+td.red { background: #fee2e2; color: #b91c1c; }
+td.empty { background: #f1f5f9; color: #94a3b8; font-weight: 400; }
+td.avg, th.avg { background: #f8fafc; font-weight: 800; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 1px solid #cbd5e1; }
+.tot td { background: #f1f5f9; border-top: 2px solid #1e3c72; }
+.foot { margin-top: 6px; font-size: 7pt; color: #94a3b8; text-align: right; }
+</style></head><body>
+<div class="hdr">
+  <div>
+    <h1>NerdTutors · Question-Wise Performance Matrix</h1>
+    <div class="sub"><b>${escapeHtml(sessionLabel)}</b></div>
+    <div class="sub">${escapeHtml(filterParts.join(' · '))}</div>
+  </div>
+  <div class="meta">${n} students · ${questions.length} questions<br>Class average: <b style="color:${avgColor(grandPct)}">${grandPct}%</b><br>Generated ${escapeHtml(dateStr)}</div>
+</div>
+<div class="legend"><b>Legend:</b>
+  <span><i style="background:#fff"></i>&gt; 60%</span>
+  <span><i style="background:#fef9c3;border-color:#fde047"></i>31–60%</span>
+  <span><i style="background:#fee2e2;border-color:#fca5a5"></i>≤ 30%</span>
+  <span><i style="background:#f1f5f9"></i>Not in paper</span>
+</div>
+<table>
+  <thead>${thead}</thead>
+  <tbody>${tbody}</tbody>
+  <tfoot class="tot">${tfoot}</tfoot>
+</table>
+<div class="foot">NerdTutors Admin Dashboard</div>
+</body></html>`;
+
+    // Print through a hidden iframe so popup blockers don't interfere
+    const old = document.getElementById('matrixPrintFrame');
+    if (old) old.remove();
+    const frame = document.createElement('iframe');
+    frame.id = 'matrixPrintFrame';
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(frame);
+
+    const doc = frame.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    // Browsers use the parent document's title as the default PDF filename
+    const prevTitle = document.title;
+    document.title = title.replace(/[\\/:*?"<>|]/g, '-');
+    const restore = () => { document.title = prevTitle; };
+
+    setTimeout(() => {
+        try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+        } finally {
+            setTimeout(restore, 1000);
+        }
+    }, 300);
+}
+
+if (typeof window !== 'undefined') {
+    window.printMatrixPdf = printMatrixPdf;
 }
 
 
