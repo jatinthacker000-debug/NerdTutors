@@ -263,6 +263,144 @@ export function resolveQuestionTopic(qNum, qRecord, activeSession, allSessions =
 }
 
 /**
+ * Apply the matrix filter controls (class, subject, session, batch, search) to all results
+ */
+export function getFilteredMatrixResults() {
+    const classVal = document.getElementById('matrixClassFilter')?.value || 'all';
+    const subjectVal = document.getElementById('matrixSubjectFilter')?.value || 'all';
+    const sessionVal = document.getElementById('matrixSessionFilter')?.value || 'all';
+    const batchVal = document.getElementById('matrixBatchFilter')?.value || 'all';
+    const searchVal = (document.getElementById('matrixStudentSearch')?.value || '').toLowerCase().trim();
+
+    let filteredResults = matrixState.results || [];
+
+    if (classVal !== 'all') {
+        filteredResults = filteredResults.filter(r => r.class === classVal);
+    }
+    if (subjectVal !== 'all') {
+        filteredResults = filteredResults.filter(r => r.subject === subjectVal);
+    }
+    if (sessionVal !== 'all') {
+        filteredResults = filteredResults.filter(r => r.sessionId === sessionVal);
+    }
+    if (batchVal !== 'all') {
+        filteredResults = filteredResults.filter(r => (r.batch || r.targetGroup) === batchVal);
+    }
+    if (searchVal) {
+        filteredResults = filteredResults.filter(r => (r.studentName || '').toLowerCase().includes(searchVal));
+    }
+    return filteredResults;
+}
+
+/**
+ * Keep only the latest attempt per student per session
+ */
+export function dedupeLatestAttempts(results) {
+    const studentMap = new Map();
+    results.forEach(res => {
+        const studentName = res.studentName || 'Anonymous Student';
+        const key = `${studentName}_${res.sessionId || 'nosess'}`;
+        if (!studentMap.has(key)) {
+            studentMap.set(key, res);
+        } else {
+            const existing = studentMap.get(key);
+            const dateExisting = new Date(existing.submittedAt || 0).getTime();
+            const dateNew = new Date(res.submittedAt || 0).getTime();
+            if (dateNew > dateExisting) {
+                studentMap.set(key, res);
+            }
+        }
+    });
+    return Array.from(studentMap.values());
+}
+
+/**
+ * Build qNum -> { qNum, maxMarks, text, responses: Map(resultId -> response) }
+ */
+export function buildQuestionIndex(studentResults) {
+    const questionIndex = new Map();
+
+    studentResults.forEach(studentResult => {
+        const items = studentResult.breakdown || studentResult.results || studentResult.answers || [];
+        if (!Array.isArray(items)) return;
+        items.forEach(qItem => {
+            const rawQ = qItem.questionNumber || qItem.qNum || qItem.number || '';
+            const qNum = normalizeQuestionNumber(rawQ);
+            if (!qNum) return;
+
+            if (!questionIndex.has(qNum)) {
+                questionIndex.set(qNum, {
+                    qNum: qNum,
+                    maxMarks: Number(qItem.maxMarks) || 1,
+                    text: qItem.questionText || qItem.text || '',
+                    responses: new Map()
+                });
+            }
+
+            const qRecord = questionIndex.get(qNum);
+            // Update maxMarks if finite and > 0
+            if (Number(qItem.maxMarks) > 0) {
+                qRecord.maxMarks = Math.max(qRecord.maxMarks, Number(qItem.maxMarks));
+            }
+            if (!qRecord.text && (qItem.questionText || qItem.text)) {
+                qRecord.text = qItem.questionText || qItem.text;
+            }
+
+            qRecord.responses.set(studentResult.id, {
+                studentId: studentResult.id,
+                studentName: studentResult.studentName,
+                sessionName: studentResult.sessionName || 'Exam Session',
+                score: Number(qItem.score) || 0,
+                maxMarks: Number(qItem.maxMarks) || qRecord.maxMarks,
+                feedback: qItem.feedback || 'No remarks provided.',
+                studentAnswerText: qItem.studentAnswerText || qItem.studentAnswer || '(No written text recorded)',
+                improvements: qItem.improvements || []
+            });
+        });
+    });
+    return questionIndex;
+}
+
+/**
+ * Apply the "Question Filter" dropdown mode to a sorted list of question numbers
+ */
+export function applyQuestionTypeFilter(sortedQuestions, questionIndex, mode) {
+    const classAvgBelow = (threshold) => qNum => {
+        const q = questionIndex.get(qNum);
+        if (!q) return false;
+        let earned = 0;
+        let possible = 0;
+        q.responses.forEach(resp => {
+            earned += Number(resp.score) || 0;
+            possible += Number(resp.maxMarks) || q.maxMarks || 1;
+        });
+        return possible > 0 && (earned / possible) < threshold;
+    };
+
+    if (mode === 'weak') return sortedQuestions.filter(classAvgBelow(0.60));
+    if (mode === 'critical') return sortedQuestions.filter(classAvgBelow(0.40));
+    if (mode === 'mcq') return sortedQuestions.filter(qNum => questionIndex.get(qNum)?.maxMarks === 1);
+    if (mode === 'subjective') return sortedQuestions.filter(qNum => questionIndex.get(qNum)?.maxMarks > 1);
+    if (mode === 'mistakes') {
+        // Include question if at least one student scored less than maxMarks
+        return sortedQuestions.filter(qNum => {
+            const q = questionIndex.get(qNum);
+            return q && Array.from(q.responses.values()).some(resp => (Number(resp.score) || 0) < (Number(resp.maxMarks) || q.maxMarks));
+        });
+    }
+    if (mode === 'full') {
+        // Include question only if every student scored full marks
+        return sortedQuestions.filter(qNum => {
+            const q = questionIndex.get(qNum);
+            if (!q) return false;
+            const resps = Array.from(q.responses.values());
+            return resps.length > 0 && resps.every(resp => (Number(resp.score) || 0) >= (Number(resp.maxMarks) || q.maxMarks));
+        });
+    }
+    return sortedQuestions;
+}
+
+/**
  * Master Render Engine for Question Matrix
  */
 export function renderQuestionMatrix(results) {
@@ -285,23 +423,7 @@ export function renderQuestionMatrix(results) {
     const qTypeVal = document.getElementById('matrixQuestionTypeFilter')?.value || 'all';
 
     // 2. Filter Results Dataset
-    let filteredResults = matrixState.results;
-
-    if (classVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.class === classVal);
-    }
-    if (subjectVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.subject === subjectVal);
-    }
-    if (sessionVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.sessionId === sessionVal);
-    }
-    if (batchVal !== 'all') {
-        filteredResults = filteredResults.filter(r => (r.batch || r.targetGroup) === batchVal);
-    }
-    if (searchVal) {
-        filteredResults = filteredResults.filter(r => (r.studentName || '').toLowerCase().includes(searchVal));
-    }
+    const filteredResults = getFilteredMatrixResults();
 
     // 3. Handle Empty State
     if (!filteredResults || filteredResults.length === 0) {
@@ -316,123 +438,18 @@ export function renderQuestionMatrix(results) {
     if (emptyState) emptyState.style.display = 'none';
 
     // 4. Map Unique Students & deduplicate latest attempt per student in session
-    const studentMap = new Map();
-    filteredResults.forEach(res => {
-        const studentName = res.studentName || 'Anonymous Student';
-        const key = `${studentName}_${res.sessionId || 'nosess'}`;
-        if (!studentMap.has(key)) {
-            studentMap.set(key, res);
-        } else {
-            const existing = studentMap.get(key);
-            const dateExisting = new Date(existing.submittedAt || 0).getTime();
-            const dateNew = new Date(res.submittedAt || 0).getTime();
-            if (dateNew > dateExisting) {
-                studentMap.set(key, res);
-            }
-        }
-    });
-
-    const activeStudents = Array.from(studentMap.values());
+    const activeStudents = dedupeLatestAttempts(filteredResults);
     // Sort students alphabetically
     activeStudents.sort((a, b) => (a.studentName || '').localeCompare(b.studentName || ''));
 
     // 5. Extract and Index All Questions Across Student Evaluations
-    const questionIndex = new Map();
-
-    activeStudents.forEach(studentResult => {
-        const items = studentResult.breakdown || studentResult.results || studentResult.answers || [];
-        if (Array.isArray(items)) {
-            items.forEach(qItem => {
-                const rawQ = qItem.questionNumber || qItem.qNum || qItem.number || '';
-                const qNum = normalizeQuestionNumber(rawQ);
-                if (!qNum) return;
-
-                if (!questionIndex.has(qNum)) {
-                    questionIndex.set(qNum, {
-                        qNum: qNum,
-                        maxMarks: Number(qItem.maxMarks) || 1,
-                        text: qItem.questionText || qItem.text || '',
-                        responses: new Map()
-                    });
-                }
-
-                const qRecord = questionIndex.get(qNum);
-                // Update maxMarks if finite and > 0
-                if (Number(qItem.maxMarks) > 0) {
-                    qRecord.maxMarks = Math.max(qRecord.maxMarks, Number(qItem.maxMarks));
-                }
-                if (!qRecord.text && (qItem.questionText || qItem.text)) {
-                    qRecord.text = qItem.questionText || qItem.text;
-                }
-
-                qRecord.responses.set(studentResult.id, {
-                    studentId: studentResult.id,
-                    studentName: studentResult.studentName,
-                    sessionName: studentResult.sessionName || 'Exam Session',
-                    score: Number(qItem.score) || 0,
-                    maxMarks: Number(qItem.maxMarks) || qRecord.maxMarks,
-                    feedback: qItem.feedback || 'No remarks provided.',
-                    studentAnswerText: qItem.studentAnswerText || qItem.studentAnswer || '(No written text recorded)',
-                    improvements: qItem.improvements || []
-                });
-            });
-        }
-    });
+    const questionIndex = buildQuestionIndex(activeStudents);
 
     // 6. Sort Question Numbers Naturally
     let sortedQuestions = Array.from(questionIndex.keys()).sort(naturalQuestionSort);
 
     // Filter questions based on Question Filter mode
-    if (qTypeVal === 'weak') {
-        sortedQuestions = sortedQuestions.filter(qNum => {
-            const q = questionIndex.get(qNum);
-            if (!q) return false;
-            let earned = 0;
-            let possible = 0;
-            q.responses.forEach(resp => {
-                earned += Number(resp.score) || 0;
-                possible += Number(resp.maxMarks) || q.maxMarks || 1;
-            });
-            return possible > 0 && (earned / possible) < 0.60;
-        });
-    } else if (qTypeVal === 'critical') {
-        sortedQuestions = sortedQuestions.filter(qNum => {
-            const q = questionIndex.get(qNum);
-            if (!q) return false;
-            let earned = 0;
-            let possible = 0;
-            q.responses.forEach(resp => {
-                earned += Number(resp.score) || 0;
-                possible += Number(resp.maxMarks) || q.maxMarks || 1;
-            });
-            return possible > 0 && (earned / possible) < 0.40;
-        });
-    } else if (qTypeVal === 'mcq') {
-        sortedQuestions = sortedQuestions.filter(qNum => {
-            const q = questionIndex.get(qNum);
-            return q && q.maxMarks === 1;
-        });
-    } else if (qTypeVal === 'subjective') {
-        sortedQuestions = sortedQuestions.filter(qNum => {
-            const q = questionIndex.get(qNum);
-            return q && q.maxMarks > 1;
-        });
-    } else if (qTypeVal === 'mistakes') {
-        sortedQuestions = sortedQuestions.filter(qNum => {
-            const q = questionIndex.get(qNum);
-            if (!q) return false;
-            // Include question if at least one student scored less than maxMarks
-            return Array.from(q.responses.values()).some(resp => (Number(resp.score) || 0) < (Number(resp.maxMarks) || q.maxMarks));
-        });
-    } else if (qTypeVal === 'full') {
-        sortedQuestions = sortedQuestions.filter(qNum => {
-            const q = questionIndex.get(qNum);
-            if (!q) return false;
-            // Include question only if every student scored full marks
-            const resps = Array.from(q.responses.values());
-            return resps.length > 0 && resps.every(resp => (Number(resp.score) || 0) >= (Number(resp.maxMarks) || q.maxMarks));
-        });
-    }
+    sortedQuestions = applyQuestionTypeFilter(sortedQuestions, questionIndex, qTypeVal);
 
     // Update KPI Cards
     updateMatrixKpis(activeStudents, sortedQuestions, questionIndex);
@@ -1510,26 +1527,344 @@ export function exportMatrixCsv() {
 }
 
 
+// ============================================
+// PDF REPORT (Download / Print PDF button)
+// ============================================
+
+function pdfToTime(v) {
+    if (!v) return 0;
+    if (typeof v.toDate === 'function') return v.toDate().getTime();
+    if (typeof v.seconds === 'number') return v.seconds * 1000;
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) ? t : 0;
+}
+
+function pdfFmtNum(n) {
+    return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+}
+
+function pdfResultTotals(r) {
+    const total = r.score !== undefined ? Number(r.score) : Number(r.totalScore || 0);
+    const max = Number(r.maxMarks) || 40;
+    return { total: Number.isFinite(total) ? total : 0, max };
+}
+
+function pdfCellClass(pct) {
+    if (pct <= 30) return 'red';
+    if (pct <= 60) return 'light';
+    return 'white';
+}
+
+function pdfAvgColor(pct) {
+    return pct >= 75 ? '#15803d' : (pct >= 45 ? '#b45309' : '#b91c1c');
+}
+
+function pdfStudentKey(name) {
+    return String(name || 'Anonymous Student').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function pdfDelta(d) {
+    if (d === null || d === undefined) return '';
+    const r = Math.round(d);
+    if (r > 0) return `<span class="up">▲ +${r}</span>`;
+    if (r < 0) return `<span class="down">▼ ${r}</span>`;
+    return '<span class="flat">= 0</span>';
+}
+
+function pdfDateLabel(t) {
+    return t ? new Date(t).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+}
+
 /**
- * Build a clean, print-optimised report of the matrix (all rows, no scroll
- * clipping, no sidebar) and open the browser print dialog, where the user can
- * print it or choose "Save as PDF".
+ * Group (already de-duplicated) results into exams, oldest first
+ */
+function groupResultsIntoExams(results) {
+    const map = new Map();
+    results.forEach(r => {
+        const id = r.sessionId || 'nosess';
+        if (!map.has(id)) map.set(id, []);
+        map.get(id).push(r);
+    });
+
+    const exams = Array.from(map.entries()).map(([id, examResults]) => {
+        const session = (matrixState.sessions || []).find(s => s.id === id) || null;
+        const subTimes = examResults.map(r => pdfToTime(r.submittedAt || r.createdAt)).filter(Boolean);
+        const date = pdfToTime(session?.createdAt) || (subTimes.length ? Math.min(...subTimes) : 0);
+        const rawName = session?.name || examResults[0]?.sessionName || 'Exam';
+        const setTag = session?.examSet && session.examSet !== 'Standard / All' ? ` - ${session.examSet}` : '';
+
+        // Most common paper max marks
+        const maxCounts = new Map();
+        examResults.forEach(r => {
+            const m = pdfResultTotals(r).max;
+            maxCounts.set(m, (maxCounts.get(m) || 0) + 1);
+        });
+        const max = [...maxCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+
+        return { id, session, results: examResults, date, name: formatExamName(rawName) + setTag, max };
+    });
+
+    exams.sort((a, b) => (a.date - b.date) || a.name.localeCompare(b.name));
+    return exams;
+}
+
+/**
+ * Page 1 for multi-exam reports: students as rows, exams as columns, % and growth
+ */
+function buildProgressSummaryHtml(exams) {
+    // Merge students across exams by normalised name
+    const students = new Map();
+    exams.forEach((exam, ei) => {
+        exam.results.forEach(r => {
+            const key = pdfStudentKey(r.studentName);
+            if (!students.has(key)) students.set(key, { spellings: new Map(), perExam: new Array(exams.length).fill(null) });
+            const st = students.get(key);
+            const nm = String(r.studentName || 'Anonymous Student').trim();
+            st.spellings.set(nm, (st.spellings.get(nm) || 0) + 1);
+            const prev = st.perExam[ei];
+            if (!prev || pdfToTime(r.submittedAt) > pdfToTime(prev.submittedAt)) st.perExam[ei] = r;
+        });
+    });
+
+    const rows = Array.from(students.values()).map(st => {
+        const name = [...st.spellings.entries()].sort((a, b) => b[1] - a[1] || (/[A-Z]/.test(b[0][0]) - /[A-Z]/.test(a[0][0])))[0][0];
+        let prevPct = null;
+        const pcts = [];
+        const cells = st.perExam.map(r => {
+            if (!r) return null;
+            const { total, max } = pdfResultTotals(r);
+            const pct = max > 0 ? (total / max) * 100 : 0;
+            const delta = prevPct === null ? null : pct - prevPct;
+            prevPct = pct;
+            pcts.push(pct);
+            return { total, max, pct, delta };
+        });
+        const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : 0;
+        const growth = pcts.length >= 2 ? pcts[pcts.length - 1] - pcts[0] : null;
+        return { name, cells, avg, growth, attempted: pcts.length };
+    });
+
+    rows.sort((a, b) => (b.avg - a.avg) || a.name.localeCompare(b.name));
+
+    let thead = '<tr><th class="rk">#</th><th class="nm">Student</th>';
+    exams.forEach((ex, i) => {
+        thead += `<th><div class="en">${escapeHtml(ex.name)}</div><div class="ed">${escapeHtml(pdfDateLabel(ex.date) || `Exam ${i + 1}`)} · out of ${pdfFmtNum(ex.max)}</div></th>`;
+    });
+    thead += '<th class="sum">Average</th><th class="sum">Growth<div class="ed">first → last</div></th></tr>';
+
+    let tbody = '';
+    let prevAvg = null, rank = 0;
+    rows.forEach((row, i) => {
+        const roundedAvg = Math.round(row.avg * 10);
+        if (roundedAvg !== prevAvg) { rank = i + 1; prevAvg = roundedAvg; }
+        let tds = '';
+        row.cells.forEach(c => {
+            if (!c) {
+                tds += '<td class="c empty">Absent</td>';
+                return;
+            }
+            tds += `<td class="c ${pdfCellClass(c.pct)}"><div class="mk">${pdfFmtNum(c.total)}/${pdfFmtNum(c.max)}</div><div class="pc">${Math.round(c.pct)}% ${pdfDelta(c.delta)}</div></td>`;
+        });
+        const growthHtml = row.growth === null ? '<span class="flat">—</span>' : pdfDelta(row.growth) + ' pts';
+        tbody += `<tr><td class="rk">${rank}</td><td class="nm">${escapeHtml(row.name)}</td>${tds}
+            <td class="sum" style="color:${pdfAvgColor(row.avg)}">${Math.round(row.avg)}%</td>
+            <td class="sum">${growthHtml}</td></tr>`;
+    });
+
+    // Class average per exam
+    let tfoot = '<tr><td class="rk"></td><td class="nm"><b>Class Average</b></td>';
+    const examAvgs = exams.map((_, ei) => {
+        const p = rows.map(r => r.cells[ei]).filter(Boolean).map(c => c.pct);
+        return p.length ? p.reduce((a, b) => a + b, 0) / p.length : null;
+    });
+    let prevExamAvg = null;
+    examAvgs.forEach((avg, ei) => {
+        const n = rows.filter(r => r.cells[ei]).length;
+        if (avg === null) { tfoot += '<td class="c empty">-</td>'; return; }
+        const delta = prevExamAvg === null ? null : avg - prevExamAvg;
+        prevExamAvg = avg;
+        tfoot += `<td class="c"><div class="mk" style="color:${pdfAvgColor(avg)}">${Math.round(avg)}%</div><div class="pc">${pdfDelta(delta)} <span class="flat">${n} students</span></div></td>`;
+    });
+    const allAvg = rows.length ? rows.reduce((a, r) => a + r.avg, 0) / rows.length : 0;
+    const validExamAvgs = examAvgs.filter(a => a !== null);
+    const classGrowth = validExamAvgs.length >= 2 ? validExamAvgs[validExamAvgs.length - 1] - validExamAvgs[0] : null;
+    tfoot += `<td class="sum" style="color:${pdfAvgColor(allAvg)}">${Math.round(allAvg)}%</td><td class="sum">${classGrowth === null ? '—' : pdfDelta(classGrowth) + ' pts'}</td></tr>`;
+
+    return `<section class="summary">
+  <h2>Student Progress Summary</h2>
+  <p class="note">Each cell shows marks, percentage, and the change (▲/▼ percentage points) from that student's previous test. Students are ranked by their average percentage across the tests they attempted.</p>
+  <table class="sumtbl">
+    <thead>${thead}</thead>
+    <tbody>${tbody}</tbody>
+    <tfoot class="tot">${tfoot}</tfoot>
+  </table>
+</section>`;
+}
+
+/**
+ * One exam: students as rows, questions as columns, with each question's topic above its marks
+ */
+function buildExamDetailHtml(exam, qTypeVal, { pageBreak }) {
+    const qIndex = buildQuestionIndex(exam.results);
+    let questions = Array.from(qIndex.keys()).sort(naturalQuestionSort);
+    questions = applyQuestionTypeFilter(questions, qIndex, qTypeVal);
+
+    const students = exam.results.map(r => ({ r, ...pdfResultTotals(r) }))
+        .sort((a, b) => (b.total - a.total) || String(a.r.studentName).localeCompare(String(b.r.studentName)));
+
+    const nq = questions.length;
+    const fontSize = nq <= 12 ? 9 : nq <= 18 ? 8 : nq <= 26 ? 7 : 6;
+
+    let colgroup = '<col style="width:22px"><col style="width:95px">';
+    questions.forEach(() => { colgroup += '<col>'; });
+    colgroup += '<col style="width:62px">';
+
+    let thead = '<tr><th class="rk">#</th><th class="nm">Student</th>';
+    questions.forEach(q => {
+        const rec = qIndex.get(q);
+        const topic = resolveQuestionTopic(q, rec, exam.session, []);
+        thead += `<th class="qh"><div class="qn">${escapeHtml(q)} <span class="m">${pdfFmtNum(rec.maxMarks)}M</span></div>${topic && topic !== '-' ? `<div class="tp">${escapeHtml(topic)}</div>` : ''}</th>`;
+    });
+    thead += '<th class="sum">Total</th></tr>';
+
+    let tbody = '';
+    let prevTotal = null, rank = 0;
+    students.forEach((st, i) => {
+        if (st.total !== prevTotal) { rank = i + 1; prevTotal = st.total; }
+        let tds = '';
+        questions.forEach(q => {
+            const rec = qIndex.get(q);
+            const resp = rec.responses.get(st.r.id);
+            if (!resp) { tds += '<td class="c empty">-</td>'; return; }
+            const max = resp.maxMarks || rec.maxMarks;
+            const pct = max > 0 ? (resp.score / max) * 100 : 0;
+            const cls = pdfCellClass(pct);
+            const sym = cls === 'red' ? (resp.score <= 0 ? '✗' : '!') : (cls === 'light' ? '!' : '✓');
+            tds += `<td class="c ${cls}">${sym} ${pdfFmtNum(resp.score)}/${pdfFmtNum(max)}</td>`;
+        });
+        const pct = st.max > 0 ? (st.total / st.max) * 100 : 0;
+        tbody += `<tr><td class="rk">${rank}</td><td class="nm">${escapeHtml(st.r.studentName || 'Anonymous Student')}</td>${tds}
+            <td class="sum"><div>${pdfFmtNum(st.total)}/${pdfFmtNum(st.max)}</div><div style="color:${pdfAvgColor(pct)}">${Math.round(pct)}%</div></td></tr>`;
+    });
+
+    let tfoot = '<tr><td class="rk"></td><td class="nm"><b>Class Avg</b></td>';
+    questions.forEach(q => {
+        const rec = qIndex.get(q);
+        let earned = 0, possible = 0;
+        rec.responses.forEach(resp => { earned += resp.score; possible += resp.maxMarks || rec.maxMarks; });
+        const avg = possible > 0 ? Math.round((earned / possible) * 100) : null;
+        tfoot += `<td class="c" style="color:${avg === null ? '#94a3b8' : pdfAvgColor(avg)}">${avg === null ? '-' : avg + '%'}</td>`;
+    });
+    const gE = students.reduce((a, s) => a + s.total, 0);
+    const gP = students.reduce((a, s) => a + s.max, 0);
+    const gPct = gP > 0 ? Math.round((gE / gP) * 100) : 0;
+    tfoot += `<td class="sum" style="color:${pdfAvgColor(gPct)}">${gPct}%</td></tr>`;
+
+    const body = nq
+        ? `<table class="dettbl" style="font-size:${fontSize}pt">
+    <colgroup>${colgroup}</colgroup>
+    <thead>${thead}</thead>
+    <tbody>${tbody}</tbody>
+    <tfoot class="tot">${tfoot}</tfoot>
+  </table>`
+        : '<p class="note">No questions match the selected Question Filter for this test.</p>';
+
+    return `<section class="exam${pageBreak ? ' newpage' : ''}">
+  <h2>${escapeHtml(exam.name)}</h2>
+  <p class="note">${escapeHtml(pdfDateLabel(exam.date))}${exam.date ? ' · ' : ''}Out of ${pdfFmtNum(exam.max)} marks · ${students.length} students · ${nq} questions · class average <b style="color:${pdfAvgColor(gPct)}">${gPct}%</b></p>
+  ${body}
+</section>`;
+}
+
+/**
+ * Simple ranking (name + marks), highest first — used for single-exam reports
+ */
+function buildRankingHtml(exam) {
+    const ranked = exam.results.map(r => ({ name: r.studentName || 'Anonymous Student', ...pdfResultTotals(r) }))
+        .sort((x, y) => (y.total - x.total) || x.name.localeCompare(y.name));
+    let rows = '';
+    let prevTotal = null, rank = 0;
+    ranked.forEach((r, i) => {
+        if (r.total !== prevTotal) { rank = i + 1; prevTotal = r.total; }
+        rows += `<tr><td class="rk">${rank}</td><td class="nm">${escapeHtml(r.name)}</td><td class="mk">${pdfFmtNum(r.total)} / ${pdfFmtNum(r.max)}</td></tr>`;
+    });
+    return `<section class="rank">
+  <h2>Student Ranking (Highest to Lowest)</h2>
+  <table>
+    <thead><tr><th class="rk">#</th><th>Student Name</th><th style="text-align:right">Marks</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+</section>`;
+}
+
+const MATRIX_PDF_CSS = `
+@page { size: A4 landscape; margin: 10mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: Inter, "Segoe UI", Arial, sans-serif; color: #1e293b; margin: 0; font-size: 9pt; }
+.hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1e3c72; padding-bottom: 6px; margin-bottom: 8px; }
+.hdr h1 { margin: 0; font-size: 15pt; color: #1e3c72; }
+.hdr .sub { font-size: 9pt; color: #475569; margin-top: 2px; }
+.hdr .meta { text-align: right; font-size: 8pt; color: #64748b; }
+.legend { font-size: 8pt; color: #475569; margin-bottom: 8px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid #cbd5e1; vertical-align: middle; margin-right: 3px; }
+h2 { font-size: 12pt; color: #1e3c72; margin: 0 0 2px; break-after: avoid; page-break-after: avoid; }
+.rank { break-inside: avoid; page-break-inside: avoid; }
+.note { font-size: 8pt; color: #64748b; margin: 0 0 6px; }
+section { margin-bottom: 14px; }
+section.newpage { break-before: page; page-break-before: always; }
+table { width: 100%; border-collapse: collapse; }
+thead { display: table-header-group; }
+tfoot { display: table-row-group; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+th, td { border: 1px solid #cbd5e1; padding: 3px 4px; text-align: center; vertical-align: middle; }
+th { background: #eef2ff; color: #1e293b; font-weight: 700; }
+td.rk, th.rk { width: 22px; color: #475569; font-weight: 700; }
+td.nm, th.nm { text-align: left; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.c { font-weight: 700; }
+td.white { background: #ffffff; }
+td.light { background: #fef9c3; color: #854d0e; }
+td.red { background: #fee2e2; color: #b91c1c; }
+td.empty { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
+td.sum, th.sum { background: #f8fafc; font-weight: 800; white-space: nowrap; }
+.tot td { background: #f1f5f9; border-top: 2px solid #1e3c72; }
+.up { color: #15803d; font-weight: 800; }
+.down { color: #b91c1c; font-weight: 800; }
+.flat { color: #64748b; font-weight: 600; }
+.sumtbl { font-size: 9pt; }
+.sumtbl th .en { font-weight: 800; }
+.sumtbl th .ed, .sumtbl th.sum .ed { font-weight: 500; color: #475569; font-size: 0.85em; }
+.sumtbl td .mk { font-weight: 800; }
+.sumtbl td .pc { font-size: 0.88em; font-weight: 700; }
+.dettbl { table-layout: fixed; }
+.dettbl td.c { white-space: nowrap; padding: 3px 1px; }
+.dettbl th.qh { vertical-align: top; padding: 3px 2px; }
+.dettbl .qn { font-weight: 800; white-space: nowrap; }
+.dettbl .qn .m { background: #e2e8f0; border-radius: 3px; padding: 0 2px; font-size: 0.85em; color: #475569; }
+.dettbl .tp { font-weight: 500; font-size: 0.82em; line-height: 1.15; color: #475569; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: normal; overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; }
+.rank table { width: auto; min-width: 260px; font-size: 10pt; }
+.rank th { text-align: left; padding: 4px 10px; }
+.rank td { padding: 3px 10px; }
+.rank td.nm { font-weight: 600; }
+.rank td.mk { text-align: right; font-weight: 800; white-space: nowrap; }
+.rank tbody tr:nth-child(even) td { background: #f8fafc; }
+.foot { margin-top: 6px; font-size: 7pt; color: #94a3b8; text-align: right; }
+`;
+
+/**
+ * Build a clean, print-optimised report and open the browser print dialog,
+ * where the user can print it or choose "Save as PDF".
+ * - Several tests in view: progress summary (students x tests, % and growth),
+ *   then one question-detail page per test.
+ * - One test in view: question-detail page + simple ranking.
  */
 export function printMatrixPdf() {
-    const students = matrixState.activeStudents || [];
-    const questions = matrixState.activeQuestions || [];
-    const qIndex = matrixState.questionIndex;
-
-    if (!students.length || !questions.length || !qIndex) {
+    const results = dedupeLatestAttempts(getFilteredMatrixResults());
+    if (!results.length) {
         alert("No matrix data to print.");
         return;
     }
 
-    const sessionSel = document.getElementById('matrixSessionFilter');
-    const sessionVal = sessionSel?.value || 'all';
-    const activeSession = matrixState.sessions.find(s => s.id === sessionVal);
-    const sessionLabel = sessionSel?.selectedOptions?.[0]?.textContent?.trim() || 'All Test Sessions';
-
+    const qTypeVal = document.getElementById('matrixQuestionTypeFilter')?.value || 'all';
     const filterLabel = (id) => {
         const el = document.getElementById(id);
         return el?.selectedOptions?.[0]?.textContent?.trim() || '';
@@ -1543,160 +1878,51 @@ export function printMatrixPdf() {
         searchVal ? `Search: "${searchVal}"` : ''
     ].filter(Boolean);
 
-    const topics = new Map();
-    questions.forEach(q => {
-        const rec = qIndex.get(q);
-        if (rec) topics.set(q, resolveQuestionTopic(q, rec, activeSession, matrixState.sessions));
-    });
-    const showTopic = [...topics.values()].some(t => t && t !== '-');
-    const topicTh = showTopic ? '<th class="topic">Topic</th>' : '';
+    const exams = groupResultsIntoExams(results);
+    const multi = exams.length > 1;
+    const studentCount = new Set(results.map(r => pdfStudentKey(r.studentName))).size;
 
-    const avgColor = (pct) => pct >= 75 ? '#15803d' : (pct >= 45 ? '#b45309' : '#b91c1c');
+    let content = '';
+    let title;
+    let heading;
+    if (multi) {
+        const cls = document.getElementById('matrixClassFilter')?.value;
+        const sub = document.getElementById('matrixSubjectFilter')?.value;
+        const scope = [cls !== 'all' ? cls : '', sub !== 'all' ? sub : ''].filter(Boolean).join(' ');
+        title = `Progress Report${scope ? ' - ' + scope : ''}`;
+        heading = 'Student Progress Report';
+        content += buildProgressSummaryHtml(exams);
+        exams.forEach(ex => { content += buildExamDetailHtml(ex, qTypeVal, { pageBreak: true }); });
+    } else {
+        title = `Question Matrix - ${exams[0].name}`;
+        heading = 'Question-Wise Performance Report';
+        content += buildExamDetailHtml(exams[0], qTypeVal, { pageBreak: false });
+        content += buildRankingHtml(exams[0]);
+    }
 
-    // Header row
-    let thead = `<tr><th class="q">Question</th>${topicTh}`;
-    students.forEach(st => {
-        const total = st.score !== undefined ? Number(st.score) : Number(st.totalScore || 0);
-        const max = Number(st.maxMarks) || 40;
-        thead += `<th><div class="sn">${escapeHtml(st.studentName)}</div><div class="sb">${escapeHtml(st.batch || 'Both')} · ${total}/${max}</div></th>`;
-    });
-    thead += '<th class="avg">Class Avg</th></tr>';
-
-    // Body rows
-    let tbody = '';
-    questions.forEach(qNum => {
-        const qRec = qIndex.get(qNum);
-        if (!qRec) return;
-        const maxM = qRec.maxMarks;
-        const topic = topics.get(qNum);
-        let earned = 0, possible = 0, cells = '';
-
-        students.forEach(st => {
-            const resp = qRec.responses.get(st.id);
-            if (!resp) {
-                cells += '<td class="c empty">-</td>';
-                return;
-            }
-            const score = resp.score;
-            const max = resp.maxMarks || maxM;
-            const pct = max > 0 ? (score / max) * 100 : 0;
-            earned += score;
-            possible += max;
-            let cls = 'white', sym = '✓';
-            if (pct <= 30) { cls = 'red'; sym = score <= 0 ? '✗' : '!'; }
-            else if (pct <= 60) { cls = 'light'; sym = '!'; }
-            cells += `<td class="c ${cls}">${sym} ${score}/${max}</td>`;
-        });
-
-        const avg = possible > 0 ? Math.round((earned / possible) * 100) : 0;
-        tbody += `<tr>
-            <td class="q"><b>${escapeHtml(qNum)}</b> <span class="m">${maxM}M</span></td>
-            ${showTopic ? `<td class="topic">${topic && topic !== '-' ? escapeHtml(topic) : '-'}</td>` : ''}
-            ${cells}
-            <td class="avg" style="color:${avgColor(avg)}">${possible > 0 ? avg + '%' : '-'}</td>
-        </tr>`;
-    });
-
-    // Totals row
-    let grandE = 0, grandP = 0;
-    let tfoot = `<tr><td class="q"><b>TOTAL</b></td>${showTopic ? '<td class="topic">All Topics</td>' : ''}`;
-    students.forEach(st => {
-        const total = st.score !== undefined ? Number(st.score) : Number(st.totalScore || 0);
-        const max = Number(st.maxMarks) || 40;
-        const pct = max > 0 ? Math.round((total / max) * 100) : 0;
-        grandE += total; grandP += max;
-        const col = pct >= 80 ? '#15803d' : (pct < 50 ? '#b91c1c' : '#b45309');
-        tfoot += `<td class="c"><b>${total}/${max}</b><div style="color:${col};font-weight:800">${pct}%</div></td>`;
-    });
-    const grandPct = grandP > 0 ? Math.round((grandE / grandP) * 100) : 0;
-    tfoot += `<td class="avg" style="color:${avgColor(grandPct)}">${grandPct}%</td></tr>`;
-
-    // Simple ranking: student name + marks, highest to lowest
-    const ranked = students.map(st => ({
-        name: st.studentName || 'Anonymous Student',
-        total: st.score !== undefined ? Number(st.score) : Number(st.totalScore || 0),
-        max: Number(st.maxMarks) || 40
-    })).sort((x, y) => (y.total - x.total) || x.name.localeCompare(y.name));
-    let rankRows = '';
-    let prevTotal = null, rank = 0;
-    ranked.forEach((r, i) => {
-        if (r.total !== prevTotal) { rank = i + 1; prevTotal = r.total; }
-        rankRows += `<tr><td class="rk">${rank}</td><td class="nm">${escapeHtml(r.name)}</td><td class="mk">${r.total} / ${r.max}</td></tr>`;
-    });
-
-    // Shrink text for wide matrices so they still fit a landscape page
-    const n = students.length;
-    const fontSize = n <= 8 ? 10 : n <= 12 ? 9 : n <= 16 ? 8 : n <= 22 ? 7 : 6;
     const dateStr = new Date().toLocaleString();
-    const title = `Question Matrix - ${sessionLabel}`;
+    const subLine = multi
+        ? `${exams.length} tests: ${exams.map(e => e.name).join(' → ')}`
+        : exams[0].name;
 
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>
-@page { size: A4 landscape; margin: 10mm; }
-* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { font-family: Inter, "Segoe UI", Arial, sans-serif; color: #1e293b; margin: 0; font-size: ${fontSize}pt; }
-.hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1e3c72; padding-bottom: 6px; margin-bottom: 8px; }
-.hdr h1 { margin: 0; font-size: 15pt; color: #1e3c72; }
-.hdr .sub { font-size: 9pt; color: #475569; margin-top: 2px; }
-.hdr .meta { text-align: right; font-size: 8pt; color: #64748b; }
-.legend { font-size: 8pt; color: #475569; margin-bottom: 6px; display: flex; gap: 12px; align-items: center; }
-.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid #cbd5e1; vertical-align: middle; margin-right: 3px; }
-table { width: 100%; border-collapse: collapse; table-layout: auto; }
-thead { display: table-header-group; }
-tfoot { display: table-row-group; }
-tr { page-break-inside: avoid; break-inside: avoid; }
-th, td { border: 1px solid #cbd5e1; padding: 2px 4px; text-align: center; vertical-align: middle; }
-th { background: #eef2ff; color: #1e293b; font-weight: 700; }
-th .sn { font-weight: 800; }
-th .sb { font-weight: 600; color: #475569; font-size: 0.85em; }
-td.q { text-align: left; white-space: nowrap; background: #f8fafc; }
-td.q .m { background: #e2e8f0; border-radius: 3px; padding: 0 3px; font-size: 0.85em; font-weight: 700; color: #475569; }
-td.topic, th.topic { text-align: left; max-width: 140px; color: #475569; font-size: 0.9em; }
-td.c { white-space: nowrap; font-weight: 700; }
-td.white { background: #ffffff; }
-td.light { background: #fef9c3; color: #854d0e; }
-td.red { background: #fee2e2; color: #b91c1c; }
-td.empty { background: #f1f5f9; color: #94a3b8; font-weight: 400; }
-td.avg, th.avg { background: #f8fafc; font-weight: 800; white-space: nowrap; }
-tbody tr:last-child td { border-bottom: 1px solid #cbd5e1; }
-.tot td { background: #f1f5f9; border-top: 2px solid #1e3c72; }
-.rank { margin-top: 14px; break-inside: avoid; page-break-inside: avoid; }
-.rank h2 { font-size: 11pt; color: #1e3c72; margin: 0 0 6px; }
-.rank table { width: auto; min-width: 260px; font-size: 10pt; }
-.rank th { text-align: left; padding: 4px 10px; }
-.rank td { padding: 3px 10px; }
-.rank td.rk { text-align: center; font-weight: 700; color: #475569; width: 40px; }
-.rank td.nm { text-align: left; font-weight: 600; }
-.rank td.mk { text-align: right; font-weight: 800; white-space: nowrap; }
-.rank tbody tr:nth-child(even) td { background: #f8fafc; }
-.foot { margin-top: 6px; font-size: 7pt; color: #94a3b8; text-align: right; }
-</style></head><body>
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>${MATRIX_PDF_CSS}</style></head><body>
 <div class="hdr">
   <div>
-    <h1>NerdTutors · Question-Wise Performance Matrix</h1>
-    <div class="sub"><b>${escapeHtml(sessionLabel)}</b></div>
+    <h1>NerdTutors · ${escapeHtml(heading)}</h1>
+    <div class="sub"><b>${escapeHtml(subLine)}</b></div>
     <div class="sub">${escapeHtml(filterParts.join(' · '))}</div>
   </div>
-  <div class="meta">${n} students · ${questions.length} questions<br>Class average: <b style="color:${avgColor(grandPct)}">${grandPct}%</b><br>Generated ${escapeHtml(dateStr)}</div>
+  <div class="meta">${studentCount} students · ${exams.length} test${multi ? 's' : ''}<br>Generated ${escapeHtml(dateStr)}</div>
 </div>
 <div class="legend"><b>Legend:</b>
   <span><i style="background:#fff"></i>&gt; 60%</span>
   <span><i style="background:#fef9c3;border-color:#fde047"></i>31–60%</span>
   <span><i style="background:#fee2e2;border-color:#fca5a5"></i>≤ 30%</span>
-  <span><i style="background:#f1f5f9"></i>Not in paper</span>
+  <span><i style="background:#f1f5f9"></i>Absent / not in paper</span>
+  ${multi ? '<span><span class="up">▲</span>/<span class="down">▼</span> change in percentage points vs previous test</span>' : ''}
 </div>
-<table>
-  <thead>${thead}</thead>
-  <tbody>${tbody}</tbody>
-  <tfoot class="tot">${tfoot}</tfoot>
-</table>
-<div class="rank">
-  <h2>Student Ranking (Highest to Lowest)</h2>
-  <table>
-    <thead><tr><th style="text-align:center">#</th><th>Student Name</th><th style="text-align:right">Marks</th></tr></thead>
-    <tbody>${rankRows}</tbody>
-  </table>
-</div>
+${content}
 <div class="foot">NerdTutors Admin Dashboard</div>
 </body></html>`;
 
