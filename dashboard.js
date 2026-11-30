@@ -15,7 +15,8 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=265';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=266';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
 // Robust HTML escaping
@@ -154,7 +155,8 @@ async function loadTestResults() {
                 ...data,
                 percentage: pct || '0%',
                 totalScore: totScore || '0/0',
-                submittedAt: dateObj?.toDate?.() || dateObj?.toDate || new Date()
+                submittedAt: dateObj?.toDate?.() || dateObj?.toDate || new Date(),
+                _noDate: !dateObj
             });
         });
 
@@ -175,6 +177,8 @@ async function loadTestResults() {
 
         // Update Question Performance Matrix
         renderQuestionMatrix(appState.testResults);
+
+        if (currentPage === 'analytics') initAnalyticsCharts();
 
         // Update Student Progress Chart with real data
         loadRealDataIntoProgressChart(appState.testResults);
@@ -279,10 +283,7 @@ function initCharts() {
 
     const scoreCanvas = document.getElementById('scoreDistributionChart');
 
-    if (!scoreCanvas) {
-        console.warn('Chart canvas not found');
-        return;
-    }
+    if (!scoreCanvas) return;
 
     // Score Distribution Chart
     const scoreCtx = scoreCanvas.getContext('2d');
@@ -1512,11 +1513,6 @@ function updateAnalyticsSessionDropdown() {
 
     sessionFilter.innerHTML = html;
 
-    // Optimization: When a specific subject or class is chosen, auto-select the latest test session
-    // to eliminate manual test selection bottlenecks
-    if ((subjectVal !== 'all' || classVal !== 'all') && filtered.length > 0) {
-        sessionFilter.value = filtered[0].id;
-    }
 }
 
 function syncAnalyticsSubjectFilter() {
@@ -1558,297 +1554,13 @@ function syncAnalyticsSubjectFilter() {
 }
 
 
-// ==================== INITIALIZE ANALYTICS CHARTS ====================
+// ==================== ANALYTICS PAGE ====================
 function initAnalyticsCharts() {
     if (typeof Chart === 'undefined') {
         console.warn('Chart.js not loaded, skipping analytics');
         return;
     }
-
-    // 1. Get filter values
-    const classVal = document.getElementById('analyticsClassFilter')?.value || 'all';
-    const subjectVal = document.getElementById('analyticsSubjectFilter')?.value || 'all';
-    const sessionVal = document.getElementById('analyticsSessionFilter')?.value || 'all';
-
-    // 2. Filter testResults dataset
-    let filteredResults = appState.testResults;
-
-    if (classVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.class === classVal);
-    }
-    if (subjectVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.subject === subjectVal);
-    }
-    if (sessionVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.sessionId === sessionVal);
-    }
-
-    // 3. Render Student Performance Bar Chart
-    const perfCanvas = document.getElementById('studentPerformanceChart');
-    if (perfCanvas) {
-        if (appState.charts.studentPerformance) {
-            appState.charts.studentPerformance.destroy();
-        }
-
-        // Group latest percentage or score per student in this filtered set
-        const studentMap = {};
-        filteredResults.forEach(r => {
-            const sName = r.studentName || 'Anonymous';
-            const percentage = parseFloat(r.percentage) || 0;
-            const score = parseFloat(r.score) || 0;
-            const maxMarks = parseFloat(r.maxMarks) || 100;
-
-            // Keep the latest score of each student
-            if (!studentMap[sName] || studentMap[sName].percentage < percentage) {
-                studentMap[sName] = { score, maxMarks, percentage };
-            }
-        });
-
-        const labels = Object.keys(studentMap);
-        const dataValues = labels.map(label => {
-            return appState.chartMetric === 'percentage'
-                ? studentMap[label].percentage
-                : studentMap[label].score;
-        });
-
-        const backgroundColors = labels.map(() => '#4f46e5'); // Sleek indigo
-
-        appState.charts.studentPerformance = new Chart(perfCanvas.getContext('2d'), {
-            type: 'bar',
-            data: {
-                labels: labels,
-                datasets: [{
-                    label: appState.chartMetric === 'percentage' ? 'Score Percentage (%)' : 'Marks Obtained',
-                    data: dataValues,
-                    backgroundColor: backgroundColors,
-                    borderRadius: 6,
-                    maxBarThickness: 45
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: true, position: 'top' },
-                    tooltip: {
-                        callbacks: {
-                            label: function (context) {
-                                const name = context.label;
-                                const val = context.parsed.y;
-                                if (appState.chartMetric === 'percentage') {
-                                    return `${name}: ${val}%`;
-                                } else {
-                                    const studentData = studentMap[name];
-                                    return `${name}: ${val} / ${studentData.maxMarks} Marks`;
-                                }
-                            }
-                        }
-                    }
-                },
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        max: appState.chartMetric === 'percentage' ? 100 : undefined,
-                        ticks: {
-                            callback: function (value) {
-                                return appState.chartMetric === 'percentage' ? value + '%' : value;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    // 4. Update Score Distribution Doughnut Chart (Aligned to 3-tier board mastery)
-    const scoreCanvas = document.getElementById('scoreDistributionChart');
-    if (scoreCanvas) {
-        if (appState.charts.scoreDistribution) {
-            appState.charts.scoreDistribution.destroy();
-        }
-
-        const strong = filteredResults.filter(r => parseFloat(r.percentage) > 90).length;
-        const improving = filteredResults.filter(r => {
-            const p = parseFloat(r.percentage);
-            return p >= 60 && p <= 90;
-        }).length;
-        const critical = filteredResults.filter(r => parseFloat(r.percentage) < 60).length;
-
-        appState.charts.scoreDistribution = new Chart(scoreCanvas.getContext('2d'), {
-            type: 'doughnut',
-            data: {
-                labels: ['Strong / Mastered (>90%)', 'Need Improvement (60%–90%)', 'Critical (<60%)'],
-                datasets: [{
-                    data: [strong, improving, critical],
-                    backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
-                    borderWidth: 0
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { position: 'bottom' } }
-            }
-        });
-    }
-
-    // 5. Update Tests Per Day Chart
-    const testsCanvas = document.getElementById('testsPerDayChart');
-    if (testsCanvas) {
-        if (appState.charts.testsPerDay) {
-            appState.charts.testsPerDay.destroy();
-        }
-
-        const days = [];
-        const counts = [];
-        for (let i = 6; i >= 0; i--) {
-            const date = new Date();
-            date.setDate(date.getDate() - i);
-            date.setHours(0, 0, 0, 0);
-            days.push(date.toLocaleDateString('en-US', { weekday: 'short' }));
-
-            const count = filteredResults.filter(r => {
-                const testDate = new Date(r.submittedAt);
-                testDate.setHours(0, 0, 0, 0);
-                return testDate.getTime() === date.getTime();
-            }).length;
-            counts.push(count);
-        }
-
-        appState.charts.testsPerDay = new Chart(testsCanvas.getContext('2d'), {
-            type: 'bar',
-            data: {
-                labels: days,
-                datasets: [{
-                    label: 'Tests Taken',
-                    data: counts,
-                    backgroundColor: '#6366f1',
-                    borderRadius: 4
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    y: { beginAtZero: true, ticks: { stepSize: 1 } }
-                }
-            }
-        });
-    }
-
-    // 6. Update Performance Type Breakdown Table
-    renderTypeBreakdownWithFiltered(filteredResults);
-
-    // 7. Update Leaderboard and Detailed Data Table
-    renderLeaderboardAndDetailedTable(filteredResults);
-}
-
-// ==================== RENDER TYPE BREAKDOWN ====================
-function renderTypeBreakdownWithFiltered(filteredResults) {
-    const tbody = elements.typeBreakdownBody;
-    if (!tbody) return;
-
-    tbody.innerHTML = '';
-
-    const mcqResults = filteredResults.filter(r => r.testType === 'mcq');
-    const ocrResults = filteredResults.filter(r => r.testType === 'ocr');
-    const textResults = filteredResults.filter(r => r.testType !== 'mcq' && r.testType !== 'ocr');
-
-    const calcStats = (results) => {
-        if (results.length === 0) return { count: 0, avg: 0, high: 0, low: 0 };
-        const scores = results.map(r => parseFloat(r.percentage) || 0);
-        return {
-            count: results.length,
-            avg: (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1),
-            high: Math.max(...scores).toFixed(0),
-            low: Math.min(...scores).toFixed(0)
-        };
-    };
-
-    const mcqStats = calcStats(mcqResults);
-    const textStats = calcStats(textResults);
-    const ocrStats = calcStats(ocrResults);
-
-    tbody.innerHTML = `
-        <tr>
-            <td><span class="type-badge mcq">MCQ</span></td>
-            <td>${mcqStats.count}</td>
-            <td>${mcqStats.avg}%</td>
-            <td>${mcqStats.high}%</td>
-            <td>${mcqStats.low}%</td>
-        </tr>
-        <tr>
-            <td><span class="type-badge text">TEXT</span></td>
-            <td>${textStats.count}</td>
-            <td>${textStats.avg}%</td>
-            <td>${textStats.high}%</td>
-            <td>${textStats.low}%</td>
-        </tr>
-        <tr>
-            <td><span class="type-badge" style="background:#e8f5e9;color:#2e7d32;">OCR</span></td>
-            <td>${ocrStats.count}</td>
-            <td>${ocrStats.avg}%</td>
-            <td>${ocrStats.high}%</td>
-            <td>${ocrStats.low}%</td>
-        </tr>
-    `;
-}
-
-// ==================== RENDER LEADERBOARD & DETAILED TABLE ====================
-function renderLeaderboardAndDetailedTable(filteredResults) {
-    const leaderboardBody = document.getElementById('leaderboardBody');
-    const detailedBody = document.getElementById('detailedResultsBody');
-    if (!leaderboardBody || !detailedBody) return;
-
-    // 1. Leaderboard (Top 5 based on max percentage)
-    const studentMap = {};
-    filteredResults.forEach(r => {
-        const name = r.studentName || 'Anonymous';
-        const pct = parseFloat(r.percentage) || 0;
-        if (!studentMap[name] || studentMap[name] < pct) {
-            studentMap[name] = pct;
-        }
-    });
-
-    const sortedStudents = Object.entries(studentMap).sort((a, b) => b[1] - a[1]).slice(0, 5);
-
-    leaderboardBody.innerHTML = sortedStudents.length === 0
-        ? '<tr><td colspan="3" style="text-align:center;">No data available</td></tr>'
-        : sortedStudents.map((s, index) => {
-            let medal = '';
-            if (index === 0) medal = '🥇 ';
-            else if (index === 1) medal = '🥈 ';
-            else if (index === 2) medal = '🥉 ';
-            return `
-                <tr>
-                    <td><strong>${index + 1}</strong></td>
-                    <td class="student-name">${medal}${escapeHtml(s[0])}</td>
-                    <td><span class="score-badge score-high">${escapeHtml(s[1])}%</span></td>
-                </tr>
-            `;
-        }).join('');
-
-    // 2. Detailed Data Table (Sorted by Date Desc)
-    const sortedDetails = [...filteredResults].sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
-
-    detailedBody.innerHTML = sortedDetails.length === 0
-        ? '<tr><td colspan="7" style="text-align:center;">No data available</td></tr>'
-        : sortedDetails.map(r => {
-            const date = new Date(r.submittedAt);
-            const dateStr = date.toLocaleDateString();
-            return `
-                <tr>
-                    <td class="student-name">${escapeHtml(r.studentName || 'Anonymous')}</td>
-                    <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(r.batch || r.targetGroup || 'Both')}</span></td>
-                    <td>${escapeHtml(r.class || '-')}</td>
-                    <td>${escapeHtml(r.subject || '-')}</td>
-                    <td>${escapeHtml(r.totalScore || '0/0')}</td>
-                    <td>${escapeHtml(r.percentage || '0%')}</td>
-                    <td>${dateStr}</td>
-                </tr>
-            `;
-        }).join('');
+    renderAnalyticsPage({ results: appState.testResults, sessions: analyticsSessions });
 }
 
 // ==================== SETUP EXPORT BUTTONS ====================
@@ -2098,12 +1810,7 @@ function setupEventListeners() {
     if (elements.analyticsSessionFilter) {
         elements.analyticsSessionFilter.addEventListener('change', initAnalyticsCharts);
     }
-    if (elements.btnToggleChartMetric) {
-        elements.btnToggleChartMetric.addEventListener('click', () => {
-            appState.chartMetric = appState.chartMetric === 'percentage' ? 'score' : 'percentage';
-            initAnalyticsCharts();
-        });
-    }
+    document.getElementById('analyticsBatchFilter')?.addEventListener('change', initAnalyticsCharts);
 
     // Modal close button
     elements.closeModal.addEventListener('click', () => {

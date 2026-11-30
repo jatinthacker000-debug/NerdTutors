@@ -324,95 +324,152 @@
                                 <option value="all">All Test Sessions</option>
                             </select>
                         </div>
+                        <div style="flex: 1; min-width: 150px;">
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem; text-align: left;">Filter Batch</label>
+                            <select class="filter-select" id="analyticsBatchFilter" style="width: 100%; margin: 0; padding: 0.5rem; border-radius: 6px; border: 1px solid #cbd5e0;">
+                                <option value="all">All Batches</option>
+                                <option value="Both">Both (Shared)</option>
+                                <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
+                                <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
+                                <option value="Others">Others</option>
+                            </select>
+                        </div>
                     </div>
+
+                    <!-- KPI strip -->
+                    <div class="ai-kpis" id="aiKpis"></div>
 
                     <!-- Student Comparison Chart Card -->
-                    <div class="content-box" style="margin-bottom: 1.5rem; padding: 1.5rem; background: white; border-radius: 12px; border: 1px solid #edf2f7; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
-                            <h4 style="margin: 0; color: #2d3748; font-family: 'Poppins', sans-serif;">📊 Student Marks Comparison</h4>
-                            <div style="display: flex; gap: 0.5rem;">
-                                <button class="btn" id="btnToggleChartMetric" style="background: #edf2f7; color: #4a5568; border: 1px solid #cbd5e0; padding: 0.35rem 0.75rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; border-radius: 6px;">
-                                    Toggle Score / Percentage
-                                </button>
+                    <div class="ai-card">
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.5rem;">
+                            <div>
+                                <h4>📊 Student Marks Comparison</h4>
+                                <p class="ai-desc" id="aiStudentChartNote"></p>
                             </div>
+                            <button class="btn" id="btnToggleChartMetric" style="background: #edf2f7; color: #4a5568; border: 1px solid #cbd5e0; padding: 0.35rem 0.75rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; border-radius: 6px;">
+                                Switch view
+                            </button>
                         </div>
+                        <div id="aiStudentChartEmpty"></div>
                         <div class="chart-wrapper" style="height: 350px; position: relative;">
-                            <canvas id="studentPerformanceChart"></canvas>
+                            <canvas id="aiStudentChart"></canvas>
                         </div>
                     </div>
 
-                    <!-- Analytics Stats -->
-                    <div class="analytics-stats" id="analyticsStats">
-                        <div class="analytics-card">
-                            <h4>📊 Score Distribution</h4>
-                            <div class="chart-wrapper" style="height: 250px;">
-                                <canvas id="scoreDistributionChart"></canvas>
+                    <!-- Trend + Batch -->
+                    <div class="ai-grid2">
+                        <div class="ai-card">
+                            <h4>📈 Class Average Trend</h4>
+                            <p class="ai-desc">Class average % for each test, oldest to newest (one line per subject).</p>
+                            <div id="aiTrendEmpty"></div>
+                            <div class="chart-wrapper" style="height: 280px; position: relative;">
+                                <canvas id="aiTrendChart"></canvas>
                             </div>
                         </div>
+                        <div class="ai-card">
+                            <h4>🏫 Batch Comparison</h4>
+                            <p class="ai-desc">Average % per batch for each test.</p>
+                            <div id="aiBatchEmpty"></div>
+                            <div class="chart-wrapper" style="height: 280px; position: relative;">
+                                <canvas id="aiBatchChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
 
-                        <div class="analytics-card">
-                            <h4>📅 Tests Per Day (Last 7 Days)</h4>
-                            <div class="chart-wrapper" style="height: 250px;">
-                                <canvas id="testsPerDayChart"></canvas>
+                    <!-- Needs attention -->
+                    <div class="ai-card">
+                        <h4>🚩 Students Who Need Attention <span class="ai-count-pill" id="aiAttentionCount"></span></h4>
+                        <p class="ai-desc">Dropped 10+ points since their previous test, below 40% in their last 2 tests, 30% or less in their latest test, or missed a test.</p>
+                        <div id="aiAttention"></div>
+                    </div>
+
+                    <!-- Student growth -->
+                    <div class="ai-card">
+                        <h4>📶 Student Growth Across Tests</h4>
+                        <p class="ai-desc">% in each test with the change from the previous test (▲/▼ percentage points). Click a column heading to sort.</p>
+                        <div id="aiGrowth"></div>
+                    </div>
+
+                    <!-- Weak topics + distribution -->
+                    <div class="ai-grid2">
+                        <div class="ai-card">
+                            <h4>🧩 Weakest Topics</h4>
+                            <p class="ai-desc">Lowest class average by topic across the tests in view (each test uses its own topics).</p>
+                            <div id="aiTopics"></div>
+                        </div>
+                        <div class="ai-card">
+                            <h4>🎯 Score Distribution</h4>
+                            <p class="ai-desc">Latest attempt per student per test, using the same colour bands as the Question Matrix.</p>
+                            <div class="chart-wrapper" style="height: 260px; position: relative;">
+                                <canvas id="aiDistributionChart"></canvas>
                             </div>
                         </div>
+                    </div>
+
+                    <!-- Submissions per test -->
+                    <div class="ai-card">
+                        <h4>📝 Submissions per Test</h4>
+                        <p class="ai-desc">How many students took each test, newest first, and who was absent.</p>
+                        <div id="aiSubmissions"></div>
                     </div>
 
                     <!-- Category Breakdown -->
-                    <div class="analytics-table">
+                    <div class="ai-card">
                         <h4>📚 Performance by Test Type</h4>
                         <table class="data-table">
                             <thead>
                                 <tr>
                                     <th>Test Type</th>
-                                    <th>Total Tests</th>
+                                    <th>Submissions</th>
                                     <th>Avg Score</th>
                                     <th>Highest Score</th>
                                     <th>Lowest Score</th>
                                 </tr>
                             </thead>
-                            <tbody id="typeBreakdownBody">
-                                <!-- Type breakdown will be populated here -->
-                            </tbody>
+                            <tbody id="typeBreakdownBody"></tbody>
                         </table>
                     </div>
 
                     <!-- Top Performers Leaderboard -->
-                    <div class="analytics-table" style="margin-top: 2rem;">
-                        <h4>🏆 Top 5 Performers Leaderboard</h4>
+                    <div class="ai-card">
+                        <h4>🏆 Top 10 Performers</h4>
+                        <p class="ai-desc">Ranked by average % across the tests each student took in view.</p>
                         <table class="data-table">
                             <thead>
                                 <tr>
                                     <th>Rank</th>
                                     <th>Student Name</th>
-                                    <th>Highest Percentage</th>
+                                    <th>Average %</th>
+                                    <th>Tests</th>
+                                    <th>Best %</th>
                                 </tr>
                             </thead>
-                            <tbody id="leaderboardBody">
-                                <!-- Leaderboard will be populated here -->
-                            </tbody>
+                            <tbody id="leaderboardBody"></tbody>
                         </table>
                     </div>
 
                     <!-- Detailed Results Table -->
-                    <div class="analytics-table" style="margin-top: 2rem;">
+                    <div class="ai-card">
                         <h4>📋 Detailed Results Data</h4>
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Student Name</th>
-                                    <th>Batch</th>
-                                    <th>Class</th>
-                                    <th>Subject</th>
-                                    <th>Score</th>
-                                    <th>Percentage</th>
-                                    <th>Date</th>
-                                </tr>
-                            </thead>
-                            <tbody id="detailedResultsBody">
-                                <!-- Detailed results will be populated here -->
-                            </tbody>
-                        </table>
+                        <p class="ai-desc">Every submission in view. Click a column heading to sort. Faded rows are older attempts that were re-submitted.</p>
+                        <div class="ai-scroll">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th class="ai-sortable" data-detail-sort="name">Student Name</th>
+                                        <th class="ai-sortable" data-detail-sort="batch">Batch</th>
+                                        <th class="ai-sortable" data-detail-sort="cls">Class</th>
+                                        <th class="ai-sortable" data-detail-sort="subject">Subject</th>
+                                        <th class="ai-sortable" data-detail-sort="test">Test</th>
+                                        <th class="ai-sortable" data-detail-sort="score">Score</th>
+                                        <th class="ai-sortable" data-detail-sort="pct">Percentage</th>
+                                        <th class="ai-sortable" data-detail-sort="date">Date</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="detailedResultsBody"></tbody>
+                            </table>
+                        </div>
+                        <div class="ai-more" id="aiDetailMore"></div>
                     </div>
                 </div>
             </div>
@@ -883,7 +940,7 @@
     </div>
 
     <!-- ==================== FIREBASE & APP SCRIPTS ==================== -->
-    <script type="module" src="dashboard.js?v=269"></script>
+    <script type="module" src="dashboard.js?v=270"></script>
 </body>
 
 </html>
