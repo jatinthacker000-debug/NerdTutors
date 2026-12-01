@@ -15,7 +15,7 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=267';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=268';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 

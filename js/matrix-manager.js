@@ -7,6 +7,8 @@ import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
 // ============================================
 
 const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+import { getQuestionTopic } from './report-card/report-builder.js?v=2';
+
 export function escapeHtml(str) {
     if (!str && str !== 0) return '';
     return String(str).replace(/[&<>"']/g, c => HTML_ESCAPE_MAP[c]);
@@ -215,6 +217,13 @@ export function resolveQuestionTopic(qNum, qRecord, activeSession, allSessions =
     // 1. Direct on question record
     if (qRecord && qRecord.topic) return qRecord.topic;
 
+    // 2. Marking-scheme mapping first, then the AI topic map (using its subtopic when the AI
+    //    put every question under one broad heading). Shared with the report cards.
+    if (activeSession) {
+        const resolved = getQuestionTopic(qNum, activeSession);
+        if (resolved && resolved.topic) return resolved.topic;
+    }
+
     // 2. Lookup helper in a topicMap
     const checkTopicMap = (tMap) => {
         if (!tMap || typeof tMap !== 'object') return null;
@@ -252,6 +261,8 @@ export function resolveQuestionTopic(qNum, qRecord, activeSession, allSessions =
     if (Array.isArray(allSessions)) {
         for (const sess of allSessions) {
             if (sess && sess.topicMap) {
+                const resolved = getQuestionTopic(qNum, sess);
+                if (resolved && resolved.topic) return resolved.topic;
                 const found = checkTopicMap(sess.topicMap);
                 if (found) return found;
             }
@@ -807,6 +818,10 @@ function renderTopicAnalysis(activeSession, questionIndex, sortedQuestions) {
         }
         if (!tInfo) {
             tInfo = { chapter: activeSession.subject || 'Syllabus', topic: `Question ${qNum}`, subtopic: '' };
+        }
+        const resolvedTopic = getQuestionTopic(qNum, activeSession);
+        if (resolvedTopic && resolvedTopic.topic) {
+            tInfo = { ...tInfo, topic: resolvedTopic.topic, subtopic: resolvedTopic.subtopic || '' , chapter: tInfo.chapter || resolvedTopic.chapter };
         }
 
         let qEarned = 0;

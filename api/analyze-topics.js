@@ -72,8 +72,11 @@ For EVERY individual question and leaf-level sub-part (e.g. Q1, Q2(a), Q2(b), Q5
 2. CANONICAL LEAF-LEVEL NUMBERING: Use canonical numbering matching the paper (e.g. "Q1", "Q2(a)", "Q2(b)", "Q10"). Never output composite parent questions like "Q2" if sub-parts (a) and (b) exist!
 3. STRICT NCERT CURRICULUM MAPPING:
    - "chapter": The exact NCERT textbook chapter name. NEVER output broad subject names like "Economics", "Business Studies", or "General". Provide the actual chapter title (e.g. "Marketing", "Principles of Management", "Financial Markets", "Money and Banking", "Government Budget and the Economy", "Accounting for Partnership").
-   - "topic": The core CBSE topic or mechanism tested (e.g. "Taylor's Scientific Principles", "Difference between Marketing and Selling", "Expenditure Method of GDP").
-   - "subtopic": Specific nuance or concept tested (e.g. "Mental Revolution", "Place Mix", "Net Factor Income from Abroad").
+   - "topic": The specific NCERT sub-section / sub-heading INSIDE the chapter that the question tests (e.g. "Taylor's Scientific Principles", "Difference between Marketing and Selling", "Expenditure Method of GDP", "Silk Routes Link the World", "Food Travels: Spaghetti and Potatoes", "Conquest, Disease and Trade").
+     * "topic" must be NARROWER than the chapter. Never repeat the chapter name or a broad section heading that covers most of the paper (e.g. do NOT give every question "The Pre-modern World").
+     * Short chapters and single-chapter tests still have several sub-sections: questions about different content MUST get different topics. Only questions testing the same sub-section share a topic.
+     * If the marking scheme already maps questions to topics (e.g. "Topic: ..." lines or a question-to-topic list), use exactly those topic names.
+   - "subtopic": Specific nuance or concept tested (e.g. "Mental Revolution", "Place Mix", "Net Factor Income from Abroad", "Spread of smallpox in America").
    - "type": "MCQ" | "Numerical" | "Case Study" | "Theory" | "Assertion-Reason"
    - "cognitiveSkill": "Remembering" | "Understanding" | "Applying" | "Analysing" | "Evaluating"
 
@@ -171,6 +174,27 @@ Return STRICT JSON ONLY in this format:
                 }
             }
             parsed.topicMap = canonicalMap;
+
+            // Safety net (no extra model call): if the model still put (almost) every question under
+            // one broad heading but gave specific subtopics, promote the subtopic to topic.
+            const leafQs = new Map();
+            for (const [k, v] of Object.entries(canonicalMap)) {
+                const m = String(k).match(/^Q(\d+)/i);
+                if (m && v && typeof v === 'object' && !leafQs.has(m[1])) leafQs.set(m[1], v);
+            }
+            const vals = Array.from(leafQs.values());
+            const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+            const topicSet = new Set(vals.map(v => norm(v.topic)).filter(Boolean));
+            const subSet = new Set(vals.map(v => norm(v.subtopic)).filter(Boolean));
+            if (vals.length >= 4 && subSet.size > topicSet.size && topicSet.size <= Math.max(1, Math.ceil(vals.length / 5))) {
+                const seen = new Set();
+                for (const v of Object.values(canonicalMap)) {
+                    if (!v || typeof v !== 'object' || seen.has(v) || !v.subtopic) continue;
+                    seen.add(v);
+                    v.section = v.topic;
+                    v.topic = v.subtopic;
+                }
+            }
         }
 
         return res.status(200).json({

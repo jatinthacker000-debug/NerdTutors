@@ -435,14 +435,86 @@ export function parseSchemeTopicMap(schemeText) {
     return map;
 }
 
+const normTopicStr = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * True when the AI topic analysis put (almost) every question under the same broad heading
+ * (e.g. all "The Pre-modern World" on a short chapter) while its subtopics are more specific.
+ * Then the subtopic is the useful topic for analysis.
+ */
+export function isTopicMapCollapsed(topicMap) {
+    if (!topicMap || typeof topicMap !== 'object') return false;
+    const byQ = new Map();
+    Object.entries(topicMap).forEach(([k, v]) => {
+        const q = normQ(k);
+        if (!/^Q\d+/.test(q) || !v || typeof v !== 'object') return;
+        if (!byQ.has(q)) byQ.set(q, v);
+    });
+    const entries = Array.from(byQ.values());
+    const n = entries.length;
+    if (n < 4) return false;
+    const topics = new Set(entries.map(v => normTopicStr(v.topic)).filter(Boolean));
+    const subs = new Set(entries.map(v => normTopicStr(v.subtopic)).filter(Boolean));
+    const chapters = new Set(entries.map(v => normTopicStr(v.chapter)).filter(Boolean));
+    const topicIsChapter = topics.size === 1 && chapters.size === 1 && [...topics][0] === [...chapters][0];
+    return subs.size > topics.size && (topics.size <= Math.max(1, Math.ceil(n / 5)) || topicIsChapter);
+}
+
+const collapseCache = new WeakMap();
+const schemeTopicCache = new Map();
+
+function schemeTopicsFor(session) {
+    const scheme = session && typeof session.markingScheme === 'string' ? session.markingScheme : '';
+    if (!scheme) return null;
+    if (!schemeTopicCache.has(scheme)) {
+        if (schemeTopicCache.size > 50) schemeTopicCache.clear();
+        schemeTopicCache.set(scheme, parseSchemeTopicMap(scheme));
+    }
+    return schemeTopicCache.get(scheme);
+}
+
 function topicFromSession(qNum, session) {
     const tMap = session && session.topicMap;
     if (!tMap || typeof tMap !== 'object') return null;
-    const base = (qNum.match(/^Q\d+/) || [qNum])[0];
-    const info = tMap[qNum] || tMap[base] || tMap[base.slice(1)] || tMap[`Question ${base.slice(1)}`];
+    const q = normQ(qNum) || qNum;
+    const base = (q.match(/^Q\d+/) || [q])[0];
+    const info = tMap[q] || tMap[qNum] || tMap[base] || tMap[base.slice(1)] || tMap[`Question ${base.slice(1)}`];
     if (!info) return null;
-    if (typeof info === 'string') return { topic: info, chapter: '' };
-    return { topic: info.topic || info.chapter || '', chapter: info.chapter || '', ncertPage: info.ncertPage || info.page || '' };
+    if (typeof info === 'string') return { topic: info, chapter: '', subtopic: '' };
+    let collapsed = collapseCache.get(tMap);
+    if (collapsed === undefined) { collapsed = isTopicMapCollapsed(tMap); collapseCache.set(tMap, collapsed); }
+    const useSub = collapsed && info.subtopic;
+    return {
+        topic: (useSub ? info.subtopic : info.topic) || info.chapter || '',
+        subtopic: useSub ? (info.topic || '') : (info.subtopic || ''),
+        chapter: info.chapter || '',
+        ncertPage: info.ncertPage || info.page || ''
+    };
+}
+
+/**
+ * The one place that decides a question's topic, used by the matrix, analytics and reports:
+ *   1. the teacher's own question-to-topic mapping in the marking scheme (free, most accurate)
+ *   2. the saved AI topic analysis — using its subtopic when every question got the same topic
+ * Returns { topic, subtopic, chapter, ncertPage, source } or null.
+ */
+export function getQuestionTopic(qNum, session) {
+    if (!qNum || !session) return null;
+    const q = normQ(qNum) || qNum;
+    const ai = topicFromSession(q, session);
+    const sMap = schemeTopicsFor(session);
+    const fromScheme = sMap ? lookupSchemeTopic(sMap, q) : null;
+    if (fromScheme && fromScheme.topic) {
+        return {
+            topic: fromScheme.topic,
+            subtopic: ai ? (ai.topic !== fromScheme.topic ? ai.topic : ai.subtopic) : '',
+            chapter: (ai && ai.chapter) || '',
+            ncertPage: fromScheme.ncertPage || (ai && ai.ncertPage) || '',
+            source: 'scheme'
+        };
+    }
+    if (ai && ai.topic) return { ...ai, ncertPage: ai.ncertPage || (fromScheme && fromScheme.ncertPage) || '', source: 'ai' };
+    return null;
 }
 
 function lookupSchemeTopic(map, qNum) {

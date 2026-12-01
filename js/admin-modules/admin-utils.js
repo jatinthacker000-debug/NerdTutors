@@ -4,7 +4,7 @@
 // and the shared confirmation modal.
 // ============================================
 
-import { loadTestSessionsForDropdown, loadTestSessionsForManagement } from './session-manager.js?v=266';
+import { loadTestSessionsForDropdown, loadTestSessionsForManagement } from './session-manager.js?v=267';
 
 const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
