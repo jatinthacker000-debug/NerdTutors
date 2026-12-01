@@ -33,7 +33,7 @@ import {
     loadTestSessionsForManagement,
     populateMockData,
     setupPdfExtractionHub
-} from './js/admin-modules/session-manager.js?v=269';
+} from './js/admin-modules/session-manager.js?v=270';
 import { setupGateManager } from './js/admin-modules/gate-manager.js';
 import { setupBundleEvaluator, loadBundleSessions } from './js/admin-modules/bundle-evaluator.js?v=266';
 
@@ -175,7 +175,7 @@ function setupEventListeners() {
         } else {
             document.getElementById('resultsTableBody').innerHTML = `
                 <tr>
-                    <td colspan="7" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">
+                    <td colspan="8" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">
                         Select a session to load student results.
                     </td>
                 </tr>

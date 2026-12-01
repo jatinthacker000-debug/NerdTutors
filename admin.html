@@ -403,6 +403,7 @@
                         <table style="width: 100%; border-collapse: collapse; text-align: left;" id="resultsTable">
                             <thead>
                                 <tr style="background: #f5f7ff; border-bottom: 2px solid #e2e8f0; color: #1e3c72; font-weight: 600;">
+                                    <th style="padding: 1rem 0.5rem 1rem 1rem; width: 36px;"><input type="checkbox" id="resultsSelectAll" title="Select all students" aria-label="Select all students" onchange="window.toggleSelectAllResults && window.toggleSelectAllResults(this.checked)" style="width: 17px; height: 17px; cursor: pointer;"></th>
                                     <th style="padding: 1rem;">Student Name</th>
                                     <th style="padding: 1rem;">Batch</th>
                                     <th style="padding: 1rem;">Class</th>
@@ -414,7 +415,7 @@
                             </thead>
                             <tbody id="resultsTableBody">
                                 <tr>
-                                    <td colspan="7" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">
+                                    <td colspan="8" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">
                                         Select a session to load student results.
                                     </td>
                                 </tr>
@@ -1201,7 +1202,7 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=269"></script>
+    <script type="module" src="admin.js?v=270"></script>
 </body>
 
 </html>

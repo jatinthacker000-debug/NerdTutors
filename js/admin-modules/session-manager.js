@@ -177,6 +177,77 @@ export async function loadTestSessionsForDropdown() {
     }
 }
 
+// ============================================
+// STUDENT SELECTION FOR REPORT DOWNLOADS
+// Tick students in the results table to download only their reports.
+// With nothing ticked, the download buttons use every student (as before).
+// ============================================
+let resultSelectionBound = false;
+
+/** Ticked results in table order, or all results when none are ticked. */
+export function getReportTargets() {
+    const all = window.currentResults || [];
+    const sel = window.selectedResultIds;
+    if (!sel || sel.size === 0) return all;
+    return all.filter(r => sel.has(r.id));
+}
+
+function updateResultSelectionUi() {
+    const all = window.currentResults || [];
+    const sel = window.selectedResultIds || new Set();
+    // drop ids that are no longer in the table
+    [...sel].forEach(id => { if (!all.some(r => r.id === id)) sel.delete(id); });
+    const n = sel.size;
+
+    document.querySelectorAll('#resultsTableBody .result-select').forEach(cb => { cb.checked = sel.has(cb.dataset.id); });
+    const selAll = document.getElementById('resultsSelectAll');
+    if (selAll) {
+        selAll.checked = all.length > 0 && n === all.length;
+        selAll.indeterminate = n > 0 && n < all.length;
+    }
+
+    const dlBtn = document.getElementById('btnDownloadAllReports');
+    const zipBtn = document.getElementById('btnDownloadZipReports');
+    if (dlBtn && !dlBtn.disabled) dlBtn.innerHTML = n ? `📥 Download Selected (${n} PDF${n === 1 ? '' : 's'})` : `📥 Download All (${all.length} Individual PDFs)`;
+    if (zipBtn && !zipBtn.disabled) zipBtn.innerHTML = n ? `📦 ZIP Selected (${n} PDF${n === 1 ? '' : 's'})` : `📦 Download ZIP (${all.length} PDFs)`;
+
+    const badge = document.getElementById('resultsCountBadge');
+    let note = document.getElementById('resultsSelectionNote');
+    if (!note && badge) {
+        note = document.createElement('span');
+        note.id = 'resultsSelectionNote';
+        note.style.cssText = 'display: none; align-items: center; gap: 0.4rem; background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; padding: 0.25rem 0.7rem; border-radius: 999px; font-size: 0.82rem; font-weight: 700;';
+        badge.appendChild(note);
+    }
+    if (note) {
+        note.style.display = n ? 'inline-flex' : 'none';
+        note.innerHTML = n ? `☑️ ${n} selected <button type="button" onclick="window.clearResultSelection()" style="background: none; border: none; color: #4338ca; text-decoration: underline; cursor: pointer; font-weight: 700; font-size: 0.8rem; padding: 0;">Clear</button>` : '';
+    }
+}
+
+function bindResultSelection() {
+    if (resultSelectionBound) return;
+    const tbody = document.getElementById('resultsTableBody');
+    if (!tbody) return;
+    resultSelectionBound = true;
+    tbody.addEventListener('change', (e) => {
+        const cb = e.target.closest && e.target.closest('.result-select');
+        if (!cb) return;
+        if (!window.selectedResultIds) window.selectedResultIds = new Set();
+        if (cb.checked) window.selectedResultIds.add(cb.dataset.id); else window.selectedResultIds.delete(cb.dataset.id);
+        updateResultSelectionUi();
+    });
+}
+
+window.toggleSelectAllResults = function (checked) {
+    window.selectedResultIds = new Set(checked ? (window.currentResults || []).map(r => r.id) : []);
+    updateResultSelectionUi();
+};
+window.clearResultSelection = function () {
+    window.selectedResultIds = new Set();
+    updateResultSelectionUi();
+};
+
 export async function loadResultsForSession(sessionId) {
     const tbody = document.getElementById('resultsTableBody');
     if (!tbody) return;
@@ -190,10 +261,12 @@ export async function loadResultsForSession(sessionId) {
     const purgeBatchBtn = document.getElementById('btnPurgeOrphanedBatch');
 
     if (actionsBar) actionsBar.style.display = 'none';
+    window.selectedResultIds = new Set();
+    bindResultSelection();
 
     tbody.innerHTML = `
         <tr>
-            <td colspan="7" style="padding: 2rem; text-align: center;">
+            <td colspan="8" style="padding: 2rem; text-align: center;">
                 <div class="spinner" style="margin: 0 auto;"></div>
             </td>
         </tr>
@@ -227,7 +300,7 @@ export async function loadResultsForSession(sessionId) {
         if (results.length === 0) {
             tbody.innerHTML = `
                 <tr>
-                    <td colspan="7" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">
+                    <td colspan="8" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">
                         ${isOrphaned ? 'No orphaned student evaluations found. All records belong to active tests.' : 'No student evaluations found for this session yet.'}
                     </td>
                 </tr>
@@ -245,7 +318,7 @@ export async function loadResultsForSession(sessionId) {
         if (isOrphaned) {
             html += `
                 <tr style="background: #fff1f2; border-bottom: 2px solid #fecaca;">
-                    <td colspan="7" style="padding: 0.85rem 1rem; color: #9f1239; font-size: 0.88rem;">
+                    <td colspan="8" style="padding: 0.85rem 1rem; color: #9f1239; font-size: 0.88rem;">
                         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem;">
                             <span>⚠️ <strong>Orphaned Student Records (${results.length}):</strong> These evaluations belong to tests that were previously deleted. You can delete rows individually below or click <strong>Purge All Orphaned Records</strong> to delete them in bulk.</span>
                             <button type="button" onclick="window.cleanOrphanedResults()" style="background: #e11d48; color: white; border: none; padding: 0.35rem 0.85rem; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">🗑️ Purge All (${results.length})</button>
@@ -260,6 +333,7 @@ export async function loadResultsForSession(sessionId) {
             const testLabel = isOrphaned ? `<div style="font-size: 0.72rem; color: #e11d48; font-weight: 600;">[From Deleted: ${escapeHtml(res.sessionName || res.testType || 'Unknown')}]</div>` : '';
             html += `
                 <tr style="border-bottom: 1px solid #e2e8f0;">
+                    <td style="padding: 1rem 0.5rem 1rem 1rem; width: 36px;"><input type="checkbox" class="result-select" data-id="${escapeHtml(res.id)}" aria-label="Select ${escapeHtml(res.studentName || 'student')}" style="width: 17px; height: 17px; cursor: pointer;"></td>
                     <td style="padding: 1rem; font-weight: 600; color: #2d3748;">
                         <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
                             <span>${escapeHtml(res.studentName)}</span>
@@ -332,14 +406,9 @@ export async function loadResultsForSession(sessionId) {
             }
 
             const zipBtn = document.getElementById('btnDownloadZipReports');
-            if (dlBtn) {
-                dlBtn.innerHTML = `📥 Download All (${results.length} Individual PDFs)`;
-                dlBtn.onclick = () => window.downloadAllReportsForCurrentSession();
-            }
-            if (zipBtn) {
-                zipBtn.innerHTML = `📦 Download ZIP (${results.length} PDFs)`;
-                zipBtn.onclick = () => window.downloadZipReportsForCurrentSession();
-            }
+            if (dlBtn) dlBtn.onclick = () => window.downloadAllReportsForCurrentSession();
+            if (zipBtn) zipBtn.onclick = () => window.downloadZipReportsForCurrentSession();
+            updateResultSelectionUi();
             if (csvBtn) {
                 csvBtn.onclick = () => window.exportCurrentSessionCSV();
             }
@@ -999,7 +1068,8 @@ window.downloadSingleStudentPdf = async function(resultId) {
 const HTML2PDF_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
 let bulkPdfDownloadRunning = false;
 
-function renderReportPdfInIframe(res, markingSchemeText, fileName, session = null, bodyHtmlOverride = null) {
+// output: 'save' (download the file) or 'data' (resolve with the PDF as a data-URI string, e.g. for a ZIP)
+function renderReportPdfInIframe(res, markingSchemeText, fileName, session = null, bodyHtmlOverride = null, output = 'save') {
     return new Promise((resolve, reject) => {
         const frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
@@ -1011,12 +1081,12 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName, session = nul
 
         window.__nerdPdfFrameDone = window.__nerdPdfFrameDone || {};
         const token = 'pdf_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-        window.__nerdPdfFrameDone[token] = (err) => {
+        window.__nerdPdfFrameDone[token] = (err, data) => {
             clearTimeout(timer);
             delete window.__nerdPdfFrameDone[token];
             // Give the browser a moment to hand the file to the download manager before removing the frame
-            setTimeout(cleanup, 1500);
-            if (err) reject(new Error(err)); else resolve();
+            setTimeout(cleanup, output === 'save' ? 1500 : 0);
+            if (err) reject(new Error(err)); else resolve(data);
         };
 
         const options = {
@@ -1046,13 +1116,14 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName, session = nul
     <script src="${HTML2PDF_CDN}"><\/script>
     <script>
         (function () {
-            var done = function (err) { try { parent.__nerdPdfFrameDone[${JSON.stringify(token)}](err || null); } catch (_) {} };
+            var done = function (err, data) { try { parent.__nerdPdfFrameDone[${JSON.stringify(token)}](err || null, data); } catch (_) {} };
             var start = function () {
                 if (typeof window.html2pdf !== 'function') { done('PDF library failed to load'); return; }
                 var fontsReady = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
                 fontsReady.then(function () {
-                    return window.html2pdf().set(${JSON.stringify(options)}).from(document.getElementById('nerdPdfRoot')).save();
-                }).then(function () { done(); }, function (e) { done((e && e.message) || 'PDF generation failed'); });
+                    var job = window.html2pdf().set(${JSON.stringify(options)}).from(document.getElementById('nerdPdfRoot'));
+                    return ${JSON.stringify(output)} === 'data' ? job.outputPdf('datauristring') : job.save();
+                }).then(function (data) { done(null, typeof data === 'string' ? data : undefined); }, function (e) { done((e && e.message) || 'PDF generation failed'); });
             };
             if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
         })();
@@ -1071,7 +1142,7 @@ export async function downloadAllReportsForCurrentSession() {
     // The button has both an onclick and an event listener; ignore the second call while a run is active.
     if (bulkPdfDownloadRunning) return;
 
-    const results = window.currentResults;
+    const results = getReportTargets();
     if (!results || results.length === 0) {
         showToast("No student results loaded to download. Please select a session with evaluations.", "warning");
         return;
@@ -1135,12 +1206,13 @@ export async function downloadAllReportsForCurrentSession() {
             dlBtn.disabled = false;
             dlBtn.innerHTML = originalText || `📥 Download All (${results.length} Individual PDFs)`;
         }
+        updateResultSelectionUi();
     }
 }
 
 // Print ALL student reports in one unified, page-separated, board-grade layout (single print dialog)
 export async function printAllReportsForCurrentSession() {
-    const results = window.currentResults;
+    const results = getReportTargets();
     if (!results || results.length === 0) {
         showToast("No student results loaded to download. Please select a session with evaluations.", "warning");
         return;
@@ -1198,78 +1270,102 @@ export async function printAllReportsForCurrentSession() {
     }
 }
 
-// Download ALL student reports zipped into one file (stand-alone board-grade HTML files)
+// Download the selected (or all) student reports as real PDF files packed into one ZIP.
+let zipDownloadRunning = false;
+
+function dataUriToBytes(dataUri) {
+    const b64 = String(dataUri).split(',')[1] || '';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+}
+
 export async function downloadZipReportsForCurrentSession() {
-    const results = window.currentResults;
+    // The button has both an onclick and an event listener; ignore the second call while a run is active.
+    if (zipDownloadRunning || bulkPdfDownloadRunning) return;
+
+    const results = getReportTargets();
     if (!results || results.length === 0) {
         showToast("No student results loaded to download.", "warning");
         return;
     }
 
     if (!window.JSZip) {
-        return printAllReportsForCurrentSession();
+        showToast("ZIP library not available — saving separate PDF files instead.", "warning");
+        return downloadAllReportsForCurrentSession();
     }
 
-    const sessionId = window.currentSelectedSessionId || results[0]?.sessionId;
-    let session = allTestSessions.find(s => s.id === sessionId);
-    if (!session && sessionId) {
-        try {
-            const sSnap = await getDoc(doc(db, 'testSessions', sessionId));
-            if (sSnap.exists()) session = { id: sSnap.id, ...sSnap.data() };
-        } catch (_) {}
-    }
-
-    const sessionTitle = session?.name || results[0]?.sessionName || 'Exam';
-    const markingSchemeText = session?.markingScheme || '';
+    zipDownloadRunning = true;
     const zipBtn = document.getElementById('btnDownloadZipReports');
-    const originalText = zipBtn ? zipBtn.innerHTML : '';
     if (zipBtn) zipBtn.disabled = true;
 
-    showToast(`📦 Packaging ${results.length} student reports into ZIP archive...`, 'info');
-
-    const zip = new window.JSZip();
-    let successCount = 0;
-
-    for (let i = 0; i < results.length; i++) {
-        const res = results[i];
-        if (zipBtn) {
-            zipBtn.innerHTML = `⏳ Adding ${i + 1}/${results.length} to ZIP...`;
-        }
-        try {
-            const cleanName = (res.studentName || 'Student').replace(/[^a-zA-Z0-9_-]/g, '_');
-            const cleanSub = (res.subject || 'Subject').replace(/[^a-zA-Z0-9_-]/g, '_');
-            const fileName = `Report_${cleanName}_${cleanSub}.html`;
-            
-            const cardHtml = buildPrintableDocument(buildReportCardContent(res, markingSchemeText, { session }), `Report Card - ${res.studentName || 'Student'}`);
-            zip.file(fileName, cardHtml);
-            successCount++;
-        } catch (err) {
-            console.error(`Error adding ${res.studentName} to ZIP:`, err);
-        }
-    }
-
-    if (zipBtn) zipBtn.innerHTML = `⏳ Compressing ZIP...`;
-
     try {
+        const sessionId = window.currentSelectedSessionId || results[0]?.sessionId;
+        let session = allTestSessions.find(s => s.id === sessionId);
+        if (!session && sessionId) {
+            try {
+                const sSnap = await getDoc(doc(db, 'testSessions', sessionId));
+                if (sSnap.exists()) session = { id: sSnap.id, ...sSnap.data() };
+            } catch (_) {}
+        }
+
+        const sessionTitle = session?.name || results[0]?.sessionName || 'Exam';
+        const markingSchemeText = session?.markingScheme || '';
+        const teacher = getReportMode() === 'teacher';
+
+        showToast(`📦 Creating ${results.length} PDF report${results.length === 1 ? '' : 's'} for the ZIP...`, 'info');
+
+        const zip = new window.JSZip();
+        const usedNames = new Set();
+        const failed = [];
+        let successCount = 0;
+
+        for (let i = 0; i < results.length; i++) {
+            const res = results[i];
+            if (zipBtn) zipBtn.innerHTML = `⏳ Adding ${i + 1}/${results.length} to ZIP...`;
+            const cleanName = (res.studentName || `Student_${i + 1}`).trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || `Student_${i + 1}`;
+            const cleanSub = (res.subject || session?.subject || 'Subject').trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
+            const baseName = `Report_${cleanName}_${cleanSub}${teacher ? '_Teacher' : ''}`;
+            let fileName = `${baseName}.pdf`;
+            for (let n = 2; usedNames.has(fileName.toLowerCase()); n++) fileName = `${baseName}_${n}.pdf`;
+            usedNames.add(fileName.toLowerCase());
+            try {
+                const dataUri = await renderReportPdfInIframe(res, markingSchemeText, fileName, session, null, 'data');
+                if (!dataUri) throw new Error('Empty PDF');
+                zip.file(fileName, dataUriToBytes(dataUri));
+                successCount++;
+            } catch (err) {
+                console.error(`PDF for ZIP failed for ${res.studentName}:`, err);
+                failed.push(res.studentName || `Student ${i + 1}`);
+            }
+        }
+
+        if (!successCount) throw new Error('No PDF could be created.');
+        if (zipBtn) zipBtn.innerHTML = `⏳ Compressing ZIP...`;
+
         const zipBlob = await zip.generateAsync({ type: 'blob' });
-        const safeName = sessionTitle.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeName = sessionTitle.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const link = document.createElement('a');
         link.href = URL.createObjectURL(zipBlob);
-        link.download = `${safeName}_All_${successCount}_Student_Reports.zip`;
+        link.download = `${safeName}_${successCount}_Report${successCount === 1 ? '' : 's'}${teacher ? '_Teacher' : ''}.zip`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         setTimeout(() => URL.revokeObjectURL(link.href), 15000);
 
-        showToast(`✅ Downloaded ZIP with ${successCount} separate student reports!`, 'success');
+        if (failed.length) {
+            showToast(`⚠️ ZIP saved with ${successCount} PDFs. Failed: ${failed.join(', ')}.`, 'warning');
+        } else {
+            showToast(`✅ Downloaded ZIP with ${successCount} PDF report${successCount === 1 ? '' : 's'}.`, 'success');
+        }
     } catch (err) {
         console.error("ZIP creation error:", err);
         showToast("Failed to create ZIP: " + err.message, "error");
     } finally {
-        if (zipBtn) {
-            zipBtn.disabled = false;
-            zipBtn.innerHTML = originalText || `📦 Download ZIP (All Reports)`;
-        }
+        zipDownloadRunning = false;
+        if (zipBtn) zipBtn.disabled = false;
+        updateResultSelectionUi();
     }
 }
 
@@ -1767,7 +1863,7 @@ async function deleteSession(id) {
         if (resultSessionSelect && resultSessionSelect.value === id) {
             resultSessionSelect.value = '';
             const tbody = document.getElementById('resultsTableBody');
-            if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">Select a test session above to view student evaluations.</td></tr>';
+            if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">Select a test session above to view student evaluations.</td></tr>';
             const actionsBar = document.getElementById('resultsActionsBar');
             if (actionsBar) actionsBar.style.display = 'none';
         }
@@ -1841,7 +1937,7 @@ export async function cleanOrphanedResults() {
         if (resultSessionSelect && resultSessionSelect.value === '__ORPHANED__') {
             resultSessionSelect.value = '';
             const tbody = document.getElementById('resultsTableBody');
-            if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">All orphaned records cleaned! Select a test session above.</td></tr>';
+            if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="padding: 2rem; text-align: center; color: #666; font-style: italic;">All orphaned records cleaned! Select a test session above.</td></tr>';
             const actionsBar = document.getElementById('resultsActionsBar');
             if (actionsBar) actionsBar.style.display = 'none';
         }
