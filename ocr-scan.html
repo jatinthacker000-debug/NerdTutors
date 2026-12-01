@@ -1491,6 +1491,7 @@
                     improvements: report.improvements,
                     rawTranscription: report.rawTranscription || report.extractedText || null,
                     breakdown: report.results || [],
+                    extraPoints: Array.isArray(report.extraPoints) ? report.extraPoints : [],
                     modelUsed: report.modelUsed || 'gemini-4-argon',
                     tokenUsage: report.tokenUsage || null,
                     createdAt: serverTimestamp()
@@ -2043,6 +2044,7 @@
                     improvements: report.improvements,
                     rawTranscription: report.rawTranscription || report.extractedText || null,
                     breakdown: report.results || [],
+                    extraPoints: Array.isArray(report.extraPoints) ? report.extraPoints : [],
                     modelUsed: report.modelUsed || 'gemini-4-argon',
                     tokenUsage: report.tokenUsage || null,
                     updatedAt: serverTimestamp()

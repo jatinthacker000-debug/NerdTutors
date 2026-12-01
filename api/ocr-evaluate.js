@@ -410,10 +410,15 @@ Return STRICT JSON only (no markdown, no code blocks):
           "wrongText": "The key mistaken phrase/calculation",
           "explanation": "Brief explanation of error"
         }
+      ],
+      "points": [
+        { "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <1|0.5|0>, "quote": "<student's words for this point>", "reason": "<one line if not Full>" }
       ]
     }
-  ]
-}`;
+  ],
+  "extraPoints": [ { "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 } ]
+}
+OUTPUT-ONLY NOTE: "points" (every scheme point, for every question including full-mark ones) and "extraPoints" ([] if none) only REPORT the marking already decided; they must NOT change any score.`;
 
         textPrompt = isExplicitCache ? leanSessionPrompt : fullSessionPrompt;
     } else if (mode === "full-sheet" && Array.isArray(questions) && questions.length > 0) {

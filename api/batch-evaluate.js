@@ -691,12 +691,14 @@ Return STRICT JSON:
 {
   "studentName": "<exact student name from prompt>",
   "results": [
-    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }] }
+    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <1|0.5|0>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
   ],
+  "extraPoints": [{ "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 }],
   "totalScore": <number>,
   "totalMaxMarks": ${maxMarks},
   "overallFeedback": "<comprehensive 2-3 sentence performance summary>"
-}`;
+}
+OUTPUT-ONLY NOTE: "points" (one entry per scheme point, for every question including full-mark ones) and "extraPoints" ([] if none) only REPORT the marking already decided above; they must NOT change any score.`;
     }
 
     // Package each student into an inline GenerateContentRequest
