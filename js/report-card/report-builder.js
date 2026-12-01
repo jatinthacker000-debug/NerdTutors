@@ -338,11 +338,37 @@ export function cleanModelPoints(schemeText, qNum, points = []) {
  * Supports per-question "Topic: X" lines and a "question-to-topic mapping" section
  * with lines such as "Silk Route – Q11, Q14" or "Q1–Q10: MCQs".
  */
+const NUM_WORDS = 'one|two|three|four|five|six|seven|eight|nine|ten';
+
+/**
+ * Removes marking notes from a topic name:
+ *   "Self-Help Groups (Ch 3) - FIVE points x 1 mark" -> "Self-Help Groups"
+ *   "Trade barriers (Ch 4) - Any TWO points x 1 mark" -> "Trade barriers"
+ */
+export function tidyTopicName(t) {
+    let s = String(t || '');
+    s = s.replace(new RegExp(`\\s*[-–—:|,]?\\s*\\(?\\s*(?:any\\s+)?(?:\\d+|${NUM_WORDS})\\s+(?:value\\s+|key\\s+)?points?\\s*(?:x|×|\\*)\\s*\\d+(?:\\.\\d+)?\\s*marks?\\)?.*$`, 'i'), '');
+    s = s.replace(/\(\s*(?:ch(?:apter)?\.?\s*\d+[a-z]?)\s*\)/gi, '');
+    s = s.replace(/\(\s*\d+(?:\.\d+)?\s*marks?\s*\)/gi, '');
+    s = s.replace(/\s{2,}/g, ' ').replace(/[\s:;,\-–—|]+$/, '').replace(/^[\s:;,\-–—|]+/, '').trim();
+    return s || String(t || '').trim();
+}
+
+/** "48, 44, 67, 64, 61-64" -> "44, 48, 61-64, 67" (unique, sorted, pages inside a range dropped) */
+export function formatPages(pages) {
+    const tokens = [];
+    Array.from(pages || []).forEach(p => String(p).split(/\s*,\s*/).forEach(x => { const v = x.trim().replace(/\s*[-–]\s*/, '-'); if (v) tokens.push(v); }));
+    const uniq = [...new Set(tokens)];
+    const ranges = uniq.filter(x => x.includes('-')).map(x => x.split('-').map(Number));
+    const kept = uniq.filter(x => x.includes('-') || !ranges.some(([a, b]) => Number(x) >= a && Number(x) <= b));
+    return kept.sort((a, b) => parseFloat(a) - parseFloat(b)).join(', ');
+}
+
 export function parseSchemeTopicMap(schemeText) {
     const map = new Map();
     if (!schemeText || typeof schemeText !== 'string') return map;
     const ncertRe = /NCERT[^\n]*?\b(?:p(?:age|g|p)?s?\.?)\s*(\d+(?:\s*[-–]\s*\d+)?)/i;
-    const cleanTopic = t => stripMarkdown(t)
+    const cleanTopic = t => tidyTopicName(stripMarkdown(t))
         .replace(ncertRe, '')
         .replace(/\(\s*\)/g, '')
         .replace(/\[[^\]]*\]/g, '')
@@ -506,14 +532,14 @@ export function getQuestionTopic(qNum, session) {
     const fromScheme = sMap ? lookupSchemeTopic(sMap, q) : null;
     if (fromScheme && fromScheme.topic) {
         return {
-            topic: fromScheme.topic,
+            topic: tidyTopicName(fromScheme.topic),
             subtopic: ai ? (ai.topic !== fromScheme.topic ? ai.topic : ai.subtopic) : '',
             chapter: (ai && ai.chapter) || '',
             ncertPage: fromScheme.ncertPage || (ai && ai.ncertPage) || '',
             source: 'scheme'
         };
     }
-    if (ai && ai.topic) return { ...ai, ncertPage: ai.ncertPage || (fromScheme && fromScheme.ncertPage) || '', source: 'ai' };
+    if (ai && ai.topic) return { ...ai, topic: tidyTopicName(ai.topic), ncertPage: ai.ncertPage || (fromScheme && fromScheme.ncertPage) || '', source: 'ai' };
     return null;
 }
 
@@ -577,10 +603,13 @@ export function parseR14(res = {}, schemeText = '', session = null) {
         let topic = (sTopic && sTopic.topic) || q.topic || (sessTopic && sessTopic.topic) || '';
         if (!topic && max <= 1) topic = 'MCQs';
         if (!topic) topic = 'General';
+        topic = tidyTopicName(topic);
         const ncertPage = (sTopic && sTopic.ncertPage) || (sessTopic && sessTopic.ncertPage) || '';
 
         return {
             qNum,
+            index: idx,
+            teacherEdited: q.teacherEdited || null,
             originalLabel: q.questionNumber || qNum,
             questionText: q.questionText || '',
             max,
@@ -615,49 +644,54 @@ export function parseR14(res = {}, schemeText = '', session = null) {
 }
 
 // ---------- validation ----------
-/**
- * Checks R14 consistency. Returns a list of human-readable warnings (teacher version only).
- * Nothing is changed.
- */
-export function validateReport(parsed) {
+export function validateReportDetailed(parsed) {
     const w = [];
+    const add = (qNum, kind, message) => w.push({ qNum: qNum || null, kind, message });
     const extraByQ = new Map();
     parsed.extraPoints.forEach(e => {
-        if (!e.questionNumber) w.push(`Extra point "${e.quote || '(no words quoted)'}" is not linked to a question.`);
-        if (!isHalfStep(e.marks)) w.push(`Extra point on ${e.questionNumber || '?'} has ${fmtMarks(e.marks)} marks (only steps of 0.5 allowed).`);
+        if (!e.questionNumber) add(null, 'extra-unlinked', `Extra point "${e.quote || '(no words quoted)'}" is not linked to a question.`);
+        if (!isHalfStep(e.marks)) add(e.questionNumber, 'step', `Extra point on ${e.questionNumber || '?'} has ${fmtMarks(e.marks)} marks (only steps of 0.5 allowed).`);
         const key = e.questionNumber;
         extraByQ.set(key, (extraByQ.get(key) || 0) + e.marks);
     });
 
     parsed.questions.forEach(q => {
-        if (q.score > q.max + 0.001) w.push(`${q.qNum}: marks ${fmtMarks(q.score)} are more than the maximum ${fmtMarks(q.max)}.`);
-        if (q.score < 0) w.push(`${q.qNum}: negative marks (${fmtMarks(q.score)}).`);
-        if (!isHalfStep(q.score)) w.push(`${q.qNum}: marks ${fmtMarks(q.score)} are not in steps of 1 or 0.5.`);
+        if (q.score > q.max + 0.001) add(q.qNum, 'over-max', `${q.qNum}: marks ${fmtMarks(q.score)} are more than the maximum ${fmtMarks(q.max)}.`);
+        if (q.score < 0) add(q.qNum, 'over-max', `${q.qNum}: negative marks (${fmtMarks(q.score)}).`);
+        if (!isHalfStep(q.score)) add(q.qNum, 'step', `${q.qNum}: marks ${fmtMarks(q.score)} are not in steps of 1 or 0.5.`);
 
         const extra = extraByQ.get(q.qNum) || extraByQ.get((q.qNum.match(/^Q\d+/) || [''])[0]) || 0;
         if (q.points.length) {
             q.points.forEach(p => {
-                if (!isHalfStep(p.marks)) w.push(`${q.qNum} ${p.id}: ${fmtMarks(p.marks)} marks is not a step of 1 or 0.5.`);
+                if (!isHalfStep(p.marks)) add(q.qNum, 'step', `${q.qNum} ${p.id}: ${fmtMarks(p.marks)} marks is not a step of 1 or 0.5.`);
             });
             const pSum = q.points.reduce((s, p) => s + p.marks, 0);
             if (!near(pSum + extra, q.score)) {
                 const extraTxt = extra ? ` + extra ${fmtMarks(extra)}` : '';
-                w.push(`${q.qNum}: point marks add to ${fmtMarks(pSum)}${extraTxt}, but the question was given ${fmtMarks(q.score)}.`);
+                add(q.qNum, 'sum', `${q.qNum}: point marks add to ${fmtMarks(pSum)}${extraTxt}, but the question was given ${fmtMarks(q.score)}.`);
             }
         } else if (q.score > 0 && q.max > 1 && !near(extra, q.score)) {
             // MCQs (1 mark) are a single answer key, so they need no P# breakdown
             const unlinked = q.score - extra;
-            w.push(`${q.qNum}: ${fmtMarks(unlinked)} mark(s) not linked to any point (P#) or extra point.`);
+            add(q.qNum, 'unlinked', `${q.qNum}: ${fmtMarks(unlinked)} mark(s) not linked to any point (P#) or extra point.`);
         }
     });
 
     if (!near(parsed.total, parsed.sumQ)) {
-        w.push(`Total ${fmtMarks(parsed.total)} does not equal the sum of question marks ${fmtMarks(parsed.sumQ)}.`);
+        add(null, 'total', `Total ${fmtMarks(parsed.total)} does not equal the sum of question marks ${fmtMarks(parsed.sumQ)}.`);
     }
     if (parsed.stated !== null && parsed.stated !== undefined && !near(parsed.stated, parsed.sumQ)) {
-        w.push(`AI-stated total ${fmtMarks(parsed.stated)} does not equal the sum of question marks ${fmtMarks(parsed.sumQ)}.`);
+        add(null, 'total', `AI-stated total ${fmtMarks(parsed.stated)} does not equal the sum of question marks ${fmtMarks(parsed.sumQ)}.`);
     }
     return w;
+}
+
+/**
+ * Checks R14 consistency. Returns a list of human-readable warnings (teacher version only).
+ * Nothing is changed.
+ */
+export function validateReport(parsed) {
+    return validateReportDetailed(parsed).map(x => x.message);
 }
 
 // ---------- topic summary ----------
@@ -675,7 +709,7 @@ export function topicSummary(parsed) {
     });
     return Array.from(map.values()).map(t => {
         const pct = t.max > 0 ? t.got / t.max : 0;
-        return { topic: t.topic, got: t.got, max: t.max, pct, status: pct >= STRONG_THRESHOLD ? 'Strong' : 'Revise', pages: Array.from(t.pages), questions: t.questions };
+        return { topic: t.topic, got: t.got, max: t.max, pct, status: pct >= STRONG_THRESHOLD ? 'Strong' : 'Revise', pages: t.pages.size ? [formatPages(t.pages)] : [], questions: t.questions };
     });
 }
 
@@ -717,7 +751,7 @@ function renderPointRow(p) {
         </tr>`;
 }
 
-function renderFullLine(q, extras) {
+function renderFullLine(q, extras, tag = '') {
     const pts = q.points.length
         ? q.points.map(p => `${esc(p.id)} ${(STATUS[p.status] || STATUS.missing).icon}`).join(' &nbsp;')
         : '';
@@ -727,12 +761,12 @@ function renderFullLine(q, extras) {
             <span class="q-line-num">${esc(q.qNum)}</span>
             <span class="q-line-tick">✓</span>
             <span class="q-line-score">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>
-            ${pts ? `<span class="q-line-pts">— ${pts}</span>` : ''}${ex}
+            ${pts ? `<span class="q-line-pts">— ${pts}</span>` : ''}${ex}${tag}
             <span class="q-line-topic">${esc(q.topic)}</span>
         </div>`;
 }
 
-function renderMcqLine(q, schemeText) {
+function renderMcqLine(q, schemeText, tag = '') {
     const key = cleanModelPoints(schemeText, q.qNum, []).map(m => m.text)[0] || '';
     const p = q.points[0];
     const chose = p && p.quote ? p.quote : stripQuotes(q.studentAnswer || '');
@@ -742,13 +776,13 @@ function renderMcqLine(q, schemeText) {
             <span class="q-line-num">${esc(q.qNum)}</span>
             <span class="q-line-tick">✗</span>
             <span class="q-line-score">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>
-            <span class="q-line-pts">${chose ? `— You wrote <em>"${esc(chose)}"</em>` : '— Not attempted'}${key ? ` · <strong>Correct: ${esc(key)}</strong>` : (why ? ` · ${esc(why)}` : '')}</span>
+            <span class="q-line-pts">${chose ? `— You wrote <em>"${esc(chose)}"</em>` : '— Not attempted'}${key ? ` · <strong>Correct: ${esc(key)}</strong>` : (why ? ` · ${esc(why)}` : '')}</span>${tag}
             <span class="q-line-topic">${esc(q.topic)}</span>
         </div>`;
 }
 
-function renderQuestionCard(q, extras, schemeText) {
-    if (q.max <= 1 && q.points.length <= 1 && !extras.length) return renderMcqLine(q, schemeText);
+function renderQuestionCard(q, extras, schemeText, tag = '') {
+    if (q.max <= 1 && q.points.length <= 1 && !extras.length) return renderMcqLine(q, schemeText, tag);
     const lost = q.score <= 0 ? 'zero' : 'partial';
     const modelPts = cleanModelPoints(schemeText, q.qNum, q.points);
     const isMcq = q.max <= 1 && !q.points.length;
@@ -783,7 +817,7 @@ function renderQuestionCard(q, extras, schemeText) {
     return `
         <div class="question-mistake-card q-card ${lost}">
             <div class="q-card-head">
-                <span><strong>${esc(q.qNum)}</strong> <span class="q-topic">· ${esc(q.topic)}</span></span>
+                <span><strong>${esc(q.qNum)}</strong> <span class="q-topic">· ${esc(q.topic)}</span>${tag}</span>
                 <span class="q-badge ${lost}">${q.score <= 0 ? '✗' : '!'} ${fmtMarks(q.score)} / ${fmtMarks(q.max)}</span>
             </div>
             ${q.questionText ? `<div class="q-text">${esc(stripMarkdown(q.questionText))}</div>` : ''}
@@ -822,7 +856,10 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
 
     const questionsHtml = parsed.questions.map(q => {
         const extras = extrasFor(q.qNum);
-        return q.score >= q.max ? renderFullLine(q, extras) : renderQuestionCard(q, extras, schemeText);
+        const tag = (mode === 'teacher' && q.teacherEdited)
+            ? ` <span class="edit-tag">✏️ Teacher edited${q.teacherEdited.originalScore !== undefined ? ` (AI gave ${fmtMarks(q.teacherEdited.originalScore)}/${fmtMarks(q.max)})` : ''}</span>`
+            : '';
+        return q.score >= q.max ? renderFullLine(q, extras, tag) : renderQuestionCard(q, extras, schemeText, tag);
     }).join('');
 
     const topicTable = topics.length ? `
@@ -948,8 +985,8 @@ export function buildClassSummaryHtml(results = [], session = null, schemeText =
     const studentsWithWarnings = [];
 
     parsedAll.forEach(({ r, p }) => {
-        const warns = validateReport(p);
-        if (warns.length) { warnCount += warns.length; studentsWithWarnings.push({ name: r.studentName || 'Student', count: warns.length }); }
+        const warns = validateReportDetailed(p);
+        if (warns.length) { warnCount += warns.length; studentsWithWarnings.push({ name: r.studentName || 'Student', count: warns.length, messages: warns.map(x => x.message) }); }
         p.questions.forEach(q => {
             const s = qStats.get(q.qNum) || { qNum: q.qNum, topic: q.topic, max: q.max, sum: 0, n: 0, lost: 0, missedPoints: new Map() };
             s.max = Math.max(s.max, q.max);
@@ -1002,7 +1039,7 @@ export function buildClassSummaryHtml(results = [], session = null, schemeText =
             <h3 class="section-title compact">📚 Topic Weakness (weakest first)</h3>
             <table class="topic-table">
                 <thead><tr><th>Topic</th><th>Class marks</th><th>Accuracy</th><th>Status</th></tr></thead>
-                <tbody>${topicRows.map(t => `<tr><td>${esc(t.topic)}${t.pages.size ? ` <span class="muted">(NCERT p. ${esc(Array.from(t.pages).join(', '))})</span>` : ''}</td><td>${fmtMarks(t.got)} / ${fmtMarks(t.max)}</td><td>${Math.round(t.pct * 100)}%</td><td><span class="chip ${pctCls(t.pct)}">${t.pct >= STRONG_THRESHOLD ? 'Strong' : 'Revise'}</span></td></tr>`).join('')}</tbody>
+                <tbody>${topicRows.map(t => `<tr><td>${esc(t.topic)}${t.pages.size ? ` <span class="muted">(NCERT p. ${esc(formatPages(t.pages))})</span>` : ''}</td><td>${fmtMarks(t.got)} / ${fmtMarks(t.max)}</td><td>${Math.round(t.pct * 100)}%</td><td><span class="chip ${pctCls(t.pct)}">${t.pct >= STRONG_THRESHOLD ? 'Strong' : 'Revise'}</span></td></tr>`).join('')}</tbody>
             </table>
         </div>
 
@@ -1029,7 +1066,7 @@ export function buildClassSummaryHtml(results = [], session = null, schemeText =
 
         <div class="report-block warn-box ${warnCount ? 'has-warn' : 'ok'}">
             <h3 class="section-title compact teacher">${warnCount ? `⚠️ ${warnCount} Validation Warning(s)` : '✅ All Reports Passed Validation'}</h3>
-            ${studentsWithWarnings.length ? `<ul>${studentsWithWarnings.map(s => `<li>${esc(s.name)} — ${s.count} warning(s). Open the teacher report for details.</li>`).join('')}</ul>` : ''}
+            ${studentsWithWarnings.length ? `<ul>${studentsWithWarnings.map(s => `<li><b>${esc(s.name)}</b> — ${s.messages.map(m => esc(m)).join(' · ')}</li>`).join('')}</ul><p class="muted" style="margin:0.25rem 0 0;">Fix these in Admin → Results → ⚠️ Review Warnings.</p>` : ''}
         </div>
     `;
 }
@@ -1043,8 +1080,8 @@ export function getReportCss() {
         .header h1 { margin: 0; color: #1e3c72; font-size: 1.8rem; font-weight: 800; letter-spacing: 1px; }
         .header p { margin: 4px 0 0 0; color: #718096; font-size: 0.8rem; letter-spacing: 2px; text-transform: uppercase; font-weight: 600; }
 
-        .meta-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem 0.75rem; margin-bottom: 0.6rem; background: #f8fafc; padding: 0.55rem 0.75rem; border-radius: 12px; border: 1px solid #e2e8f0; break-inside: avoid; page-break-inside: avoid; }
-        .meta-item { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.88rem; }
+        .meta-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.4rem 0.75rem; margin-bottom: 0.6rem; background: #f8fafc; padding: 0.55rem 0.75rem; border-radius: 12px; border: 1px solid #e2e8f0; break-inside: avoid; page-break-inside: avoid; }
+        .meta-item { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.88rem; min-width: 0; overflow-wrap: anywhere; }
         .meta-item.meta-wide { grid-column: span 5; flex-direction: row; gap: 0.5rem; align-items: baseline; }
         .meta-item .label { font-weight: 500; color: #718096; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.5px; }
         .meta-item .value { font-weight: 700; color: #2d3748; }
@@ -1092,7 +1129,8 @@ export function getReportCss() {
         .warn-box.ok { background: #f0fdf4; border-color: #bbf7d0; }
         .appeal-box { background: #fffaf0; border-left: 4px solid #dd6b20; font-size: 0.82rem; color: #7b341e; }
 
-        .topic-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+        .topic-table { width: 100%; max-width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+        .topic-table td, .topic-table th, .pt-table td { overflow-wrap: anywhere; }
         .topic-table th { text-align: left; background: #f1f5f9; color: #475569; font-weight: 700; padding: 0.25rem 0.45rem; border-bottom: 1px solid #e2e8f0; }
         .topic-table td { padding: 0.22rem 0.45rem; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
         .topic-table tr { break-inside: avoid; page-break-inside: avoid; }

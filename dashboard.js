@@ -15,9 +15,9 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=269';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=2';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=1';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=270';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=3';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=2';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
 // Robust HTML escaping

@@ -55,7 +55,8 @@ import {
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
 import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-extractor.js';
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
-import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument } from '../report-card/report-builder.js?v=2';
+import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument } from '../report-card/report-builder.js?v=3';
+import { openWarningReview, warningCount } from './warning-review.js?v=1';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -276,6 +277,7 @@ export async function loadResultsForSession(sessionId) {
                             <span>${Number(res.score) || 0} / ${Number(res.maxMarks) || 0}</span>
                             <span style="cursor: pointer; color: #718096; font-size: 0.9rem;" title="Edit Score" data-id="${escapeHtml(res.id)}" onclick="window.editStudentScore(this.dataset.id, ${Number(res.score) || 0}, ${Number(res.maxMarks) || 0})">✏️</span>
                         </span>
+                        ${(() => { const wc = warningCount(res, findSessionForResult(res)); return wc ? `<button type="button" title="Marks need review — click to fix" data-id="${escapeHtml(res.id)}" onclick="window.openWarningReviewFor(this.dataset.id)" style="margin-left: 0.35rem; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 999px; padding: 0.1rem 0.5rem; font-size: 0.78rem; font-weight: 700; cursor: pointer;">⚠️ ${wc}</button>` : ''; })()}
                     </td>
                     <td style="padding: 1rem; color: #718096;">${dateStr}</td>
                     <td style="padding: 1rem; text-align: right;">
@@ -298,6 +300,14 @@ export async function loadResultsForSession(sessionId) {
 
         tbody.innerHTML = html;
         window.currentResults = results;
+
+        // "Review Warnings (N)" button: students whose marks fail the R14 checks
+        const reviewBtn = document.getElementById('btnReviewWarnings');
+        if (reviewBtn) {
+            const flaggedCount = results.filter(r => warningCount(r, findSessionForResult(r)) > 0).length;
+            reviewBtn.style.display = flaggedCount ? 'inline-flex' : 'none';
+            reviewBtn.innerHTML = `⚠️ Review Warnings (${flaggedCount})`;
+        }
         window.currentSelectedSessionId = sessionId;
 
         // Show and configure the action bar
@@ -1013,7 +1023,9 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName, session = nul
             margin: [6, 6, 8, 6],
             filename: fileName,
             image: { type: 'jpeg', quality: 0.95 },
-            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+            // Fixed capture window + no scroll offset: stops the right edge being cut off when the
+            // browser is zoomed or the page is scrolled.
+            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, windowWidth: 794 },
             jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
             pagebreak: { mode: ['css', 'legacy'], avoid: ['.report-block', '.q-line', '.q-card-head', 'li', '.header', '.meta-grid', '.dashboard-split', 'tr'] }
         };
@@ -1025,7 +1037,7 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName, session = nul
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&display=swap" rel="stylesheet">
     <style>
         html, body { margin: 0; padding: 0; background: #ffffff; }
-        body { font-family: 'Poppins', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #2d3748; line-height: 1.5; width: 748px; }
+        body { font-family: 'Poppins', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #2d3748; line-height: 1.5; width: 740px; }
         ${getReportCardPrintCss()}
     </style>
 </head>
@@ -1366,6 +1378,28 @@ export async function downloadClassSummaryPdf() {
 }
 
 window.downloadClassSummaryPdf = downloadClassSummaryPdf;
+
+// Review Warnings panel: fix flagged marks point by point (keeps the AI's original marks)
+window.openWarningReviewFor = async function (resultId = null) {
+    const results = window.currentResults || [];
+    if (!results.length) {
+        showToast("Select a session with evaluations first.", "warning");
+        return;
+    }
+    const sessionId = window.currentSelectedSessionId || results[0]?.sessionId;
+    const session = await loadSessionById(sessionId);
+    openWarningReview({
+        results,
+        session,
+        onlyResultId: resultId || null,
+        saveFn: (id, payload) => updateDoc(doc(db, 'testResults', id), payload),
+        onSaved: (res) => {
+            showToast(`✅ Marks updated for ${res.studentName || 'student'} (AI's original marks kept).`, 'success');
+            const sel = document.getElementById('resultSessionSelect');
+            if (sel && sel.value) loadResultsForSession(sel.value);
+        }
+    });
+};
 
 // One-time data repair: older batch syncs saved a fallback class ("Class 12th") / subject on results.
 // Shows the mismatches first and only rewrites the display fields class & subject — never any score.
@@ -1888,6 +1922,17 @@ document.getElementById('editScoreForm')?.addEventListener('submit', async (e) =
             const targetQ = breakdown[parseInt(indexStr)];
             if (!targetQ) return;
 
+            // Keep the AI's original mark the first time a teacher changes it
+            const prevScore = Number(targetQ.earnedMarks !== undefined ? targetQ.earnedMarks : (targetQ.score || 0));
+            if (prevScore !== newScore) {
+                const nowIso = new Date().toISOString();
+                if (!targetQ.teacherEdited) {
+                    targetQ.teacherEdited = { at: nowIso, originalScore: prevScore, originalPoints: Array.isArray(targetQ.points) ? JSON.parse(JSON.stringify(targetQ.points)) : [] };
+                } else {
+                    targetQ.teacherEdited.at = nowIso;
+                }
+            }
+
             if (targetQ.earnedMarks !== undefined) {
                 targetQ.earnedMarks = newScore;
             } else {
@@ -1903,8 +1948,11 @@ document.getElementById('editScoreForm')?.addEventListener('submit', async (e) =
             await updateDoc(doc(db, 'testResults', id), {
                 score: newTotalScore,
                 results: breakdown,
-                breakdown: breakdown
+                breakdown: breakdown,
+                teacherEditedAt: new Date().toISOString(),
+                originalScore: res.originalScore !== undefined ? res.originalScore : (Number(res.score) || 0)
             });
+            if (res.originalScore === undefined) res.originalScore = Number(res.score) || 0;
 
             res.score = newTotalScore;
             showToast("Question score updated successfully!", "success");
