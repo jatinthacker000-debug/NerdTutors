@@ -40,6 +40,10 @@
                 <span class="nav-icon">📈</span>
                 <span class="nav-label">Analytics</span>
             </a>
+            <a href="#insights" class="nav-item" title="Teacher Insights">
+                <span class="nav-icon">🧑‍🏫</span>
+                <span class="nav-label">Teacher Insights</span>
+            </a>
             <a href="#matrix" class="nav-item" title="Question Matrix">
                 <span class="nav-icon">🔢</span>
                 <span class="nav-label">Question Matrix</span>
@@ -726,6 +730,17 @@
                 </div>
             </div>
 
+            <!-- Teacher Insights Page: grade + subject weakness analysis (js/teacher-insights.js) -->
+            <div class="page-section" id="insightsPage" style="display: none;">
+                <div class="content-section">
+                    <div class="section-header">
+                        <h3 class="section-title">🧑‍🏫 Teacher Insights</h3>
+                        <span style="color: #64748b; font-size: 0.85rem;">Pick a grade and subject to see where students are weak and what to do next.</span>
+                    </div>
+                    <div id="insightsRoot"></div>
+                </div>
+            </div>
+
         </div>
     </div>
     </div>
@@ -940,7 +955,7 @@
     </div>
 
     <!-- ==================== FIREBASE & APP SCRIPTS ==================== -->
-    <script type="module" src="dashboard.js?v=272"></script>
+    <script type="module" src="dashboard.js?v=273"></script>
 </body>
 
 </html>
