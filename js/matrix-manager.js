@@ -428,6 +428,7 @@ export function applyQuestionTypeFilter(sortedQuestions, questionIndex, mode) {
  */
 export function renderQuestionMatrix(results) {
     if (results) matrixState.results = results;
+    try { updatePdfPickUi(); } catch (_) {}
 
     const tableHead = document.getElementById('matrixTableHead');
     const tableBody = document.getElementById('matrixTableBody');
@@ -1426,6 +1427,7 @@ function setupMatrixDomListeners(appState) {
     const printBtn = document.getElementById('matrixPrintBtn');
     if (printBtn) {
         printBtn.addEventListener('click', () => printMatrixPdf());
+        setupPdfStudentPicker(printBtn);
     }
 
     // Export Matrix CSV
@@ -1884,12 +1886,150 @@ td.sum, th.sum { background: #f8fafc; font-weight: 800; white-space: nowrap; }
  *   then one question-detail page per test.
  * - One test in view: question-detail page + simple ranking.
  */
+// ============================================
+// CHOOSE STUDENTS FOR THE MATRIX PDF
+// Tick only the students who should appear in the PDF. With nobody chosen,
+// the PDF includes every student in the current view (as before).
+// Class averages and the ranking in the PDF are calculated over the chosen students.
+// ============================================
+matrixState.pdfPick = new Set();     // student keys (lower-case names)
+
+function pdfPickCandidates() {
+    const seen = new Map();
+    dedupeLatestAttempts(getFilteredMatrixResults()).forEach(r => {
+        const key = pdfStudentKey(r.studentName);
+        if (!seen.has(key)) seen.set(key, { key, name: String(r.studentName || 'Anonymous Student').trim(), batch: r.batch || r.targetGroup || '' });
+    });
+    return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Chosen students that are still in the current view. */
+function effectivePdfPick() {
+    const cands = new Set(pdfPickCandidates().map(c => c.key));
+    return new Set([...matrixState.pdfPick].filter(k => cands.has(k)));
+}
+
+function updatePdfPickUi() {
+    const n = effectivePdfPick().size;
+    const pickBtn = document.getElementById('matrixPickStudentsBtn');
+    const printBtn = document.getElementById('matrixPrintBtn');
+    if (pickBtn) {
+        pickBtn.innerHTML = n ? `👥 ${n} chosen` : '👥 Choose students';
+        pickBtn.style.background = n ? '#eef2ff' : '';
+        pickBtn.style.borderColor = n ? '#6366f1' : '';
+        pickBtn.style.color = n ? '#3730a3' : '';
+    }
+    if (printBtn) printBtn.innerHTML = n ? `📄 Print PDF (${n} student${n === 1 ? '' : 's'})` : '📄 Download / Print PDF';
+    const panel = document.getElementById('matrixStudentPicker');
+    if (panel && panel.style.display !== 'none') renderPdfPickPanel();
+}
+
+function renderPdfPickPanel() {
+    const panel = document.getElementById('matrixStudentPicker');
+    if (!panel) return;
+    const q = (panel.querySelector('#matrixPickSearch')?.value || '').toLowerCase().trim();
+    const cands = pdfPickCandidates();
+    const picked = effectivePdfPick();
+    const shown = cands.filter(c => !q || c.name.toLowerCase().includes(q));
+    const list = panel.querySelector('.mp-list');
+    const info = panel.querySelector('.mp-info');
+    if (info) info.textContent = picked.size ? `${picked.size} of ${cands.length} chosen` : `None chosen = all ${cands.length} students`;
+    if (!list) return;
+    list.innerHTML = shown.length ? shown.map(c => `
+        <label class="mp-item"><input type="checkbox" data-key="${escapeHtml(c.key)}" ${picked.has(c.key) ? 'checked' : ''}>
+            <span>${escapeHtml(c.name)}</span>${c.batch ? `<span class="mp-batch">${escapeHtml(c.batch)}</span>` : ''}</label>`).join('')
+        : '<div class="mp-empty">No students match.</div>';
+}
+
+function setupPdfStudentPicker(printBtn) {
+    if (document.getElementById('matrixPickStudentsBtn')) return;
+    if (!document.getElementById('mpStyles')) {
+        const st = document.createElement('style');
+        st.id = 'mpStyles';
+        st.textContent = `
+.mp-wrap { position: relative; display: inline-block; }
+#matrixStudentPicker { position: absolute; right: 0; top: calc(100% + 6px); z-index: 2000; width: 290px; max-width: calc(100vw - 32px); background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; box-shadow: 0 14px 36px rgba(15,23,42,0.18); padding: 0.75rem; text-align: left; }
+#matrixStudentPicker .mp-head { display: flex; justify-content: space-between; align-items: center; font-weight: 800; color: #1e293b; font-size: 0.92rem; margin-bottom: 0.4rem; }
+#matrixStudentPicker .mp-info { font-size: 0.76rem; color: #64748b; margin-bottom: 0.45rem; }
+#matrixStudentPicker input[type="search"] { width: 100%; box-sizing: border-box; padding: 0.4rem 0.55rem; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.86rem; margin-bottom: 0.4rem; }
+#matrixStudentPicker .mp-links { display: flex; gap: 0.75rem; margin-bottom: 0.35rem; }
+#matrixStudentPicker .mp-links button { background: none; border: none; padding: 0; color: #4338ca; font-weight: 700; font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
+#matrixStudentPicker .mp-list { max-height: 260px; overflow-y: auto; border-top: 1px solid #f1f5f9; padding-top: 0.3rem; }
+#matrixStudentPicker .mp-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.2rem; font-size: 0.88rem; color: #1e293b; cursor: pointer; border-radius: 6px; }
+#matrixStudentPicker .mp-item:hover { background: #f8fafc; }
+#matrixStudentPicker .mp-item input { width: 16px; height: 16px; cursor: pointer; }
+#matrixStudentPicker .mp-batch { margin-left: auto; font-size: 0.7rem; color: #0369a1; background: #e0f2fe; border-radius: 999px; padding: 0 0.45rem; }
+#matrixStudentPicker .mp-empty { color: #94a3b8; font-size: 0.84rem; padding: 0.5rem 0.2rem; }
+#matrixStudentPicker .mp-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.55rem; border-top: 1px solid #f1f5f9; padding-top: 0.55rem; }
+#matrixStudentPicker .mp-foot button { border-radius: 7px; padding: 0.4rem 0.8rem; font-weight: 700; font-size: 0.84rem; cursor: pointer; }
+`;
+        document.head.appendChild(st);
+    }
+
+    const wrap = document.createElement('span');
+    wrap.className = 'mp-wrap';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'matrixPickStudentsBtn';
+    btn.className = 'btn btn-secondary';
+    btn.title = 'Choose which students appear in the PDF';
+    btn.innerHTML = '👥 Choose students';
+    const panel = document.createElement('div');
+    panel.id = 'matrixStudentPicker';
+    panel.style.display = 'none';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Choose students for the PDF');
+    panel.innerHTML = `
+        <div class="mp-head"><span>Students in the PDF</span></div>
+        <div class="mp-info"></div>
+        <input type="search" id="matrixPickSearch" placeholder="Search name…" autocomplete="off">
+        <div class="mp-links"><button type="button" data-mp="all">Select all</button><button type="button" data-mp="none">Clear</button></div>
+        <div class="mp-list"></div>
+        <div class="mp-foot">
+            <button type="button" data-mp="close" style="background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;">Done</button>
+            <button type="button" data-mp="print" style="background:linear-gradient(135deg,#1e3c72,#2a5298);border:none;color:#fff;">📄 Print PDF</button>
+        </div>`;
+    printBtn.parentNode.insertBefore(wrap, printBtn);
+    wrap.appendChild(btn);
+    wrap.appendChild(panel);
+
+    const close = () => { panel.style.display = 'none'; };
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (panel.style.display === 'none') { panel.style.display = 'block'; renderPdfPickPanel(); panel.querySelector('#matrixPickSearch')?.focus(); }
+        else close();
+    });
+    panel.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = e.target.closest('[data-mp]')?.dataset.mp;
+        if (act === 'all') { matrixState.pdfPick = new Set(pdfPickCandidates().map(c => c.key)); updatePdfPickUi(); }
+        else if (act === 'none') { matrixState.pdfPick = new Set(); updatePdfPickUi(); }
+        else if (act === 'close') close();
+        else if (act === 'print') { close(); printMatrixPdf(); }
+    });
+    panel.addEventListener('change', (e) => {
+        const cb = e.target.closest('input[type="checkbox"][data-key]');
+        if (!cb) return;
+        // keep only students still in view, then apply the tick
+        matrixState.pdfPick = effectivePdfPick();
+        if (cb.checked) matrixState.pdfPick.add(cb.dataset.key); else matrixState.pdfPick.delete(cb.dataset.key);
+        updatePdfPickUi();
+    });
+    panel.addEventListener('input', (e) => { if (e.target.id === 'matrixPickSearch') renderPdfPickPanel(); });
+    document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    updatePdfPickUi();
+}
+
 export function printMatrixPdf() {
-    const results = dedupeLatestAttempts(getFilteredMatrixResults());
+    let results = dedupeLatestAttempts(getFilteredMatrixResults());
     if (!results.length) {
         alert("No matrix data to print.");
         return;
     }
+    // Only the students chosen with "👥 Choose students" (none chosen = everyone in view)
+    const picked = effectivePdfPick();
+    if (picked.size) results = results.filter(r => picked.has(pdfStudentKey(r.studentName)));
 
     const qTypeVal = document.getElementById('matrixQuestionTypeFilter')?.value || 'all';
     const filterLabel = (id) => {
@@ -1902,7 +2042,8 @@ export function printMatrixPdf() {
         filterLabel('matrixSubjectFilter'),
         filterLabel('matrixBatchFilter'),
         filterLabel('matrixQuestionTypeFilter'),
-        searchVal ? `Search: "${searchVal}"` : ''
+        searchVal ? `Search: "${searchVal}"` : '',
+        picked.size ? `Chosen: ${picked.size} student${picked.size === 1 ? '' : 's'}` : ''
     ].filter(Boolean);
 
     const exams = groupResultsIntoExams(results);
