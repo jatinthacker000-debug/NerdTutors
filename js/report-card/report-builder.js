@@ -666,7 +666,10 @@ export function validateReportDetailed(parsed) {
                 if (!isHalfStep(p.marks)) add(q.qNum, 'step', `${q.qNum} ${p.id}: ${fmtMarks(p.marks)} marks is not a step of 1 or 0.5.`);
             });
             const pSum = q.points.reduce((s, p) => s + p.marks, 0);
-            if (!near(pSum + extra, q.score)) {
+            // Points beyond the maximum are capped ("any TWO points": a student who writes 3 still
+            // gets 2), so the expected mark is the point total limited to the question maximum.
+            const expected = Math.min(pSum + extra, q.max);
+            if (!near(expected, q.score)) {
                 const extraTxt = extra ? ` + extra ${fmtMarks(extra)}` : '';
                 add(q.qNum, 'sum', `${q.qNum}: point marks add to ${fmtMarks(pSum)}${extraTxt}, but the question was given ${fmtMarks(q.score)}.`);
             }
