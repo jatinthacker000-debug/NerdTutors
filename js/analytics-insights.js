@@ -12,7 +12,7 @@
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=269';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=270';
 
 const ui = {
     charts: {},

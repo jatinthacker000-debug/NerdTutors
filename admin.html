@@ -384,6 +384,9 @@
                                 <option value="student">🎓 Student version</option>
                                 <option value="teacher">🧑‍🏫 Teacher version</option>
                             </select>
+                            <button id="btnReviewWarnings" type="button" onclick="window.openWarningReviewFor()" style="display: none; background: #dc2626; color: white; border: none; padding: 0.55rem 1rem; border-radius: 7px; font-size: 0.88rem; font-weight: 700; cursor: pointer; align-items: center; gap: 0.4rem; box-shadow: 0 2px 6px rgba(220,38,38,0.25);" title="Fix marks where the point marks, question marks or total do not add up">
+                                ⚠️ Review Warnings
+                            </button>
                             <button id="btnClassSummaryPdf" type="button" onclick="window.downloadClassSummaryPdf()" style="background: #b45309; color: white; border: none; padding: 0.55rem 1rem; border-radius: 7px; font-size: 0.88rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 6px rgba(180,83,9,0.2);" title="Question-wise average, % of students who lost marks, weak topics and all extra points awarded">
                                 📊 Class Summary (Teacher PDF)
                             </button>
@@ -1198,7 +1201,7 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=267"></script>
+    <script type="module" src="admin.js?v=268"></script>
 </body>
 
 </html>

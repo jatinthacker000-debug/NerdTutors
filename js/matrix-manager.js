@@ -1,6 +1,6 @@
 import { formatExamName } from './student-progress-chart.js';
 import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
-import { getQuestionTopic } from './report-card/report-builder.js?v=2';
+import { getQuestionTopic } from './report-card/report-builder.js?v=3';
 // ============================================
 // QUESTION PERFORMANCE MATRIX MODULE
 // Generates and manages the Question-by-Student Marks Grid
