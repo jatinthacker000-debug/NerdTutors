@@ -17,7 +17,7 @@
 // Firestore write is passed in by session-manager.js.
 // ============================================
 
-import { parseR14, validateReportDetailed, getModelPoints, normQ, fmtMarks, esc } from '../report-card/report-builder.js?v=3';
+import { parseR14, validateReportDetailed, getModelPoints, normQ, fmtMarks, esc } from '../report-card/report-builder.js?v=4';
 
 const STATUS_MARKS = { full: 1, half: 0.5, missing: 0 };
 const STATUS_LABEL = { full: 'Full', half: 'Half', missing: 'Missing' };
@@ -114,7 +114,8 @@ export function applyEdits(res, edits, extraKeep, nowIso = new Date().toISOStrin
                 const st = statuses[id] || pointStatusOf(p);
                 return { ...p, status: STATUS_LABEL[st], marks: STATUS_MARKS[st] };
             });
-            newScore = q.points.reduce((s, p) => s + p.marks, 0) + extraFor(qNum);
+            // Capped at the question maximum: extra correct points can't take a question above full marks
+            newScore = Math.min(q.points.reduce((s, p) => s + p.marks, 0) + extraFor(qNum), maxOf(q));
         } else if (e && e.direct !== undefined) {
             newScore = toNum(e.direct, origScore);
         } else {
@@ -238,7 +239,7 @@ function questionCard(q, idx, warnMsgs, nextQ, extrasForQ, resolved = false) {
             ${body}
             ${extrasHtml}
             ${pts.length && !resolved && !edit.restore && !edit.statuses && warnMsgs.some(m => /point marks add to/.test(m)) ? (() => {
-                const pSum = pts.reduce((s2, p) => s2 + STATUS_MARKS[pointStatusOf(p)], 0) + extrasForQ.filter(({ i }) => ui.extraKeep[i] !== false).reduce((s2, { e }) => s2 + toNum(e.marks, 0.5), 0);
+                const pSum = Math.min(pts.reduce((s2, p) => s2 + STATUS_MARKS[pointStatusOf(p)], 0) + extrasForQ.filter(({ i }) => ui.extraKeep[i] !== false).reduce((s2, { e }) => s2 + toNum(e.marks, 0.5), 0), max);
                 return `<button type="button" class="wr-link wr-usesum" data-idx="${idx}">✔ Points are right — set ${esc(qNum)} to ${fmtMarks(pSum)}</button> `;
             })() : ''}
             ${q.teacherEdited ? `<button type="button" class="wr-link wr-restore" data-idx="${idx}">${edit.restore ? '↩ Keep teacher marks' : '↩ Restore AI marks'}</button>` : ''}
