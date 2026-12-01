@@ -15,7 +15,7 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=266';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=267';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
@@ -159,6 +159,18 @@ async function loadTestResults() {
                 _noDate: !dateObj
             });
         });
+
+        // Class & subject come from the result's test session (source of truth). Older batch
+        // syncs stored a fallback "Class 12th" on Class 10 results, which hid them from filters.
+        if (Array.isArray(analyticsSessions) && analyticsSessions.length) {
+            const sessById = new Map(analyticsSessions.map(s => [s.id, s]));
+            appState.testResults.forEach(r => {
+                const sess = r.sessionId ? sessById.get(r.sessionId) : null;
+                if (!sess) return;
+                if (sess.class && r.class !== sess.class) { r.storedClass = r.class; r.class = sess.class; }
+                if (sess.subject && r.subject !== sess.subject) { r.storedSubject = r.subject; r.subject = sess.subject; }
+            });
+        }
 
         // Sort in memory by date descending
         appState.testResults.sort((a, b) => b.submittedAt - a.submittedAt);
@@ -859,8 +871,8 @@ function aggregateStudentsData(results) {
                 name: rawName,
                 studentId: res.studentId || null,
                 rollNumber: detectedRoll,
-                class: res.class || 'Class 12th',
-                subject: res.subject || 'Economics',
+                class: res.class || 'N/A',
+                subject: res.subject || 'N/A',
                 batch: res.batch || res.targetGroup || 'Both',
                 tests: [],
                 totalPointsEarned: 0,

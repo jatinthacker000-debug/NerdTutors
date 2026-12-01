@@ -640,8 +640,8 @@ async function submitGoogleBatchJob() {
                     batchId: data.batchId,
                     sessionId: selectedBundleSession?.id || null,
                     sessionName: selectedBundleSession?.name || 'Exam Assessment',
-                    class: selectedBundleSession?.class || 'Class 12th',
-                    subject: selectedBundleSession?.subject || 'Business Studies',
+                    class: selectedBundleSession?.class || '',
+                    subject: selectedBundleSession?.subject || '',
                     maxMarks: Number(selectedBundleSession?.maxMarks) || 30,
                     targetGroup: selectedBundleSession?.targetGroup || 'Both',
                     studentsMetadata: pendingStudents.map(st => ({ studentName: st.studentName || "Student" }))
@@ -826,7 +826,7 @@ async function submitGoogleBatchJob() {
                     ...job,
                     sessionId: job.sessionId || meta.sessionId || null,
                     sessionName: (job.sessionName && job.sessionName !== 'Vertex AI Batch Job') ? job.sessionName : (meta.sessionName || job.sessionName),
-                    class: job.class || meta.class || 'Class 12th',
+                    class: job.class || meta.class || '',
                     subject: job.subject || meta.subject || '',
                     maxMarks: job.maxMarks || meta.maxMarks || 30,
                     targetGroup: job.targetGroup || meta.targetGroup || 'Both',
@@ -920,7 +920,7 @@ async function submitGoogleBatchJob() {
         // Format "test 1" -> "Test 1"
         clean = clean.replace(/\btest\s*(\d+)/i, 'Test $1');
 
-        let grade = job.class || 'Class 12th';
+        let grade = job.class || '';
         return {
             cleanTestTitle: clean,
             examDateStr: examDateStr,
@@ -1247,6 +1247,23 @@ async function submitGoogleBatchJob() {
                     }
                 }
 
+                // Class & subject ALWAYS come from the test session itself (never a hard-coded fallback)
+                if (batchJobData.sessionId) {
+                    let sessDoc = Array.isArray(bundleSessionsList) ? bundleSessionsList.find(s => s.id === batchJobData.sessionId) : null;
+                    if (!sessDoc) {
+                        try {
+                            const sSnap = await getDoc(doc(db, 'testSessions', batchJobData.sessionId));
+                            if (sSnap.exists()) sessDoc = { id: sSnap.id, ...sSnap.data() };
+                        } catch (_) {}
+                    }
+                    if (sessDoc) {
+                        if (sessDoc.class) batchJobData.class = sessDoc.class;
+                        if (sessDoc.subject) batchJobData.subject = sessDoc.subject;
+                        if (sessDoc.targetGroup && !batchJobData.targetGroup) batchJobData.targetGroup = sessDoc.targetGroup;
+                    }
+                }
+                if (!batchJobData.class) console.warn("⚠️ Could not resolve class from the test session; saving class as 'N/A'.");
+
                 console.log("📋 Resolved Job Metadata for Firestore Insertion:", {
                     sessionId: batchJobData.sessionId,
                     sessionName: batchJobData.sessionName,
@@ -1282,7 +1299,7 @@ async function submitGoogleBatchJob() {
                 const sessionDetails = parseBatchSessionDetails(batchJobData);
                 const resolvedSubject = (batchJobData.subject && batchJobData.subject !== 'General' && batchJobData.subject !== 'General Subject')
                     ? batchJobData.subject
-                    : (sessionDetails.subject || 'Accountancy');
+                    : (sessionDetails.subject || 'N/A');
 
                 // Check already-synced students for this batch to prevent duplicate Firestore entries
                 const existingBatchDocs = [];
@@ -1327,7 +1344,7 @@ async function submitGoogleBatchJob() {
                                 studentName: studentName,
                                 studentId: null,
                                 batch: batchJobData.targetGroup || 'Both',
-                                class: batchJobData.class || 'Class 12th',
+                                class: batchJobData.class || 'N/A',
                                 subject: resolvedSubject,
                                 sessionId: batchJobData.sessionId || null,
                                 sessionName: sessionDetails.cleanTestTitle || batchJobData.sessionName || 'Batch Exam',
@@ -1336,6 +1353,8 @@ async function submitGoogleBatchJob() {
                                 overallFeedback: item.result.overallFeedback || '',
                                 improvements: item.result.improvements || [],
                                 breakdown: item.result.results || [],
+                                extraPoints: Array.isArray(item.result.extraPoints) ? item.result.extraPoints : [],
+                                rawOutput: typeof item.rawOutput === 'string' ? item.rawOutput.slice(0, 200000) : '',
                                 modelUsed: 'gemini-4-argon',
                                 isBatchEvaluated: true,
                                 batchId: batchId,

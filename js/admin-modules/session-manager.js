@@ -55,6 +55,7 @@ import {
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
 import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-extractor.js';
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
+import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument } from '../report-card/report-builder.js';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -268,8 +269,8 @@ export async function loadResultsForSession(sessionId) {
                     <td style="padding: 1rem;">
                         <span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(res.batch || res.targetGroup || 'Both')}</span>
                     </td>
-                    <td style="padding: 1rem; color: #4a5568;">${escapeHtml(res.class || 'Class 12th')}</td>
-                    <td style="padding: 1rem; color: #4a5568;">${escapeHtml(res.subject || 'General')}</td>
+                    <td style="padding: 1rem; color: #4a5568;">${escapeHtml(findSessionForResult(res)?.class || res.class || 'N/A')}</td>
+                    <td style="padding: 1rem; color: #4a5568;">${escapeHtml(findSessionForResult(res)?.subject || res.subject || 'General')}</td>
                     <td style="padding: 1rem;">
                         <span style="background: #edf2f7; padding: 0.25rem 0.5rem; border-radius: 4px; font-weight: 700; color: #2b6cb0; display: inline-flex; align-items: center; gap: 0.35rem;">
                             <span>${Number(res.score) || 0} / ${Number(res.maxMarks) || 0}</span>
@@ -874,252 +875,38 @@ function getCorrectAnswer(markingSchemeText, index, questionNumber = '', questio
 // REPORT CARD RENDERING & BULK EXPORT ENGINE
 // ============================================
 
-export function buildReportCardContent(res, markingSchemeText = '') {
-    const completedDate = res.createdAt ? (res.createdAt.toDate ? res.createdAt.toDate() : new Date(res.createdAt.seconds * 1000)) : (res.submittedAt ? (res.submittedAt.toDate ? res.submittedAt.toDate() : new Date(res.submittedAt)) : new Date());
-    const dateStr = completedDate.toLocaleDateString();
-    const timeStr = completedDate.toLocaleTimeString();
+// Report version for all admin report buttons: 'student' (default) or 'teacher'
+export function getReportMode() {
+    const sel = document.getElementById('reportVersionSelect');
+    if (sel && sel.value) return sel.value === 'teacher' ? 'teacher' : 'student';
+    try { return localStorage.getItem('nt_report_mode') === 'teacher' ? 'teacher' : 'student'; } catch (_) { return 'student'; }
+}
 
-    const questionsArr = res.results || res.breakdown || [];
-    let totalMarks = Number(res.maxMarks) || 0;
-    let earnedMarks = res.score !== undefined ? Number(res.score) : 0;
-    if (!totalMarks) {
-        questionsArr.forEach(q => {
-            totalMarks += q.marks !== undefined ? Number(q.marks) : Number(q.maxMarks || 0);
-        });
+function findSessionForResult(res) {
+    if (!res || !res.sessionId) return null;
+    return (allTestSessions || []).find(s => s.id === res.sessionId)
+        || (window.currentSessions || []).find(s => s.id === res.sessionId)
+        || null;
+}
+
+async function loadSessionById(sessionId) {
+    if (!sessionId) return null;
+    let session = (allTestSessions || []).find(s => s.id === sessionId) || (window.currentSessions || []).find(s => s.id === sessionId) || null;
+    if (!session) {
+        try {
+            const sSnap = await getDoc(doc(db, 'testSessions', sessionId));
+            if (sSnap.exists()) session = { id: sSnap.id, ...sSnap.data() };
+        } catch (_) {}
     }
-    if (earnedMarks === 0 && questionsArr.length > 0) {
-        questionsArr.forEach(q => {
-            earnedMarks += q.earnedMarks !== undefined ? Number(q.earnedMarks) : Number(q.score || 0);
-        });
-    }
-    totalMarks = Math.max(1, totalMarks);
+    return session;
+}
 
-    const pct = Math.round((earnedMarks / totalMarks) * 100);
-
-    let grade = 'F';
-    let performance = 'Needs Work';
-    if (pct >= 90) { grade = 'A+'; performance = 'Excellent'; }
-    else if (pct >= 80) { grade = 'A'; performance = 'Very Good'; }
-    else if (pct >= 70) { grade = 'B'; performance = 'Good'; }
-    else if (pct >= 50) { grade = 'C'; performance = 'Average'; }
-    else if (pct >= 33) { grade = 'D'; performance = 'Below Average'; }
-
-    let correctCount = 0;
-    let partialCount = 0;
-    let incorrectCount = 0;
-
-    questionsArr.forEach(q => {
-        const eM = Number(q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0));
-        const mM = Number(q.marks !== undefined ? q.marks : (q.maxMarks || 1));
-        if (eM === mM) {
-            correctCount++;
-        } else if (eM === 0) {
-            incorrectCount++;
-        } else {
-            partialCount++;
-        }
-    });
-
-    const wrongQuestions = questionsArr.filter(q => {
-        const earned = Number(q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0));
-        const max = Number(q.marks !== undefined ? q.marks : (q.maxMarks || 1));
-        return earned < max;
-    });
-
-    let appealHtml = '';
-    if (res.totalAppealPotential && res.totalAppealPotential !== 'Low') {
-        appealHtml = `
-            <div style="background: #fffaf0; border: 1px solid #feebc8; border-left: 4px solid #dd6b20; border-radius: 8px; padding: 1.25rem; margin-top: 1.5rem;">
-                <h4 style="color: #dd6b20; margin: 0 0 0.5rem 0; font-size: 1.1rem; font-weight: 700;">⚖️ Re-evaluation Appeal Advisor</h4>
-                <p style="color: #7b341e; font-weight: 700; margin: 0 0 0.25rem 0; font-size: 0.95rem;">Appeal Case: ${escapeHtml(res.totalAppealPotential)}</p>
-                <p style="color: #7b341e; margin: 0; font-size: 0.9rem; line-height: 1.5;">${escapeHtml(res.appealSummary || '')}</p>
-            </div>
-        `;
-    }
-
-    return `
-        <div class="header">
-            <h1>NERD TUTORS</h1>
-            <p>EVALUATION REPORT CARD</p>
-        </div>
-        
-        <div class="meta-grid">
-            <div class="meta-item">
-                <span class="label">Student Name</span>
-                <span class="value">${escapeHtml(res.studentName || 'Student')}</span>
-            </div>
-            <div class="meta-item">
-                <span class="label">Batch / Group</span>
-                <span class="value">${escapeHtml(res.batch || res.targetGroup || 'Both')}</span>
-            </div>
-            <div class="meta-item">
-                <span class="label">Date Evaluated</span>
-                <span class="value">${dateStr}</span>
-            </div>
-            <div class="meta-item">
-                <span class="label">Class</span>
-                <span class="value">${escapeHtml(res.class || 'N/A')}</span>
-            </div>
-            <div class="meta-item">
-                <span class="label">Subject</span>
-                <span class="value">${escapeHtml(res.subject || 'N/A')}</span>
-            </div>
-        </div>
-
-        <!-- Split Dashboard Panel -->
-        <div class="dashboard-split">
-            
-            <!-- Left Score Card -->
-            <div class="score-card-left report-block">
-                <div class="card-title">🏆 Final Score</div>
-                <div class="score-display">${earnedMarks} / ${totalMarks}</div>
-                <div class="score-stats">
-                    <div class="stat-row">
-                        <span>Grade:</span>
-                        <strong>${grade}</strong>
-                    </div>
-                    <div class="stat-row">
-                        <span>Performance:</span>
-                        <strong style="color: #dd6b20;">${performance}</strong>
-                    </div>
-                    <div class="stat-row">
-                        <span>Maximum Marks:</span>
-                        <strong>${totalMarks}</strong>
-                    </div>
-                    <div class="stat-row">
-                        <span>Marks Lost:</span>
-                        <strong style="color: #c53030;">${Math.max(0, totalMarks - earnedMarks)}</strong>
-                    </div>
-                </div>
-                <div class="badge-row">
-                    <div class="badge-box correct">
-                        <span class="badge-num">${correctCount}</span>
-                        <span>Correct</span>
-                    </div>
-                    <div class="badge-box partial">
-                        <span class="badge-num">${partialCount}</span>
-                        <span>Partial</span>
-                    </div>
-                    <div class="badge-box incorrect">
-                        <span class="badge-num">${incorrectCount}</span>
-                        <span>Incorrect</span>
-                    </div>
-                </div>
-                <div style="text-align: center; color: #718096; font-size: 0.72rem; margin-top: 0.75rem; border-top: 1px dashed #e2e8f0; padding-top: 0.4rem; width: 100%;">Time Evaluated: ${timeStr}</div>
-            </div>
-
-            <!-- Right Question Grid Card -->
-            <div class="perf-card-right">
-                <div class="card-title" style="color: #1e3c72;">📋 Question Performance</div>
-                <div class="perf-grid">
-                    ${questionsArr.map((q, idx) => {
-                        const eM = Number(q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0));
-                        const mM = Number(q.marks !== undefined ? q.marks : (q.maxMarks || 1));
-                        const qLabel = q.questionNumber || `Q${idx + 1}`;
-                        
-                        let bgClass = 'correct';
-                        let icon = '✓';
-                        if (eM === 0) {
-                            bgClass = 'incorrect';
-                            icon = '✗';
-                        } else if (eM < mM) {
-                            bgClass = 'partial';
-                            icon = '!';
-                        }
-
-                        return `
-                            <div class="perf-badge ${bgClass}">
-                                <span style="font-weight: 700; margin-bottom: 0.15rem;">${qLabel}</span>
-                                <span style="font-size: 0.95rem; margin-bottom: 0.15rem;">${icon}</span>
-                                <span style="font-weight: 500; opacity: 0.85;">${eM}/${mM}</span>
-                            </div>
-                        `;
-                    }).join('')}
-                </div>
-                <div class="legend-row">
-                    <div><span style="color: #15803d;">✓</span> Correct (Full Marks)</div>
-                    <div><span style="color: #b7791f;">!</span> Partial (Partial Marks)</div>
-                    <div><span style="color: #c53030;">✗</span> Incorrect (No Marks)</div>
-                </div>
-                <div class="info-note">
-                    <span>💡</span>
-                    <span><strong>Note:</strong> This sheet lists only the questions where marks were lost. Review your mistakes and the model answers below to prepare for corrections.</span>
-                </div>
-            </div>
-        </div>
-
-        ${res.overallFeedback ? `
-        <div class="report-block">
-            <h3 class="section-title">📋 Performance Summary</h3>
-            <p style="margin-top: 0.5rem; line-height: 1.5;">${formatDisplayText(res.overallFeedback)}</p>
-        </div>
-        ` : ''}
-
-        ${res.improvements && res.improvements.length > 0 ? `
-        <div class="report-block">
-            <h3 class="section-title">🚀 Areas to Improve</h3>
-            <ul>
-                ${res.improvements.map(imp => `<li>${formatDisplayText(imp)}</li>`).join('')}
-            </ul>
-        </div>
-        ` : ''}
-
-        ${wrongQuestions.length > 0 ? `
-        <div class="mistakes-section-wrapper" style="margin-top: 1.25rem;">
-            <h3 class="section-title">🔍 Detailed Question-by-Question Mistakes</h3>
-            <div style="margin-top: 0.85rem;">
-                ${wrongQuestions.map((q, idx) => {
-                    const originalIndex = questionsArr.findIndex(x => x.questionNumber === q.questionNumber || x.questionText === q.questionText);
-                    const earned = q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0);
-                    const max = q.marks !== undefined ? q.marks : (q.maxMarks || 1);
-                    const studentAns = q.studentAnswer || q.extractedAnswer || q.studentAnswerText || '';
-                    const qText = q.questionText || q.questionNumber || `Question ${originalIndex + 1}`;
-                    const rawAns = q.modelAnswer || getCorrectAnswer(markingSchemeText, originalIndex >= 0 ? originalIndex : idx, q.questionNumber, questionsArr);
-                    const isMcq = (max <= 1.0) && (/mcq/i.test(q.questionNumber || '') || /option/i.test(rawAns));
-                    const correctAns = cleanModelAnswer(rawAns, isMcq);
-                    
-                    return `
-                    <div class="question-mistake-card report-block" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem; margin-bottom: 0.85rem; display: block; width: 100%; break-inside: avoid; page-break-inside: avoid; box-sizing: border-box;">
-                        <div style="display: flex; justify-content: space-between; border-bottom: 1px solid #edf2f7; padding-bottom: 0.5rem; margin-bottom: 0.5rem; gap: 1rem; align-items: flex-start;">
-                            <strong>${formatDisplayText(qText)}</strong>
-                            <span style="font-weight: bold; background: #fed7d7; color: #9b2c2c; padding: 0.25rem 0.75rem; border-radius: 12px; white-space: nowrap; flex-shrink: 0;">${earned} / ${max}</span>
-                        </div>
-                        ${studentAns ? `<p style="margin: 0 0 0.5rem 0; font-size: 0.95rem;"><strong>Student Answer:</strong> <em>"${nerdHighlightMistakes(studentAns, q.incorrectPhrases)}"</em></p>` : ''}
-                        ${q.incorrectPhrases && q.incorrectPhrases.length > 0 ? `
-                            <div style="margin: 0.5rem 0; background: #fff5f5; border: 1px solid #fed7d7; padding: 0.75rem; border-radius: 6px; font-size: 0.9rem; break-inside: avoid;">
-                                <strong style="color: #c53030; display: block; margin-bottom: 0.25rem;">❌ Identified Mistakes in Student Text:</strong>
-                                <ul style="margin: 0; padding-left: 1.25rem; color: #9b2c2c;">
-                                    ${q.incorrectPhrases.map(phrase => `
-                                        <li>
-                                            <span style="background: #fecaca; color: #991b1b; font-weight: 700; padding: 0 3px; border-radius: 3px; border-bottom: 2px solid #dc2626;">"${nerdHighlightMistakes(phrase.wrongText, [])}"</span> 
-                                            &mdash; <span style="font-style: italic; color: #4a5568;">${escapeHtml(phrase.explanation)}</span>
-                                        </li>
-                                    `).join('')}
-                                </ul>
-                            </div>
-                        ` : ''}
-                        ${q.feedback ? `<p style="margin: 0 0 0.5rem 0; font-size: 0.95rem; color: #c53030;"><strong>Feedback:</strong> ${formatDisplayText(q.feedback)}</p>` : ''}
-                        <div style="margin-top: 0.5rem; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 0.75rem; border-radius: 6px; font-size: 0.9rem; color: #15803d; line-height: 1.5;">
-                            <strong>🔑 Correct Answer:</strong>
-                            <div style="margin-top: 0.25rem;">${formatDisplayText(correctAns)}</div>
-                        </div>
-                        ${q.improvements && q.improvements.length > 0 ? `
-                            <div style="font-size: 0.9rem; color: #dd6b20; margin-top: 0.5rem;">
-                                <strong>Required Answer / Corrective Steps:</strong>
-                                <ul style="margin: 0.25rem 0 0 0;">
-                                    ${q.improvements.map(i => `<li>${formatDisplayText(i)}</li>`).join('')}
-                                </ul>
-                            </div>
-                        ` : ''}
-                    </div>
-                    `;
-                }).join('')}
-            </div>
-        </div>
-        ` : ''}
-
-        ${appealHtml}
-    `;
+// Builds the report card body using the shared R14 point-wise builder.
+// Class / subject / chapter come from the test session, never from a fixed value.
+export function buildReportCardContent(res, markingSchemeText = '', opts = {}) {
+    const session = opts.session || findSessionForResult(res);
+    const scheme = markingSchemeText || session?.markingScheme || '';
+    return buildReportHtml(res, session, scheme, { mode: opts.mode || getReportMode() });
 }
 
 window.printReportCard = async function(resultId) {
@@ -1147,116 +934,12 @@ window.printReportCard = async function(resultId) {
             return;
         }
 
-        // Fetch marking scheme text dynamically
-        let markingSchemeText = '';
-        if (window.currentSessions) {
-            const sess = window.currentSessions.find(s => s.id === res.sessionId);
-            if (sess) {
-                markingSchemeText = sess.markingScheme || '';
-            }
-        }
-        if (!markingSchemeText && res.sessionId) {
-            try {
-                const sDoc = await getDoc(doc(db, 'testSessions', res.sessionId));
-                if (sDoc.exists()) {
-                    markingSchemeText = sDoc.data().markingScheme || '';
-                }
-            } catch (_) {}
-        }
+        const session = await loadSessionById(res.sessionId);
+        const markingSchemeText = session?.markingScheme || '';
+        const mode = getReportMode();
+        const reportContentHtml = buildReportCardContent(res, markingSchemeText, { session, mode });
+        const reportHtml = buildPrintableDocument(reportContentHtml, `Report Card - ${res.studentName || 'Student'}${mode === 'teacher' ? ' (Teacher)' : ''}`);
 
-        const reportContentHtml = buildReportCardContent(res, markingSchemeText);
-
-        const reportHtml = `<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Report Card - ${escapeHtml(res.studentName || 'Student')}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&display=swap" rel="stylesheet">
-    <style>
-        @page { size: A4 portrait; margin: 5mm 6mm; }
-        *, *:before, *:after {
-            box-sizing: border-box !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-        }
-        body { font-family: 'Poppins', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 6mm 6mm; margin: 0 auto; max-width: 100%; box-sizing: border-box;
-            color: #2d3748; 
-            line-height: 1.5; 
-        }
-        .header { border-bottom: 4px solid #1e3c72; padding-bottom: 0.5rem; margin-bottom: 1rem; text-align: center; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .header h1 { margin: 0; color: #1e3c72; font-size: 2rem; font-weight: 800; letter-spacing: 1px; }
-        .header p { margin: 6px 0 0 0; color: #718096; font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; font-weight: 600; }
-        
-        .meta-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.75rem; margin-bottom: 1rem; background: #f8fafc; padding: 0.75rem; border-radius: 12px; border: 1px solid #e2e8f0; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .meta-item { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.95rem; }
-        .meta-item .label { font-weight: 500; color: #718096; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; }
-        .meta-item .value { font-weight: 700; color: #2d3748; }
-
-        .dashboard-split { display: flex; gap: 1rem; margin-bottom: 1.5rem; align-items: stretch; flex-wrap: wrap; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .score-card-left { flex: 1; min-width: 250px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; align-items: center; justify-content: space-between; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .perf-card-right { flex: 1.5; min-width: 300px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; break-inside: avoid !important; page-break-inside: avoid !important; }
-        
-        .card-title { font-weight: 700; font-size: 0.8rem; color: #c53030; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem; }
-        .score-display { font-size: 2.75rem; font-weight: 900; color: #c53030; line-height: 1; margin: 0.25rem 0 0.5rem 0; text-align: center; }
-        
-        .score-stats { width: 100%; border-top: 1px solid #edf2f7; padding-top: 0.5rem; margin-bottom: 0.75rem; }
-        .stat-row { display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568; }
-        
-        .badge-row { display: flex; gap: 0.4rem; width: 100%; justify-content: space-between; margin-top: auto; }
-        .badge-box { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.4rem 0.2rem; border-radius: 8px; font-size: 0.7rem; font-weight: 600; text-align: center; }
-        .badge-box.correct { background-color: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d; }
-        .badge-box.partial { background-color: #fffaf0; border: 1px solid #fef3c7; color: #b7791f; }
-        .badge-box.incorrect { background-color: #fff5f5; border: 1px solid #fed7d7; color: #c53030; }
-        .badge-num { font-size: 1rem; font-weight: 900; margin-bottom: 0.1rem; }
-
-        .perf-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; margin-bottom: 0.75rem; }
-        .perf-badge { display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid transparent; padding: 0.4rem 0.2rem; font-size: 0.7rem; }
-        .perf-badge.correct { background-color: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
-        .perf-badge.partial { background-color: #fffaf0; border-color: #fef3c7; color: #b7791f; }
-        .perf-badge.incorrect { background-color: #fff5f5; border-color: #fed7d7; color: #c53030; }
-        
-        .legend-row { display: flex; gap: 0.5rem; font-size: 0.68rem; font-weight: 600; color: #718096; margin-top: auto; border-top: 1px solid #edf2f7; padding-top: 0.5rem; flex-wrap: wrap; }
-        .info-note { background-color: #f0f4f8; border: 1px solid #d0d7de; border-left: 4px solid #1e3c72; border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: #3182ce; line-height: 1.3; display: flex; align-items: flex-start; gap: 0.35rem; margin-top: 0.75rem; text-align: left; }
-
-        .section-title { color: #1e3c72; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.4rem; margin-top: 1.5rem; font-size: 1.15rem; font-weight: 700; break-after: avoid !important; page-break-after: avoid !important; }
-        ul { padding-left: 1.25rem; }
-        li { margin-bottom: 0.4rem; font-size: 0.9rem; color: #4a5568; }
-        p { font-size: 0.9rem; color: #4a5568; }
-        
-        .report-block {
-            display: block;
-            width: 100%;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-            box-sizing: border-box !important;
-        }
-
-        @media print {
-            .no-print, .no-print * {
-                display: none !important;
-                visibility: hidden !important;
-            }
-            body {
-                padding: 0 !important;
-                margin: 0 !important;
-                background: #ffffff !important;
-            }
-        }
-    </style>
-</head>
-<body>
-    <div class="no-print" style="position: fixed; top: 14px; right: 18px; z-index: 99999; display: flex; gap: 10px; background: rgba(255,255,255,0.95); padding: 8px 12px; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); border: 1px solid #cbd5e1;">
-        <button onclick="window.print()" style="background: linear-gradient(135deg, #1e3c72, #2a5298); color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 700; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 6px rgba(30,60,114,0.3);">
-            🖨️ Print / Save PDF
-        </button>
-        <button onclick="window.close()" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">
-            ✕ Close
-        </button>
-    </div>
-
-    ${reportContentHtml}
-</body>
-</html>`;
 
         printWindow.document.open();
         printWindow.document.write(reportHtml);
@@ -1292,70 +975,7 @@ window.printReportCard = async function(resultId) {
 };
 
 export function getReportCardPrintCss() {
-    return `
-        *, *:before, *:after {
-            box-sizing: border-box !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-        }
-        .report-pdf-page {
-            font-family: 'Poppins', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            color: #2d3748;
-            background: #ffffff;
-            line-height: 1.5;
-            padding: 0;
-            width: 100%;
-            margin: 0 auto;
-            box-sizing: border-box;
-        }
-        .header { border-bottom: 4px solid #1e3c72; padding-bottom: 0.5rem; margin-bottom: 1rem; text-align: center; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .header h1 { margin: 0; color: #1e3c72; font-size: 2rem; font-weight: 800; letter-spacing: 1px; }
-        .header p { margin: 6px 0 0 0; color: #718096; font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; font-weight: 600; }
-        
-        .meta-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.75rem; margin-bottom: 1rem; background: #f8fafc; padding: 0.75rem; border-radius: 12px; border: 1px solid #e2e8f0; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .meta-item { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.95rem; }
-        .meta-item .label { font-weight: 500; color: #718096; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; }
-        .meta-item .value { font-weight: 700; color: #2d3748; }
-
-        .dashboard-split { display: flex; gap: 1rem; margin-bottom: 1.5rem; align-items: stretch; flex-wrap: wrap; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .score-card-left { flex: 1; min-width: 250px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; align-items: center; justify-content: space-between; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .perf-card-right { flex: 1.5; min-width: 300px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; break-inside: avoid !important; page-break-inside: avoid !important; }
-        
-        .card-title { font-weight: 700; font-size: 0.8rem; color: #c53030; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem; }
-        .score-display { font-size: 2.75rem; font-weight: 900; color: #c53030; line-height: 1; margin: 0.25rem 0 0.5rem 0; text-align: center; }
-        
-        .score-stats { width: 100%; border-top: 1px solid #edf2f7; padding-top: 0.5rem; margin-bottom: 0.75rem; }
-        .stat-row { display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568; }
-        
-        .badge-row { display: flex; gap: 0.4rem; width: 100%; justify-content: space-between; margin-top: auto; }
-        .badge-box { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.4rem 0.2rem; border-radius: 8px; font-size: 0.7rem; font-weight: 600; text-align: center; }
-        .badge-box.correct { background-color: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d; }
-        .badge-box.partial { background-color: #fffaf0; border: 1px solid #fef3c7; color: #b7791f; }
-        .badge-box.incorrect { background-color: #fff5f5; border: 1px solid #fed7d7; color: #c53030; }
-        .badge-num { font-size: 1rem; font-weight: 900; margin-bottom: 0.1rem; }
-
-        .perf-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; margin-bottom: 0.75rem; }
-        .perf-badge { display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid transparent; padding: 0.4rem 0.2rem; font-size: 0.7rem; }
-        .perf-badge.correct { background-color: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
-        .perf-badge.partial { background-color: #fffaf0; border-color: #fef3c7; color: #b7791f; }
-        .perf-badge.incorrect { background-color: #fff5f5; border-color: #fed7d7; color: #c53030; }
-        
-        .legend-row { display: flex; gap: 0.5rem; font-size: 0.68rem; font-weight: 600; color: #718096; margin-top: auto; border-top: 1px solid #edf2f7; padding-top: 0.5rem; flex-wrap: wrap; }
-        .info-note { background-color: #f0f4f8; border: 1px solid #d0d7de; border-left: 4px solid #1e3c72; border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: #3182ce; line-height: 1.3; display: flex; align-items: flex-start; gap: 0.35rem; margin-top: 0.75rem; text-align: left; }
-
-        .section-title { color: #1e3c72; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.4rem; margin-top: 1.5rem; font-size: 1.15rem; font-weight: 700; break-after: avoid !important; page-break-after: avoid !important; }
-        ul { padding-left: 1.25rem; }
-        li { margin-bottom: 0.4rem; font-size: 0.9rem; color: #4a5568; }
-        p { font-size: 0.9rem; color: #4a5568; }
-        
-        .report-block {
-            display: block;
-            width: 100%;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-            box-sizing: border-box !important;
-        }
-    `;
+    return getReportCss();
 }
 
 // Download single student PDF directly (opens printable card formatted for Save as PDF)
@@ -1369,7 +989,7 @@ window.downloadSingleStudentPdf = async function(resultId) {
 const HTML2PDF_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
 let bulkPdfDownloadRunning = false;
 
-function renderReportPdfInIframe(res, markingSchemeText, fileName) {
+function renderReportPdfInIframe(res, markingSchemeText, fileName, session = null, bodyHtmlOverride = null) {
     return new Promise((resolve, reject) => {
         const frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
@@ -1395,7 +1015,7 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName) {
             image: { type: 'jpeg', quality: 0.95 },
             html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
             jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-            pagebreak: { mode: ['css', 'legacy'], avoid: ['.report-block', '.question-mistake-card', '.header', '.meta-grid', '.dashboard-split'] }
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['.report-block', '.q-line', '.q-card-head', 'li', '.header', '.meta-grid', '.dashboard-split', 'tr'] }
         };
 
         const docHtml = `<!DOCTYPE html>
@@ -1410,7 +1030,7 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName) {
     </style>
 </head>
 <body>
-    <div class="report-pdf-page" id="nerdPdfRoot">${buildReportCardContent(res, markingSchemeText)}</div>
+    <div class="report-pdf-page" id="nerdPdfRoot">${bodyHtmlOverride || buildReportCardContent(res, markingSchemeText, { session })}</div>
     <script src="${HTML2PDF_CDN}"><\/script>
     <script>
         (function () {
@@ -1473,13 +1093,13 @@ export async function downloadAllReportsForCurrentSession() {
 
             const cleanName = (res.studentName || `Student_${i + 1}`).trim().replace(/[^a-zA-Z0-9_-]+/g, '_') || `Student_${i + 1}`;
             const cleanSub = (res.subject || session?.subject || 'Subject').trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
-            let baseName = `Report_${cleanName}_${cleanSub}`;
+            let baseName = `Report_${cleanName}_${cleanSub}${getReportMode() === 'teacher' ? '_Teacher' : ''}`;
             let fileName = `${baseName}.pdf`;
             for (let n = 2; usedNames.has(fileName.toLowerCase()); n++) fileName = `${baseName}_${n}.pdf`;
             usedNames.add(fileName.toLowerCase());
 
             try {
-                await renderReportPdfInIframe(res, markingSchemeText, fileName);
+                await renderReportPdfInIframe(res, markingSchemeText, fileName, session);
                 savedCount++;
             } catch (err) {
                 console.error(`PDF download failed for ${res.studentName}:`, err);
@@ -1538,139 +1158,14 @@ export async function printAllReportsForCurrentSession() {
     }
 
     try {
+        const mode = getReportMode();
         const reportsHtml = results.map((res) => `
             <div class="student-report-page">
-                ${buildReportCardContent(res, markingSchemeText)}
+                ${buildReportCardContent(res, markingSchemeText, { session, mode })}
             </div>
         `).join('\n');
 
-        const fullDoc = `<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>${escapeHtml(sessionTitle)} - All Student Report Cards (${results.length})</title>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&display=swap" rel="stylesheet">
-    <style>
-        @page { size: A4 portrait; margin: 5mm 6mm; }
-        *, *:before, *:after {
-            box-sizing: border-box !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-        }
-        body { 
-            font-family: 'Poppins', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            margin: 0;
-            padding: 6mm 6mm; background: #f1f5f9; max-width: 100%; box-sizing: border-box;
-            color: #2d3748; 
-            line-height: 1.5; 
-        }
-        .student-report-page {
-            background: #ffffff;
-            padding: 10mm 15mm;
-            margin: 20px auto;
-            max-width: 900px;
-            box-shadow: 0 4px 14px rgba(0,0,0,0.06);
-            page-break-before: always !important;
-            break-before: page !important;
-            page-break-inside: auto !important;
-            break-inside: auto !important;
-        }
-        .student-report-page:first-child {
-            page-break-before: avoid !important;
-            break-before: avoid !important;
-            margin-top: 0;
-        }
-        .student-report-page:last-child {
-            margin-bottom: 0;
-        }
-        .header { border-bottom: 4px solid #1e3c72; padding-bottom: 0.5rem; margin-bottom: 1rem; text-align: center; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .header h1 { margin: 0; color: #1e3c72; font-size: 2rem; font-weight: 800; letter-spacing: 1px; }
-        .header p { margin: 6px 0 0 0; color: #718096; font-size: 0.85rem; letter-spacing: 2px; text-transform: uppercase; font-weight: 600; }
-        
-        .meta-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.75rem; margin-bottom: 1rem; background: #f8fafc; padding: 0.75rem; border-radius: 12px; border: 1px solid #e2e8f0; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .meta-item { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.95rem; }
-        .meta-item .label { font-weight: 500; color: #718096; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; }
-        .meta-item .value { font-weight: 700; color: #2d3748; }
-
-        .dashboard-split { display: flex; gap: 1rem; margin-bottom: 1.5rem; align-items: stretch; flex-wrap: wrap; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .score-card-left { flex: 1; min-width: 250px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; align-items: center; justify-content: space-between; break-inside: avoid !important; page-break-inside: avoid !important; }
-        .perf-card-right { flex: 1.5; min-width: 300px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; break-inside: avoid !important; page-break-inside: avoid !important; }
-        
-        .card-title { font-weight: 700; font-size: 0.8rem; color: #c53030; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem; }
-        .score-display { font-size: 2.75rem; font-weight: 900; color: #c53030; line-height: 1; margin: 0.25rem 0 0.5rem 0; text-align: center; }
-        
-        .score-stats { width: 100%; border-top: 1px solid #edf2f7; padding-top: 0.5rem; margin-bottom: 0.75rem; }
-        .stat-row { display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568; }
-        
-        .badge-row { display: flex; gap: 0.4rem; width: 100%; justify-content: space-between; margin-top: auto; }
-        .badge-box { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.4rem 0.2rem; border-radius: 8px; font-size: 0.7rem; font-weight: 600; text-align: center; }
-        .badge-box.correct { background-color: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d; }
-        .badge-box.partial { background-color: #fffaf0; border: 1px solid #fef3c7; color: #b7791f; }
-        .badge-box.incorrect { background-color: #fff5f5; border: 1px solid #fed7d7; color: #c53030; }
-        .badge-num { font-size: 1rem; font-weight: 900; margin-bottom: 0.1rem; }
-
-        .perf-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; margin-bottom: 0.75rem; }
-        .perf-badge { display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid transparent; padding: 0.4rem 0.2rem; font-size: 0.7rem; }
-        .perf-badge.correct { background-color: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
-        .perf-badge.partial { background-color: #fffaf0; border-color: #fef3c7; color: #b7791f; }
-        .perf-badge.incorrect { background-color: #fff5f5; border-color: #fed7d7; color: #c53030; }
-        
-        .legend-row { display: flex; gap: 0.5rem; font-size: 0.68rem; font-weight: 600; color: #718096; margin-top: auto; border-top: 1px solid #edf2f7; padding-top: 0.5rem; flex-wrap: wrap; }
-        .info-note { background-color: #f0f4f8; border: 1px solid #d0d7de; border-left: 4px solid #1e3c72; border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: #3182ce; line-height: 1.3; display: flex; align-items: flex-start; gap: 0.35rem; margin-top: 0.75rem; text-align: left; }
-
-        .section-title { color: #1e3c72; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.4rem; margin-top: 1.5rem; font-size: 1.15rem; font-weight: 700; break-after: avoid !important; page-break-after: avoid !important; }
-        ul { padding-left: 1.25rem; }
-        li { margin-bottom: 0.4rem; font-size: 0.9rem; color: #4a5568; }
-        p { font-size: 0.9rem; color: #4a5568; }
-        
-        .report-block {
-            display: block;
-            width: 100%;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-            box-sizing: border-box !important;
-        }
-
-        @media print {
-            .no-print, .no-print * {
-                display: none !important;
-                visibility: hidden !important;
-            }
-            body {
-                background: #ffffff !important;
-                padding: 0 !important;
-                margin: 0 !important;
-            }
-            .student-report-page {
-                box-shadow: none !important;
-                margin: 0 !important;
-                padding: 0 !important;
-                max-width: 100% !important;
-                page-break-before: always !important;
-                break-before: page !important;
-                page-break-inside: auto !important;
-                break-inside: auto !important;
-            }
-            .student-report-page:first-child {
-                page-break-before: avoid !important;
-                break-before: avoid !important;
-            }
-        }
-    </style>
-</head>
-<body>
-    <div class="no-print" style="position: fixed; top: 14px; right: 18px; z-index: 99999; display: flex; gap: 10px; background: rgba(255,255,255,0.95); padding: 8px 14px; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); border: 1px solid #cbd5e1;">
-        <button onclick="window.print()" style="background: linear-gradient(135deg, #1e3c72, #2a5298); color: white; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 700; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 6px rgba(30,60,114,0.3);">
-            🖨️ Print / Save All as PDF (${results.length} Students)
-        </button>
-        <button onclick="window.close()" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">
-            ✕ Close
-        </button>
-    </div>
-
-    ${reportsHtml}
-</body>
-</html>`;
+        const fullDoc = buildPrintableDocument(reportsHtml, `${sessionTitle} - All Student Report Cards (${results.length})${mode === 'teacher' ? ' - Teacher' : ''}`);
 
         printWindow.document.open();
         printWindow.document.write(fullDoc);
@@ -1733,32 +1228,7 @@ export async function downloadZipReportsForCurrentSession() {
             const cleanSub = (res.subject || 'Subject').replace(/[^a-zA-Z0-9_-]/g, '_');
             const fileName = `Report_${cleanName}_${cleanSub}.html`;
             
-            const cardHtml = `<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Report Card - ${escapeHtml(res.studentName || 'Student')}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&display=swap" rel="stylesheet">
-    <style>
-        @page { size: A4 portrait; margin: 5mm 6mm; }
-        *, *:before, *:after { box-sizing: border-box !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-        body { font-family: 'Poppins', sans-serif; padding: 6mm 6mm; margin: 0 auto; max-width: 100%; box-sizing: border-box; color: #2d3748; line-height: 1.5; }
-        ${getReportCardPrintCss()}
-        @media print { 
-            .no-print { display: none !important; } 
-            body { padding: 0 !important; margin: 0 !important; }
-        }
-    </style>
-</head>
-<body>
-    <div class="no-print" style="position: fixed; top: 14px; right: 18px; z-index: 99999;">
-        <button onclick="window.print()" style="background: linear-gradient(135deg, #1e3c72, #2a5298); color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 700; cursor: pointer;">
-            🖨️ Print / Save PDF
-        </button>
-    </div>
-    ${buildReportCardContent(res, markingSchemeText)}
-</body>
-</html>`;
+            const cardHtml = buildPrintableDocument(buildReportCardContent(res, markingSchemeText, { session }), `Report Card - ${res.studentName || 'Student'}`);
             zip.file(fileName, cardHtml);
             successCount++;
         } catch (err) {
@@ -1855,6 +1325,94 @@ export function exportCurrentSessionCSV() {
 }
 
 // Global hooks
+// Class Summary (teacher PDF for the whole batch): question-wise average, % who lost marks,
+// topic weakness and every extra point awarded, for one-time review.
+let classSummaryRunning = false;
+export async function downloadClassSummaryPdf() {
+    if (classSummaryRunning) return;
+    const results = window.currentResults;
+    if (!results || results.length === 0) {
+        showToast("No student results loaded. Please select a session with evaluations.", "warning");
+        return;
+    }
+    classSummaryRunning = true;
+    const btn = document.getElementById('btnClassSummaryPdf');
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Building class summary...'; }
+    try {
+        const sessionId = window.currentSelectedSessionId || results[0]?.sessionId;
+        const session = await loadSessionById(sessionId);
+        const scheme = session?.markingScheme || '';
+        const bodyHtml = `<div class="class-summary-page">${buildClassSummaryHtml(results, session, scheme)}</div>`;
+        const safeName = String(session?.name || results[0]?.sessionName || 'Exam').replace(/[^a-zA-Z0-9_-]+/g, '_');
+        try {
+            await renderReportPdfInIframe(null, scheme, `Class_Summary_${safeName}.pdf`, session, bodyHtml);
+            showToast('✅ Class summary PDF saved to your Downloads folder.', 'success');
+        } catch (pdfErr) {
+            console.warn('Class summary PDF download failed, opening printable view instead:', pdfErr);
+            const w = window.open('', '_blank');
+            if (!w) { alert('Please allow popups for this site to print the class summary.'); return; }
+            w.document.open();
+            w.document.write(buildPrintableDocument(bodyHtml, `Class Summary - ${session?.name || 'Exam'}`));
+            w.document.close();
+        }
+    } catch (err) {
+        console.error('Class summary error:', err);
+        showToast('Error building class summary: ' + err.message, 'error');
+    } finally {
+        classSummaryRunning = false;
+        if (btn) { btn.disabled = false; btn.innerHTML = originalText || '📊 Class Summary (Teacher PDF)'; }
+    }
+}
+
+window.downloadClassSummaryPdf = downloadClassSummaryPdf;
+
+// One-time data repair: older batch syncs saved a fallback class ("Class 12th") / subject on results.
+// Shows the mismatches first and only rewrites the display fields class & subject — never any score.
+export async function repairResultClassSubject() {
+    const results = window.currentResults;
+    if (!results || results.length === 0) {
+        showToast("Select a session with evaluations first.", "warning");
+        return;
+    }
+    const sessionId = window.currentSelectedSessionId || results[0]?.sessionId;
+    const session = await loadSessionById(sessionId);
+    if (!session || !session.class) {
+        showToast("Could not load this test session's class/subject.", "error");
+        return;
+    }
+    const wrong = results.filter(r => r.id && ((session.class && r.class !== session.class) || (session.subject && r.subject !== session.subject)));
+    if (wrong.length === 0) {
+        showToast(`✅ All ${results.length} results already match ${session.class} · ${session.subject || ''}.`, "success");
+        return;
+    }
+    const list = wrong.slice(0, 15).map(r => `• ${r.studentName || 'Student'}: ${r.class || '—'} / ${r.subject || '—'}`).join('\n');
+    const ok = confirm(`${wrong.length} saved result(s) have a different class/subject than the test session (${session.class} · ${session.subject || ''}):\n\n${list}${wrong.length > 15 ? '\n…' : ''}\n\nUpdate ONLY their class & subject to match the session? Scores are not touched.`);
+    if (!ok) return;
+    let fixed = 0;
+    for (const r of wrong) {
+        try {
+            const upd = {};
+            if (session.class) upd.class = session.class;
+            if (session.subject) upd.subject = session.subject;
+            await updateDoc(doc(db, 'testResults', r.id), upd);
+            Object.assign(r, upd);
+            fixed++;
+        } catch (e) {
+            console.warn('Repair failed for', r.id, e.message);
+        }
+    }
+    showToast(`✅ Corrected class/subject on ${fixed} of ${wrong.length} result(s).`, fixed === wrong.length ? 'success' : 'warning');
+    if (typeof loadResultsForSession === 'function') loadResultsForSession(sessionId);
+}
+window.repairResultClassSubject = repairResultClassSubject;
+try {
+    const verSel = document.getElementById('reportVersionSelect');
+    if (verSel && localStorage.getItem('nt_report_mode') === 'teacher') verSel.value = 'teacher';
+} catch (_) {}
+window.setReportMode = function (mode) {
+    try { localStorage.setItem('nt_report_mode', mode === 'teacher' ? 'teacher' : 'student'); } catch (_) {}
+};
 window.downloadAllReportsForCurrentSession = downloadAllReportsForCurrentSession;
 window.downloadZipReportsForCurrentSession = downloadZipReportsForCurrentSession;
 window.exportCurrentSessionCSV = exportCurrentSessionCSV;

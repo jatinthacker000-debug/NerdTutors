@@ -380,6 +380,16 @@
                             <button id="btnDownloadZipReports" type="button" style="background: #4f46e5; color: white; border: none; padding: 0.55rem 1rem; border-radius: 7px; font-size: 0.88rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 6px rgba(79,70,229,0.2); transition: transform 0.15s ease;" title="Package all individual student PDFs into a single ZIP archive">
                                 📦 Download ZIP (All PDFs)
                             </button>
+                            <select id="reportVersionSelect" onchange="window.setReportMode && window.setReportMode(this.value)" title="Which version of the report card the buttons produce" style="padding: 0.5rem 0.7rem; border-radius: 7px; border: 1px solid #cbd5e1; font-size: 0.86rem; font-weight: 600; color: #1e3c72; background: #fff; cursor: pointer;">
+                                <option value="student">🎓 Student version</option>
+                                <option value="teacher">🧑‍🏫 Teacher version</option>
+                            </select>
+                            <button id="btnClassSummaryPdf" type="button" onclick="window.downloadClassSummaryPdf()" style="background: #b45309; color: white; border: none; padding: 0.55rem 1rem; border-radius: 7px; font-size: 0.88rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 6px rgba(180,83,9,0.2);" title="Question-wise average, % of students who lost marks, weak topics and all extra points awarded">
+                                📊 Class Summary (Teacher PDF)
+                            </button>
+                            <button id="btnRepairClassSubject" type="button" onclick="window.repairResultClassSubject()" style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 0.55rem 0.9rem; border-radius: 7px; font-size: 0.84rem; font-weight: 600; cursor: pointer;" title="Fix saved results whose class/subject differ from the test session (scores are not changed)">
+                                🛠️ Fix Class/Subject
+                            </button>
                             <button id="btnExportSessionCSV" type="button" style="background: #2f855a; color: white; border: none; padding: 0.55rem 1rem; border-radius: 7px; font-size: 0.88rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 2px 6px rgba(47,133,90,0.2); transition: transform 0.15s ease;">
                                 📊 Export CSV
                             </button>
@@ -1188,7 +1198,7 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=265"></script>
+    <script type="module" src="admin.js?v=266"></script>
 </body>
 
 </html>

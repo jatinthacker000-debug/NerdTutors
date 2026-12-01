@@ -265,6 +265,19 @@ export function resolveQuestionTopic(qNum, qRecord, activeSession, allSessions =
 /**
  * Apply the matrix filter controls (class, subject, session, batch, search) to all results
  */
+/**
+ * Class & subject of a result are taken from its test session (the source of truth).
+ * The value stored on the result is used only when the session cannot be found,
+ * because older batch syncs stored a fallback class (e.g. "Class 12th") on Class 10 tests.
+ */
+export function resolveResultClassSubject(r, sessions = matrixState.sessions) {
+    const sess = (r && r.sessionId && Array.isArray(sessions)) ? sessions.find(s => s && s.id === r.sessionId) : null;
+    return {
+        class: (sess && sess.class) || (r && r.class) || '',
+        subject: (sess && sess.subject) || (r && r.subject) || ''
+    };
+}
+
 export function getFilteredMatrixResults() {
     const classVal = document.getElementById('matrixClassFilter')?.value || 'all';
     const subjectVal = document.getElementById('matrixSubjectFilter')?.value || 'all';
@@ -275,10 +288,10 @@ export function getFilteredMatrixResults() {
     let filteredResults = matrixState.results || [];
 
     if (classVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.class === classVal);
+        filteredResults = filteredResults.filter(r => resolveResultClassSubject(r).class === classVal);
     }
     if (subjectVal !== 'all') {
-        filteredResults = filteredResults.filter(r => r.subject === subjectVal);
+        filteredResults = filteredResults.filter(r => resolveResultClassSubject(r).subject === subjectVal);
     }
     if (sessionVal !== 'all') {
         filteredResults = filteredResults.filter(r => r.sessionId === sessionVal);
