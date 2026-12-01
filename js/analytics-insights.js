@@ -12,7 +12,7 @@
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=268';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=269';
 
 const ui = {
     charts: {},
@@ -82,13 +82,13 @@ function batchOf(r) {
     return r.batch || r.targetGroup || 'Both';
 }
 
-function band(pct) {
+export function band(pct) {
     if (pct <= 30) return 'weak';
     if (pct <= 60) return 'avg';
     return 'good';
 }
 
-function bandColor(pct) {
+export function bandColor(pct) {
     return COLORS[band(pct)];
 }
 

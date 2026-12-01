@@ -15,8 +15,9 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=268';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=1';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=269';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=2';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
 // Robust HTML escaping
@@ -57,6 +58,7 @@ const elements = {
     analyticsPage: document.getElementById('analyticsPage'),
     exportPage: document.getElementById('exportPage'),
     matrixPage: document.getElementById('matrixPage'),
+    insightsPage: document.getElementById('insightsPage'),
 
     // Stats
     totalStudents: document.getElementById('totalStudents'),
@@ -191,6 +193,7 @@ async function loadTestResults() {
         renderQuestionMatrix(appState.testResults);
 
         if (currentPage === 'analytics') initAnalyticsCharts();
+        if (currentPage === 'insights') renderInsightsPage();
 
         // Update Student Progress Chart with real data
         loadRealDataIntoProgressChart(appState.testResults);
@@ -634,12 +637,23 @@ function sortTable(field) {
     renderTable();
 }
 
+// ==================== TEACHER INSIGHTS ====================
+function renderInsightsPage() {
+    try {
+        renderTeacherInsights({ results: appState.testResults, sessions: appState.sessions || analyticsSessions || [] });
+    } catch (err) {
+        console.error('Teacher Insights render error:', err);
+        const root = document.getElementById('insightsRoot');
+        if (root) root.innerHTML = `<div style="color:#b91c1c;padding:1rem;">Could not build Teacher Insights: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
 // ==================== PAGE NAVIGATION ====================
 function showPage(pageName) {
     currentPage = pageName;
 
     // Hide all pages
-    const pages = ['dashboardPage', 'studentsPage', 'resultsPage', 'analyticsPage', 'exportPage', 'matrixPage'];
+    const pages = ['dashboardPage', 'studentsPage', 'resultsPage', 'analyticsPage', 'exportPage', 'matrixPage', 'insightsPage'];
     pages.forEach(page => {
         const el = elements[page];
         if (el) {
@@ -655,7 +669,8 @@ function showPage(pageName) {
         'results': 'resultsPage',
         'analytics': 'analyticsPage',
         'export': 'exportPage',
-        'matrix': 'matrixPage'
+        'matrix': 'matrixPage',
+        'insights': 'insightsPage'
     };
 
     const targetPage = elements[pageMap[pageName]];
@@ -1892,6 +1907,10 @@ function setupEventListeners() {
                     break;
                 case '#export':
                     showPage('export');
+                    break;
+                case '#insights':
+                    showPage('insights');
+                    renderInsightsPage();
                     break;
             }
 

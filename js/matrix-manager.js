@@ -1,5 +1,6 @@
 import { formatExamName } from './student-progress-chart.js';
 import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
+import { getQuestionTopic } from './report-card/report-builder.js?v=2';
 // ============================================
 // QUESTION PERFORMANCE MATRIX MODULE
 // Generates and manages the Question-by-Student Marks Grid
@@ -7,8 +8,6 @@ import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
 // ============================================
 
 const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-import { getQuestionTopic } from './report-card/report-builder.js?v=2';
-
 export function escapeHtml(str) {
     if (!str && str !== 0) return '';
     return String(str).replace(/[&<>"']/g, c => HTML_ESCAPE_MAP[c]);
