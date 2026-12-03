@@ -733,13 +733,159 @@ export function renderTopicNotes(d, { print = false, busy = false, error = '' } 
         </div>`;
 }
 
+// ---------- top of the notes: free summary + one-click explanation for everything ----------
+const ALL_KEY = '__all__';
+const ALL_BATCH = 6;
+
+/** Stable key for the overview of a set of topics (a different set gets its own overview). */
+export function overviewKey(datas) {
+    const str = datas.map(d => d.key).sort().join('|');
+    let h = 5381;
+    for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    return `overview_${h.toString(36)}`;
+}
+
+function findOverview(datas) {
+    const key = overviewKey(datas);
+    const ids = [...new Set(datas.flatMap(d => d.sessionIds))];
+    for (const id of ids) {
+        const sess = state.sessions.find(s => s.id === id);
+        if (sess && sess.teachingNotes && sess.teachingNotes[key]) return sess.teachingNotes[key];
+    }
+    return null;
+}
+
+function focusLabels(d, n = 2) {
+    return d.items.flatMap(it => it.points.filter(p => p.missing + p.half > 0).map(p => ({ qNum: it.qNum, text: p.text, missing: p.missing, half: p.half, n: p.n, loss: p.n ? (p.missing + 0.5 * p.half) / p.n : 0 })))
+        .sort((a, b) => b.loss - a.loss)
+        .slice(0, n);
+}
+
+/** Free (no-AI) summary table: one row per topic, weakest first. */
+export function renderNotesSummary(datas) {
+    if (!datas.length) return '';
+    return `
+        <div class="tn-summary">
+            <div class="tn-sum-h">📋 Remedial class summary</div>
+            <div class="ti-scroll"><table class="ti-table tn-sum-table">
+                <thead><tr><th>Topic</th><th>Class</th><th>Students to call</th><th>Focus points (most missed)</th><th>NCERT</th></tr></thead>
+                <tbody>${datas.map(d => `<tr>
+                    <td><b>${esc(d.topic)}</b></td>
+                    <td><span class="ti-pill ti-${band(d.pct || 0)}">${pctText(d.pct)}</span></td>
+                    <td>${d.students.length ? d.students.map(s => esc(s.name)).join(', ') : '—'}</td>
+                    <td>${focusLabels(d).map(f => `${esc(f.qNum)} ${esc(f.text)} <span class="ti-sub">(${f.missing ? `missed ${f.missing}` : ''}${f.missing && f.half ? ', ' : ''}${f.half ? `half ${f.half}` : ''}/${f.n})</span>`).join('<br>') || '—'}</td>
+                    <td>${d.pages.length ? `p. ${esc(d.pages.join(', '))}` : '—'}</td>
+                </tr>`).join('')}</tbody>
+            </table></div>
+        </div>`;
+}
+
+export function renderOverview(ov) {
+    if (!ov) return '';
+    return `
+        <div class="tn-ai tn-overview">
+            <div class="tn-ai-h">✨ Overview of all topics <span class="ti-sub">written by the Flash model from your marking scheme</span></div>
+            ${ov.bigPicture ? `<p class="tn-ai-text">${esc(ov.bigPicture)}</p>` : ''}
+            ${ov.teachingOrder && ov.teachingOrder.length ? `<div class="tn-sub-h">Teach in this order</div><ol>${ov.teachingOrder.map(x => `<li><b>${esc(x.topic)}</b>${x.why ? ` — ${esc(x.why)}` : ''}</li>`).join('')}</ol>` : ''}
+            ${ov.keyPoints && ov.keyPoints.length ? `<div class="tn-sub-h">Key points for the whole class</div><ul>${ov.keyPoints.map(k => `<li>${esc(k)}</li>`).join('')}</ul>` : ''}
+            ${ov.checkQuestions && ov.checkQuestions.length ? `<div class="tn-sub-h">Quick check questions</div><ol>${ov.checkQuestions.map(c => `<li><b>${esc(c.q)}</b><div class="tn-ans">Answer: ${esc(c.a)}</div></li>`).join('')}</ol>` : ''}
+        </div>`;
+}
+
+function renderNotesTop(datas, { print = false } = {}) {
+    const ov = datas.length >= 2 ? findOverview(datas) : null;
+    const missingTopics = datas.filter(d => !d.ai).length;
+    const needOverview = datas.length >= 2 && !ov;
+    let button = '';
+    // For a single topic its own ✨ button is enough; the top button is for 2+ topics.
+    if (!print && datas.length >= 2 && (missingTopics || needOverview)) {
+        const busy = state.notesBusy.has(ALL_KEY);
+        const err = state.notesError.get(ALL_KEY) || '';
+        const what = `all ${datas.length} topics`;
+        button = `<div class="tn-ai tn-ai-empty tn-all">
+            <button type="button" class="ti-btn" data-ti-ai-all="1" ${busy ? 'disabled' : ''}>${busy ? '⏳ Writing simple explanations…' : `✨ Simple explanation for ${what} (Flash)`}</button>
+            <span class="ti-sub">One click writes ${datas.length >= 2 ? 'an overview at the top and ' : ''}the explanation for every topic that doesn't have one yet${missingTopics > ALL_BATCH ? ` (in ${Math.ceil(missingTopics / ALL_BATCH)} small calls)` : ' (one low-cost Flash call)'}. Saved, so it is never generated again.</span>
+            ${err ? `<div class="tn-err">${esc(err)}</div>` : ''}
+        </div>`;
+    }
+    return `<div class="tn-top">${renderNotesSummary(datas)}${button}${renderOverview(ov)}</div>`;
+}
+
 function renderNotesPanel() {
     const body = document.getElementById('tiNotesBody');
     if (!body || !state.notesOpen) return;
-    body.innerHTML = state.notesOpen.map(t => {
-        const d = buildTopicNotesData(t, state.sessions);
-        return renderTopicNotes(d, { busy: state.notesBusy.has(d.key), error: state.notesError.get(d.key) || '' });
-    }).join('') || '<div class="ti-empty">No remedial topics.</div>';
+    const datas = state.notesOpen.map(t => buildTopicNotesData(t, state.sessions));
+    body.innerHTML = datas.length ? renderNotesTop(datas) + datas.map(d =>
+        renderTopicNotes(d, { busy: state.notesBusy.has(d.key) || state.notesBusy.has(ALL_KEY), error: state.notesError.get(d.key) || '' })
+    ).join('') : '<div class="ti-empty">No remedial topics.</div>';
+}
+
+function saveTeachingNote(sessionId, key, notes) {
+    const sess = state.sessions.find(s => s.id === sessionId);
+    if (sess) sess.teachingNotes = { ...(sess.teachingNotes || {}), [key]: notes };
+    if (sessionId && typeof state.saveNotes === 'function') {
+        Promise.resolve(state.saveNotes(sessionId, key, notes)).catch(err => console.warn('Could not save teaching notes:', err));
+    }
+}
+
+/** ONE click: overview (2+ topics) + every topic without an explanation, in as few Flash calls as possible. */
+async function generateAllNotes() {
+    if (state.notesBusy.has(ALL_KEY) || !state.notesOpen) return;
+    if (typeof state.generateNotes !== 'function') {
+        state.notesError.set(ALL_KEY, 'Simple explanation is not available here.');
+        renderNotesPanel();
+        return;
+    }
+    const datas = state.notesOpen.map(t => buildTopicNotesData(t, state.sessions));
+    const missing = datas.filter(d => !d.ai && d.items.length);
+    let needOverview = datas.length >= 2 && !findOverview(datas);
+    if (!missing.length && !needOverview) return;
+
+    state.notesBusy.add(ALL_KEY);
+    state.notesError.delete(ALL_KEY);
+    renderNotesPanel();
+    const failed = [];
+    try {
+        const first = datas[0];
+        const batches = [];
+        for (let i = 0; i < missing.length; i += ALL_BATCH) batches.push(missing.slice(i, i + ALL_BATCH));
+        if (!batches.length) batches.push([]);
+        for (const batch of batches) {
+            const payload = {
+                mode: 'all',
+                subject: first.subject, classLevel: first.classLevel, chapter: first.chapter,
+                overviewTopics: needOverview ? datas.map(d => ({
+                    topic: d.topic, pct: d.pct, students: d.students.length,
+                    focus: focusLabels(d, 4).map(f => `${f.text} (missed ${f.missing}, half ${f.half} of ${f.n})`)
+                })) : [],
+                topics: batch.map(d => {
+                    const one = notesAiPayload(d);
+                    return { key: d.key, topic: d.topic, items: one.items.slice(0, 3), mistakes: one.mistakes.slice(0, 3) };
+                })
+            };
+            const out = await state.generateNotes(payload);
+            const now = new Date().toISOString();
+            if (needOverview && out && out.overview) {
+                const sid = datas.find(d => d.sessionIds.length)?.sessionIds[0];
+                saveTeachingNote(sid, overviewKey(datas), { ...out.overview, topics: datas.map(d => d.topic), createdAt: now });
+                needOverview = false;
+            }
+            batch.forEach(d => {
+                const n = out && out.topics && out.topics[d.key];
+                if (n) saveTeachingNote(d.sessionIds[0], d.key, { ...n, topic: d.topic, createdAt: now });
+                else failed.push(d.topic);
+            });
+            renderNotesPanel();
+        }
+        if (failed.length) state.notesError.set(ALL_KEY, `Not written for: ${failed.join(', ')}. Use the ✨ button on that topic.`);
+        else if (needOverview) state.notesError.set(ALL_KEY, 'The overview could not be written this time — try again.');
+    } catch (err) {
+        console.error('Teaching notes (all) failed:', err);
+        state.notesError.set(ALL_KEY, `Could not write the explanations: ${err && err.message ? err.message : err}`);
+    } finally {
+        state.notesBusy.delete(ALL_KEY);
+        renderNotesPanel();
+    }
 }
 
 function openNotes(topics) {
@@ -763,6 +909,7 @@ function openNotes(topics) {
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay || e.target.closest('[data-tn-close]')) { closeNotes(); return; }
         if (e.target.closest('[data-tn-print]')) { printNotes(); return; }
+        if (e.target.closest('[data-ti-ai-all]')) { generateAllNotes(); return; }
         const ai = e.target.closest('[data-ti-ai]');
         if (ai) generateAiNotes(ai.dataset.tiAi);
     });
@@ -809,7 +956,9 @@ function printNotes() {
     const topics = state.notesOpen || [];
     if (!topics.length || !state.model) return;
     const info = printScopeInfo(state.model);
-    const body = topics.map((t, i) => `<div class="tip-notes${i ? ' tip-notes-next' : ''}">${brandHtml('Remedial Class · Teaching Notes', info)}${renderTopicNotes(buildTopicNotesData(t, state.sessions), { print: true })}</div>`).join('');
+    const datas = topics.map(t => buildTopicNotesData(t, state.sessions));
+    const body = `<div class="tip-notes">${brandHtml('Remedial Class · Teaching Notes', info)}${renderNotesTop(datas, { print: true })}</div>`
+        + datas.map(d => `<div class="tip-notes tip-notes-next">${brandHtml('Remedial Class · Teaching Notes', info)}${renderTopicNotes(d, { print: true })}</div>`).join('');
     const title = `Teaching Notes - ${topics.length === 1 ? topics[0].topic : `${info.grade} ${topics.length} topics`}`;
     printDocument(printDocShell(title, body), title);
 }
@@ -914,6 +1063,11 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 /* teaching notes: portrait, large text */
 .tip-notes { page: card; }
 .tip-notes-next { break-before: page; }
+.tip-notes .tn-summary { border-width: 1.5px; }
+.tip-notes .tn-sum-h { font-size: 20px; }
+.tip-notes .tn-sum-table td, .tip-notes .tn-sum-table th { font-size: 14px; }
+.tip-notes .tn-overview { font-size: 15.5px; }
+.tip-notes .tn-top .ti-scroll { overflow: visible; }
 .tip-notes .tn-topic { border-width: 1.5px; border-left-width: 6px; padding: 12px 14px; }
 .tip-notes .tn-title { font-size: 24px; }
 .tip-notes .tn-ncert { font-size: 14px; }
@@ -1114,6 +1268,12 @@ const STYLES = `
 .ti-notes-btn { background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; border-radius: 6px; padding: 0.3rem 0.65rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
 .ti-notes-all { margin-left: 0.4rem; font-size: 0.8rem; }
 .tn-panel { max-width: 920px; }
+.tn-top { margin-bottom: 1rem; }
+.tn-summary { border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 0.85rem; margin-bottom: 0.75rem; background: #fff; }
+.tn-sum-h { font-weight: 800; color: #1e293b; margin-bottom: 0.4rem; }
+.tn-sum-table td { font-size: 0.84rem; vertical-align: top; }
+.tn-all { margin-bottom: 0.75rem; }
+.tn-overview { border-width: 2px; }
 .tn-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.6rem; margin-bottom: 0.8rem; font-size: 1.05rem; }
 .tn-panel-actions { display: flex; gap: 0.5rem; }
 .tn-topic { border: 1px solid #e2e8f0; border-left: 5px solid #4f46e5; border-radius: 10px; padding: 0.85rem 1rem; margin-bottom: 1rem; }
