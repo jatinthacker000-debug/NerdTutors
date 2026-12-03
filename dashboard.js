@@ -17,7 +17,8 @@ import {
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=272';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=5';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=6';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=7';
+import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
 // Robust HTML escaping
@@ -640,7 +641,23 @@ function sortTable(field) {
 // ==================== TEACHER INSIGHTS ====================
 function renderInsightsPage() {
     try {
-        renderTeacherInsights({ results: appState.testResults, sessions: appState.sessions || analyticsSessions || [] });
+        renderTeacherInsights({
+            results: appState.testResults,
+            sessions: appState.sessions || analyticsSessions || [],
+            // "✨ Simple explanation" for a remedial topic: low-cost Flash model, once per topic per test
+            generateNotes: async (payload) => {
+                const res = await fetch(apiUrl('/api/teaching-notes'), {
+                    method: 'POST',
+                    headers: await getNerdAuthHeaders(),
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.notes) throw new Error(data.error || `Request failed (${res.status})`);
+                return data.notes;
+            },
+            // Saved on the test so the explanation is never generated twice
+            saveNotes: (sessionId, key, notes) => updateDoc(doc(db, 'testSessions', sessionId), { [`teachingNotes.${key}`]: notes })
+        });
     } catch (err) {
         console.error('Teacher Insights render error:', err);
         const root = document.getElementById('insightsRoot');
