@@ -331,9 +331,10 @@ function renderKpis(m) {
         </div>`;
 }
 
-function renderHeatmap(m) {
+function renderHeatmap(m, sortOverride = null) {
+    const sortMode = sortOverride || state.sortStudents;
     if (!m.topics.length) return '<div class="ti-empty">No topic data for this selection.</div>';
-    const students = m.students.slice().sort(state.sortStudents === 'name'
+    const students = m.students.slice().sort(sortMode === 'name'
         ? (a, b) => a.name.localeCompare(b.name)
         : (a, b) => (a.pct ?? 0) - (b.pct ?? 0));
     const head = m.topics.map(t => `<th class="ti-topic-h" title="${esc([...t.questions].join(', '))}">${esc(t.topic)}${t.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</th>`).join('');
@@ -355,7 +356,7 @@ function renderHeatmap(m) {
                 <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${m.topics.map(t => cell(t.pct)).join('')}</tr></tfoot>
             </table>
         </div>
-        <div class="ti-legend"><span class="ti-cell ti-good">&gt; 60%</span><span class="ti-cell ti-avg">31–60%</span><span class="ti-cell ti-weak">≤ 30%</span><span class="ti-cell ti-none">— not tested</span> · Topics sorted weakest first · Click a name for the student's action card</div>`;
+        <div class="ti-legend"><span class="ti-cell ti-good">&gt; 60%</span><span class="ti-cell ti-avg">31–60%</span><span class="ti-cell ti-weak">≤ 30%</span><span class="ti-cell ti-none">— not tested</span> · Topics sorted weakest first<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
 }
 
 function groupText(t) {
@@ -500,6 +501,11 @@ function render() {
     root.innerHTML = `
         ${renderFilters()}
         ${!m.students.length ? `<div class="ti-empty">No evaluated results for ${esc(scope)} yet.</div>` : `
+        <div class="ti-printbar">
+            <button type="button" class="ti-btn" data-ti-printpage="class">🖨️ Print class page</button>
+            <button type="button" class="ti-btn ti-btn-light" data-ti-printpage="cards">🖨️ Print class page + student cards (${m.students.length})</button>
+            <span class="ti-sub">In the print window choose "Save as PDF" to get a file.</span>
+        </div>
         ${renderKpis(m)}
         <div class="ti-sec">
             <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">Topic × student</span></h4>
@@ -543,20 +549,169 @@ function closeStudentCard() {
     document.getElementById('tiCardOverlay')?.remove();
 }
 
+// ---------- printing ----------
+const PRINT_CSS = `
+@page { size: A4 landscape; margin: 8mm; }
+@page card { size: A4 portrait; margin: 9mm; }
+*, *:before, *:after { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { font-family: 'Poppins', 'Segoe UI', Tahoma, sans-serif; color: #1e293b; font-size: 12px; }
+.tip-brand { text-align: center; border-bottom: 3px solid #1e3c72; margin-bottom: 8px; padding-bottom: 4px; break-after: avoid; }
+.tip-brand h1 { margin: 0; color: #1e3c72; font-size: 20px; letter-spacing: 1px; font-weight: 800; }
+.tip-brand p { margin: 2px 0 0; color: #7c2d12; font-size: 10px; letter-spacing: 2px; font-weight: 700; text-transform: uppercase; }
+.tip-scope { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: center; font-size: 11px; color: #475569; margin-bottom: 10px; }
+.tip-scope b { color: #1e293b; }
+.tip-class { page: auto; }
+.tip-card { page: card; break-before: page; }
+.tip-card .ti-card { box-shadow: none; max-width: none; width: 100%; padding: 0; border-radius: 0; }
+.ti-sec { padding: 10px 12px; margin-bottom: 10px; border-radius: 8px; break-inside: auto; }
+.ti-sec h4 { font-size: 14px; break-after: avoid; }
+.ti-desc { font-size: 10.5px; margin-bottom: 6px; }
+.ti-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.ti-kpi { padding: 7px 10px; }
+.ti-kpi-v { font-size: 18px; }
+.ti-scroll { overflow: visible !important; }
+.ti-table { font-size: 10.5px; }
+.ti-table th, .ti-table td { padding: 3px 5px; }
+.ti-table tr { break-inside: avoid; }
+.ti-heat td.ti-name { position: static; }
+.ti-heat td.ti-name .ti-sub { display: inline; margin-left: 5px; }
+.ti-heat td, .ti-heat th { padding: 2px 4px !important; }
+.ti-legend { margin-top: 4px; font-size: 9.5px; }
+.ti-legend-tip { display: none; }
+.ti-group-h .ti-sub { display: inline; margin-left: 4px; }
+.ti-group-h > div { display: flex; flex-wrap: wrap; align-items: baseline; }
+.ti-group-list li { margin-bottom: 0; }
+.ti-missed { padding: 2px 5px; font-size: 10px; }
+.ti-group { gap: 3px; }
+.ti-heat th.ti-topic-h { min-width: 0; max-width: none; font-size: 9.5px; }
+.ti-groups { display: block; font-size: 0; }
+.ti-group { display: inline-flex; vertical-align: top; width: calc(33.333% - 6px); margin: 0 6px 6px 0; font-size: 12px; break-inside: avoid; padding: 7px 9px; }
+.ti-group-list { font-size: 11px; }
+.ti-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; }
+.ti-link { color: #1e293b; text-decoration: none; cursor: default; }
+.ti-copy, .ti-card-actions, .no-print, .ti-printbar { display: none !important; }
+.ti-next { break-inside: avoid; }
+.ti-card-sec { break-inside: auto; margin-bottom: 8px; }
+.tip-card .ti-card-head { padding-bottom: 4px; margin-bottom: 6px; }
+.tip-card .ti-card-name { font-size: 17px; }
+.tip-card .ti-card-score { font-size: 22px; }
+.tip-card .ti-next { padding: 6px 9px; }
+.tip-card .ti-next ol { font-size: 11px; }
+.tip-card h5 { font-size: 11.5px; margin-bottom: 3px; }
+.tip-card .ti-table { font-size: 10px; }
+.tip-card .ti-table th, .tip-card .ti-table td { padding: 2px 5px; }
+.tip-card .ti-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.tip-card .ti-strong { font-size: 10px; }
+`;
+
+function printScopeInfo(m) {
+    const sess = state.session !== 'all' ? state.sessions.find(s => s.id === state.session) : null;
+    return {
+        grade: m.grade,
+        subject: state.subject !== 'all' ? state.subject : `All subjects`,
+        test: sess ? (sess.name || 'Test') : `All tests (${m.tests.length})`,
+        batch: state.batch !== 'all' ? `Batch ${state.batch}` : 'All batches',
+        date: new Date().toLocaleDateString()
+    };
+}
+
+function brandHtml(subtitle, info) {
+    return `<div class="tip-brand"><h1>NERD TUTORS</h1><p>${esc(subtitle)}</p></div>${info ? `
+        <div class="tip-scope"><span><b>${esc(info.grade)}</b> · ${esc(info.subject)}</span><span>Test: <b>${esc(info.test)}</b></span><span>${esc(info.batch)}</span><span>Printed ${esc(info.date)}</span></div>` : ''}`;
+}
+
+function printDocShell(title, body) {
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>${STYLES}${PRINT_CSS}</style></head><body>${body}</body></html>`;
+}
+
+/**
+ * Full printable document for the Teacher Insights page.
+ * withCards: also add one action card per student (alphabetical), one per page.
+ * Exported for tests.
+ */
+export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
+    const scope = `${info.grade}${info.subject && !/^All/.test(info.subject) ? ' · ' + info.subject : ''}`;
+    let body = `
+        <div class="tip-class">
+            ${brandHtml('Teacher Insights · Class Report', info)}
+            ${renderKpis(m)}
+            <div class="ti-sec">
+                <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">Topic × student · weakest students first</span></h4>
+                ${renderHeatmap(m, 'pct')}
+            </div>
+            <div class="ti-sec">
+                <h4>👥 Remedial groups <span class="ti-sub">students below ${WEAK_PCT}% in a topic, weakest topic first</span></h4>
+                ${renderGroups(m)}
+            </div>
+            <div class="ti-sec">
+                <h4>🧠 Knowledge gap or answer-writing gap?</h4>
+                ${renderPoints(m)}
+            </div>
+        </div>`;
+    if (withCards) {
+        m.students.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach(st => {
+            body += `<div class="tip-card">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, m)}</div></div>`;
+        });
+    }
+    return printDocShell(`Teacher Insights - ${scope}`, body);
+}
+
+/** Prints through a hidden iframe (no popup blocker); falls back to a new window. */
+let titleBeforePrint = null;
+let titleRestoreTimer = null;
+function restoreTitle() {
+    if (titleBeforePrint !== null) document.title = titleBeforePrint;
+    titleBeforePrint = null;
+}
+function printDocument(html, title) {
+    clearTimeout(titleRestoreTimer);
+    if (titleBeforePrint === null) titleBeforePrint = document.title;
+    const safeTitle = String(title).replace(/[\\/:*?"<>|]/g, '-');
+    try {
+        document.getElementById('tiPrintFrame')?.remove();
+        const frame = document.createElement('iframe');
+        frame.id = 'tiPrintFrame';
+        frame.setAttribute('aria-hidden', 'true');
+        frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+        document.body.appendChild(frame);
+        const d = frame.contentWindow.document;
+        d.open(); d.write(html); d.close();
+        document.title = safeTitle;
+        const go = () => {
+            try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (_) {}
+            titleRestoreTimer = setTimeout(restoreTitle, 1000);
+        };
+        const fonts = frame.contentWindow.document.fonts;
+        const ready = fonts && fonts.ready ? Promise.race([fonts.ready, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve();
+        setTimeout(() => ready.then(go, go), 400);
+    } catch (err) {
+        console.warn('Iframe print failed, opening a window instead:', err);
+        restoreTitle();
+        const w = window.open('', '_blank');
+        if (!w) { alert('Please allow popups to print.'); return; }
+        w.document.open(); w.document.write(html); w.document.close();
+        w.focus();
+        setTimeout(() => { try { w.print(); } catch (_) {} }, 700);
+    }
+}
+
+function printInsights(withCards) {
+    const m = state.model;
+    if (!m || !m.students.length) return;
+    const info = printScopeInfo(m);
+    const html = buildInsightsPrintHtml(m, info, { withCards });
+    const scope = `${info.grade}${state.subject !== 'all' ? ' ' + state.subject : ''}`;
+    printDocument(html, `Teacher Insights - ${scope}${withCards ? ' (with student cards)' : ''}`);
+}
+
 function printCard(st) {
-    const w = window.open('', '_blank');
-    if (!w) { alert('Please allow popups to print the action card.'); return; }
-    w.document.open();
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Action Card - ${esc(st.name)}</title>
-        <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&display=swap" rel="stylesheet">
-        <style>@page{size:A4 portrait;margin:8mm}body{font-family:'Poppins','Segoe UI',sans-serif;color:#1e293b;margin:0;padding:6mm;background:#fff}
-        *{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}${STYLES}
-        .ti-card{box-shadow:none;max-height:none;overflow:visible;width:100%;max-width:none;padding:0}.no-print{display:none!important}
-        .ti-brand{text-align:center;border-bottom:3px solid #1e3c72;margin-bottom:10px;padding-bottom:4px}.ti-brand h1{margin:0;color:#1e3c72;font-size:1.4rem;letter-spacing:1px}.ti-brand p{margin:2px 0 0;color:#64748b;font-size:0.72rem;letter-spacing:2px}</style>
-        </head><body><div class="ti-brand"><h1>NERD TUTORS</h1><p>STUDENT ACTION CARD</p></div><div class="ti-card">${buildStudentCardHtml(st, state.model)}</div></body></html>`);
-    w.document.close();
-    w.focus();
-    setTimeout(() => { try { w.print(); } catch (_) {} }, 500);
+    const info = printScopeInfo(state.model);
+    const html = printDocShell(`Action Card - ${st.name}`,
+        `<div class="tip-card" style="break-before:auto">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, state.model)}</div></div>`);
+    printDocument(html, `Action Card - ${st.name}`);
 }
 
 function bindListeners() {
@@ -574,6 +729,8 @@ function bindListeners() {
             render();
             return;
         }
+        const pp = e.target.closest('[data-ti-printpage]');
+        if (pp) { printInsights(pp.dataset.tiPrintpage === 'cards'); return; }
         const s = e.target.closest('[data-ti-sort]');
         if (s) { state.sortStudents = s.dataset.tiSort; render(); return; }
         const st = e.target.closest('[data-ti-student]');
@@ -618,6 +775,7 @@ const STYLES = `
 .ti-grade-btn span { font-size: 0.7rem; font-weight: 600; color: #64748b; }
 .ti-grade-btn.active { background: linear-gradient(135deg, #4f46e5, #7c3aed); border-color: #4f46e5; color: #fff; }
 .ti-grade-btn.active span { color: #e0e7ff; }
+.ti-printbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: -0.35rem 0 1.1rem; }
 .ti-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.9rem; margin-bottom: 1.25rem; }
 .ti-kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.85rem 1rem; min-width: 0; }
 .ti-kpi-l { font-size: 0.7rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; }
