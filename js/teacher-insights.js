@@ -391,7 +391,7 @@ function typeHint(t) {
     return 'Below target — practise full-length answers.';
 }
 
-function renderPoints(m) {
+function renderPoints(m, limit = 15) {
     const typeTable = m.types.length ? `
         <div class="ti-scroll"><table class="ti-table">
             <thead><tr><th>Question type</th><th>Questions</th><th style="width:34%">Class accuracy</th><th>What it means</th></tr></thead>
@@ -407,7 +407,7 @@ function renderPoints(m) {
         pointsHtml = `
         <div class="ti-scroll"><table class="ti-table">
             <thead><tr><th>Q</th><th>Topic</th><th>Scheme point</th><th>Missing</th><th>Half</th>${m.tests.length > 1 ? '<th>Test</th>' : ''}</tr></thead>
-            <tbody>${m.points.slice(0, 15).map(p => `<tr>
+            <tbody>${m.points.slice(0, limit).map(p => `<tr>
                 <td><b>${esc(p.qNum)}</b></td><td>${esc(p.topic)}</td><td>${esc(p.label)}</td>
                 <td><span class="ti-pill ti-weak">${Math.round(p.missPct)}%</span> <span class="ti-sub">${p.missing}/${p.n}</span></td>
                 <td><span class="ti-pill ti-avg">${Math.round(p.halfPct)}%</span> <span class="ti-sub">${p.half}/${p.n}</span></td>
@@ -430,7 +430,7 @@ function sparkline(tests) {
     </svg>`;
 }
 
-export function buildStudentCardHtml(st, model) {
+export function buildStudentCardHtml(st, model, { maxPoints = 10 } = {}) {
     const classType = new Map(model.types.map(t => [t.type, t.pct]));
     const topicInfo = new Map(model.topics.map(t => [t.topic, t]));
     const weak = st.weakTopics.filter(t => t.pct < WEAK_PCT);
@@ -474,9 +474,9 @@ export function buildStudentCardHtml(st, model) {
         <div class="ti-card-sec">
             <h5>🔍 Marking-scheme points lost</h5>
             <table class="ti-table"><thead><tr><th>Point</th><th>Topic</th><th>Status</th><th>Why</th></tr></thead><tbody>
-                ${missed.slice(0, 10).map(p => `<tr><td>${esc(p.label)}${model.tests.length > 1 ? `<div class="ti-sub">${esc(p.test)}</div>` : ''}</td><td>${esc(p.topic)}</td><td><span class="ti-pill ti-${p.status === 'half' ? 'avg' : 'weak'}">${p.status === 'half' ? '½ Half' : '✗ Missing'}</span></td><td class="ti-sub">${esc(p.reason)}</td></tr>`).join('')}
+                ${missed.slice(0, maxPoints).map(p => `<tr><td>${esc(p.label)}${model.tests.length > 1 ? `<div class="ti-sub">${esc(p.test)}</div>` : ''}</td><td>${esc(p.topic)}</td><td><span class="ti-pill ti-${p.status === 'half' ? 'avg' : 'weak'}">${p.status === 'half' ? '½ Half' : '✗ Missing'}</span></td><td class="ti-sub">${esc(p.reason)}</td></tr>`).join('')}
             </tbody></table>
-            ${missed.length > 10 ? `<div class="ti-sub">+ ${missed.length - 10} more</div>` : ''}
+            ${missed.length > maxPoints ? `<div class="ti-sub">+ ${missed.length - maxPoints} more point(s) — see the report card</div>` : ''}
         </div>` : ''}
 
         <div class="ti-card-actions no-print">
@@ -550,59 +550,103 @@ function closeStudentCard() {
 }
 
 // ---------- printing ----------
+// Print styling: large, dark, high-contrast text so the printout reads easily on paper.
 const PRINT_CSS = `
-@page { size: A4 landscape; margin: 8mm; }
-@page card { size: A4 portrait; margin: 9mm; }
+@page { size: A4 landscape; margin: 9mm; }
+@page card { size: A4 portrait; margin: 10mm; }
 *, *:before, *:after { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+html { font-size: 19px; }
 html, body { margin: 0; padding: 0; background: #fff; }
-body { font-family: 'Poppins', 'Segoe UI', Tahoma, sans-serif; color: #1e293b; font-size: 12px; }
-.tip-brand { text-align: center; border-bottom: 3px solid #1e3c72; margin-bottom: 8px; padding-bottom: 4px; break-after: avoid; }
-.tip-brand h1 { margin: 0; color: #1e3c72; font-size: 20px; letter-spacing: 1px; font-weight: 800; }
-.tip-brand p { margin: 2px 0 0; color: #7c2d12; font-size: 10px; letter-spacing: 2px; font-weight: 700; text-transform: uppercase; }
-.tip-scope { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: center; font-size: 11px; color: #475569; margin-bottom: 10px; }
-.tip-scope b { color: #1e293b; }
+body { font-family: 'Poppins', 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; font-size: 15px; line-height: 1.4; }
+
+/* header */
+.tip-brand { text-align: center; border-bottom: 4px solid #1e3c72; margin-bottom: 10px; padding-bottom: 6px; break-after: avoid; }
+.tip-brand h1 { margin: 0; color: #1e3c72; font-size: 28px; letter-spacing: 1px; font-weight: 800; }
+.tip-brand p { margin: 3px 0 0; color: #7c2d12; font-size: 13px; letter-spacing: 2px; font-weight: 800; text-transform: uppercase; }
+.tip-scope { display: flex; flex-wrap: wrap; gap: 6px 22px; justify-content: center; font-size: 15px; color: #1e293b; margin-bottom: 14px; }
+.tip-scope b { color: #0f172a; }
 .tip-class { page: auto; }
+.tip-class .ti-sec + .ti-sec { break-before: page; }
 .tip-card { page: card; break-before: page; }
 .tip-card .ti-card { box-shadow: none; max-width: none; width: 100%; padding: 0; border-radius: 0; }
-.ti-sec { padding: 10px 12px; margin-bottom: 10px; border-radius: 8px; break-inside: auto; }
-.ti-sec h4 { font-size: 14px; break-after: avoid; }
-.ti-desc { font-size: 10.5px; margin-bottom: 6px; }
-.ti-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
-.ti-kpi { padding: 7px 10px; }
-.ti-kpi-v { font-size: 18px; }
+
+/* darker secondary text everywhere */
+.ti-sub, .ti-kpi-s, .ti-desc, .ti-hint, .wr-muted, .ti-legend { color: #334155 !important; }
+.ti-sub { font-size: 12.5px; font-weight: 500; }
+
+/* sections */
+.ti-sec { padding: 12px 14px; margin-bottom: 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; break-inside: auto; }
+.ti-sec h4 { font-size: 20px; margin-bottom: 4px; break-after: avoid; }
+.ti-desc { font-size: 14px; margin-bottom: 8px; }
+
+/* summary boxes */
+.ti-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.ti-kpi { padding: 10px 12px; border: 1.5px solid #cbd5e1; }
+.ti-kpi-l { font-size: 13px; color: #1e293b; }
+.ti-kpi-v { font-size: 28px; }
+.ti-kpi-v.ti-kpi-text { font-size: 18px; }
+.ti-kpi-s { font-size: 13px; }
+
+/* tables */
 .ti-scroll { overflow: visible !important; }
-.ti-table { font-size: 10.5px; }
-.ti-table th, .ti-table td { padding: 3px 5px; }
+.ti-table { font-size: 15px; }
+.ti-table th { font-size: 14px; color: #0f172a; background: #e2e8f0; padding: 6px 8px; }
+.ti-table td { padding: 6px 8px; border-bottom: 1px solid #cbd5e1; }
 .ti-table tr { break-inside: avoid; }
-.ti-heat td.ti-name { position: static; }
-.ti-heat td.ti-name .ti-sub { display: inline; margin-left: 5px; }
-.ti-heat td, .ti-heat th { padding: 2px 4px !important; }
-.ti-legend { margin-top: 4px; font-size: 9.5px; }
+.ti-pill { font-size: 13px; padding: 1px 8px; }
+
+/* heatmap */
+.ti-heat td, .ti-heat th { padding: 6px 6px !important; }
+.ti-heat td.ti-name { position: static; font-size: 15px; }
+.ti-heat td.ti-name .ti-sub { display: inline; margin-left: 6px; }
+.ti-heat th.ti-topic-h { min-width: 0; max-width: none; font-size: 13.5px; }
+.ti-heat .ti-sub { font-size: 12px; }
+.ti-cell { font-size: 15px; }
+td.ti-cell { border-width: 3px; }
+.ti-legend { margin-top: 8px; font-size: 13px; gap: 8px; }
+.ti-legend .ti-cell { font-size: 13px; padding: 2px 8px; }
 .ti-legend-tip { display: none; }
-.ti-group-h .ti-sub { display: inline; margin-left: 4px; }
-.ti-group-h > div { display: flex; flex-wrap: wrap; align-items: baseline; }
-.ti-group-list li { margin-bottom: 0; }
-.ti-missed { padding: 2px 5px; font-size: 10px; }
-.ti-group { gap: 3px; }
-.ti-heat th.ti-topic-h { min-width: 0; max-width: none; font-size: 9.5px; }
+
+/* remedial groups: 2 per row */
 .ti-groups { display: block; font-size: 0; }
-.ti-group { display: inline-flex; vertical-align: top; width: calc(33.333% - 6px); margin: 0 6px 6px 0; font-size: 12px; break-inside: avoid; padding: 7px 9px; }
-.ti-group-list { font-size: 11px; }
-.ti-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; }
-.ti-link { color: #1e293b; text-decoration: none; cursor: default; }
+.ti-group { display: inline-flex; vertical-align: top; width: calc(50% - 8px); margin: 0 8px 10px 0; font-size: 15px; break-inside: avoid; padding: 10px 12px; gap: 5px; border-width: 1.5px; }
+.ti-group-h { font-size: 17px; }
+.ti-group-h .ti-sub { display: inline; margin-left: 6px; }
+.ti-group-h > div { display: flex; flex-wrap: wrap; align-items: baseline; }
+.ti-group-list { font-size: 15px; }
+.ti-group-list li { margin-bottom: 2px; }
+.ti-missed { padding: 5px 8px; font-size: 13.5px; }
+
+/* knowledge-gap section: tables stacked full width */
+.ti-two { display: block; }
+.ti-two > div { margin-bottom: 12px; }
+.ti-two > div:last-child, .ti-sec:last-child { margin-bottom: 0; }
+h5 { font-size: 17px; margin: 0 0 6px; color: #0f172a; }
+.ti-bar { height: 24px; min-width: 140px; }
+.ti-bar span { font-size: 14px; top: 2px; }
+.ti-hint { font-size: 14px; }
+
+/* hide interactive bits */
+.ti-link { color: #0f172a; text-decoration: none; cursor: default; }
 .ti-copy, .ti-card-actions, .no-print, .ti-printbar { display: none !important; }
+
+/* student action card: one column, big text */
 .ti-next { break-inside: avoid; }
-.ti-card-sec { break-inside: auto; margin-bottom: 8px; }
-.tip-card .ti-card-head { padding-bottom: 4px; margin-bottom: 6px; }
-.tip-card .ti-card-name { font-size: 17px; }
-.tip-card .ti-card-score { font-size: 22px; }
-.tip-card .ti-next { padding: 6px 9px; }
-.tip-card .ti-next ol { font-size: 11px; }
-.tip-card h5 { font-size: 11.5px; margin-bottom: 3px; }
-.tip-card .ti-table { font-size: 10px; }
-.tip-card .ti-table th, .tip-card .ti-table td { padding: 2px 5px; }
-.tip-card .ti-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-.tip-card .ti-strong { font-size: 10px; }
+.ti-card-sec { break-inside: auto; margin-bottom: 12px; }
+.tip-card .ti-card-head { padding-bottom: 8px; margin-bottom: 10px; border-bottom-width: 3px; }
+.tip-card .ti-card-name { font-size: 26px; }
+.tip-card .ti-card-score { font-size: 34px; }
+.tip-card .ti-next { padding: 10px 14px; border-width: 1.5px; }
+.tip-card .ti-next ol { font-size: 16px; color: #1e1b4b; }
+.tip-card .ti-next li { margin-bottom: 5px; }
+.tip-card h5 { font-size: 18px; margin-bottom: 6px; }
+.tip-card .ti-two { display: block; }
+.tip-card .ti-table { font-size: 15px; }
+.tip-card .ti-table th, .tip-card .ti-table td { padding: 5px 8px; }
+.tip-card .ti-strong { font-size: 14px; margin-top: 8px; }
+.tip-card .ti-spark { width: 320px; height: 66px; }
+h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
+.ti-spark { break-before: avoid; page-break-before: avoid; }
 `;
 
 function printScopeInfo(m) {
@@ -648,12 +692,12 @@ export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
             </div>
             <div class="ti-sec">
                 <h4>🧠 Knowledge gap or answer-writing gap?</h4>
-                ${renderPoints(m)}
+                ${renderPoints(m, 10)}
             </div>
         </div>`;
     if (withCards) {
         m.students.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach(st => {
-            body += `<div class="tip-card">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, m)}</div></div>`;
+            body += `<div class="tip-card">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, m, { maxPoints: 6 })}</div></div>`;
         });
     }
     return printDocShell(`Teacher Insights - ${scope}`, body);
@@ -710,7 +754,7 @@ function printInsights(withCards) {
 function printCard(st) {
     const info = printScopeInfo(state.model);
     const html = printDocShell(`Action Card - ${st.name}`,
-        `<div class="tip-card" style="break-before:auto">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, state.model)}</div></div>`);
+        `<div class="tip-card" style="break-before:auto">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, state.model, { maxPoints: 6 })}</div></div>`);
     printDocument(html, `Action Card - ${st.name}`);
 }
 
