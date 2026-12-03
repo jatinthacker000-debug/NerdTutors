@@ -17,7 +17,7 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=4';
+import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=4';
 import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=5';
 
 const SUBJECTS_BY_GRADE = {
@@ -35,6 +35,11 @@ const state = {
     session: 'all',
     batch: 'all',
     sortStudents: 'pct',      // 'pct' (weakest first) | 'name'
+    generateNotes: null,      // async (payload) => notes   (Flash, from dashboard.js)
+    saveNotes: null,          // async (sessionId, key, notes) => void
+    notesOpen: null,          // topics shown in the notes panel
+    notesBusy: new Set(),
+    notesError: new Map(),
     model: null,
     bound: false
 };
@@ -122,7 +127,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             st.topics.set(q.topic, sT);
 
             // class topic
-            const T = topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), students: new Map(), questions: new Set(), missed: new Map() };
+            const T = topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), students: new Map(), questions: new Set(), missed: new Map(), qRefs: new Map() };
             T.got += q.score; T.max += q.max;
             if (q.ncertPage) T.pages.add(q.ncertPage);
             T.questions.add(`${testName} ${q.qNum}`);
@@ -130,6 +135,27 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             ts.got += q.score; ts.max += q.max;
             T.students.set(key, ts);
             topics.set(q.topic, T);
+
+            // per-question detail for the teaching notes
+            const qk = `${testId}|${q.qNum}`;
+            const QR = T.qRefs.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, n: 0, got: 0, points: new Map(), mistakes: new Map() };
+            QR.n += 1; QR.got += q.score; QR.max = Math.max(QR.max, q.max);
+            q.points.forEach(p => {
+                const e = QR.points.get(p.id) || { id: p.id, name: p.name || '', full: 0, half: 0, missing: 0, reasons: new Map() };
+                if (!e.name && p.name) e.name = p.name;
+                e[p.status] = (e[p.status] || 0) + 1;
+                if (p.status !== 'full' && p.reason) e.reasons.set(p.reason, (e.reasons.get(p.reason) || 0) + 1);
+                QR.points.set(p.id, e);
+            });
+            (q.incorrectPhrases || []).forEach(ph => {
+                const w = String((ph && ph.wrongText) || '').trim();
+                if (!w) return;
+                const k2 = w.toLowerCase();
+                const e = QR.mistakes.get(k2) || { text: w, explanation: (ph && ph.explanation) || '', count: 0 };
+                e.count += 1;
+                QR.mistakes.set(k2, e);
+            });
+            T.qRefs.set(qk, QR);
 
             // types (student + class)
             const sTy = st.types.get(type) || { got: 0, max: 0 };
@@ -366,8 +392,13 @@ function groupText(t) {
     return lines.join('\n');
 }
 
+/** Topics that need a remedial class: someone below 60%, and the class is weak or 2+ students are. */
+export function remedialGroups(m) {
+    return m.topics.filter(t => t.weakStudents.length && (t.pct < STRONG_THRESHOLD * 100 || t.weakStudents.length >= 2));
+}
+
 function renderGroups(m) {
-    const groups = m.topics.filter(t => t.weakStudents.length && (t.pct < STRONG_THRESHOLD * 100 || t.weakStudents.length >= 2));
+    const groups = remedialGroups(m);
     if (!groups.length) return '<div class="ti-empty ti-ok">✅ No remedial groups needed — every student is at or above 60% in every topic.</div>';
     return `<div class="ti-groups">${groups.map((t, i) => `
         <div class="ti-group">
@@ -377,7 +408,10 @@ function renderGroups(m) {
             </div>
             <ol class="ti-group-list">${t.weakStudents.map(s => `<li><button type="button" class="ti-link" data-ti-student="${esc(s.key)}">${esc(s.name)}</button> <span style="color:${bandColor(s.pct)};font-weight:700">${pctText(s.pct)}</span> <span class="ti-sub">${fmtMarks(s.got)}/${fmtMarks(s.max)}</span></li>`).join('')}</ol>
             ${t.topMissed.length ? `<div class="ti-missed"><b>Most missed:</b> ${t.topMissed.map(x => `${esc(x.label)} (${x.count})`).join('; ')}</div>` : ''}
-            <button type="button" class="ti-copy" data-ti-copy="${i}">📋 Copy list</button>
+            <div class="ti-group-actions">
+                <button type="button" class="ti-notes-btn" data-ti-notes="${i}">📘 Teaching notes</button>
+                <button type="button" class="ti-copy" data-ti-copy="${i}">📋 Copy list</button>
+            </div>
         </div>`).join('')}</div>`;
 }
 
@@ -514,7 +548,7 @@ function render() {
         </div>
         <div class="ti-sec">
             <h4>👥 Remedial groups <span class="ti-sub">who to re-teach, per topic</span></h4>
-            <p class="ti-desc">Students below ${WEAK_PCT}% in a topic, weakest topic first — ready for a revision class.</p>
+            <p class="ti-desc">Students below ${WEAK_PCT}% in a topic, weakest topic first — ready for a revision class. ${remedialGroups(m).length ? `<button type="button" class="ti-notes-btn ti-notes-all" data-ti-notes="all">📘 Notes for all remedial groups (${remedialGroups(m).length})</button>` : ''}</p>
             ${renderGroups(m)}
         </div>
         <div class="ti-sec">
@@ -547,6 +581,237 @@ function openStudentCard(key) {
 
 function closeStudentCard() {
     document.getElementById('tiCardOverlay')?.remove();
+}
+
+// ---------- teaching notes for remedial groups ----------
+// Built from the teacher's own marking scheme + how the class answered (no AI).
+// Optional "✨ Simple explanation" uses the low-cost Flash model once per topic
+// per test and is saved on the test session (teachingNotes.<topicKey>).
+
+export function topicNoteKey(topic) {
+    return String(topic || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'topic';
+}
+
+function questionTextFor(session, qNum) {
+    if (!session) return '';
+    const qs = session.questions;
+    let text = '';
+    if (Array.isArray(qs)) {
+        const digits = String(qNum).match(/\d+/)?.[0];
+        const hit = qs.find(x => x && String(x.questionNumber || x.id || x.qNo || '').replace(/\D/g, '') === digits);
+        text = hit ? (hit.text || hit.question || hit.questionText || '') : '';
+    } else if (typeof qs === 'string' && qs.trim()) {
+        const block = getSchemeBlock(qs, qNum);
+        text = block.replace(/^[#*\s>\-•\[(]*(?:Q|Question)\s*\.?\s*\d+\S*\s*/i, '').replace(/^\[[^\]]*\]\s*/, '');
+    }
+    text = text.replace(/\s+/g, ' ').trim();
+    return text.length > 600 ? text.slice(0, 597) + '…' : text;
+}
+
+/** Everything the notes need for one remedial topic (exported for tests). */
+export function buildTopicNotesData(t, sessions = []) {
+    const sessById = new Map((sessions || []).map(s => [s.id, s]));
+    const items = [...(t.qRefs ? t.qRefs.values() : [])]
+        .sort((a, b) => (a.testTime - b.testTime) || naturalQSort(a.qNum, b.qNum))
+        .map(qr => {
+            const session = sessById.get(qr.sessionId) || null;
+            const scheme = (session && session.markingScheme) || '';
+            const model = getModelPoints(scheme, qr.qNum);
+            const ids = [...new Set([...model.map(x => x.id), ...qr.points.keys()])].sort((a, b) => naturalQSort(a, b));
+            const modelById = new Map(model.map(x => [x.id, x.text]));
+            const points = ids.map(id => {
+                const st = qr.points.get(id) || { full: 0, half: 0, missing: 0, name: '' };
+                const text = modelById.get(id) || cleanSchemeLine(st.name || '') || id;
+                const n = (st.full || 0) + (st.half || 0) + (st.missing || 0);
+                const lossShare = n ? ((st.missing || 0) + 0.5 * (st.half || 0)) / n : 0;
+                return { id, text, n, missing: st.missing || 0, half: st.half || 0, focus: n > 0 && lossShare >= 1 / 3 };
+            });
+            // Specific reasons only ("not written" adds nothing — the point list already shows who missed it)
+            const generic = /^(not\s+(written|mentioned|attempted|given|stated|present)|missing|absent|no\s+answer|blank|none)\.?$/i;
+            const reasonMap = new Map();
+            qr.points.forEach(p => p.reasons.forEach((c, r) => {
+                const txt = String(r).trim();
+                if (!txt || generic.test(txt)) return;
+                const k = txt.toLowerCase();
+                const e = reasonMap.get(k) || { text: txt, count: 0 };
+                e.count += c;
+                reasonMap.set(k, e);
+            }));
+            const reasons = [...reasonMap.values()].sort((a, b) => b.count - a.count);
+            const mistakes = [...qr.mistakes.values()].sort((a, b) => b.count - a.count);
+            return {
+                qNum: qr.qNum, testName: qr.testName, sessionId: qr.sessionId, max: qr.max,
+                avg: qr.n ? qr.got / qr.n : 0, n: qr.n,
+                question: questionTextFor(session, qr.qNum),
+                points,
+                reasons: reasons.slice(0, 3),
+                mistakes: mistakes.slice(0, 3)
+            };
+        });
+    const sessionIds = [...new Set(items.map(i => i.sessionId).filter(Boolean))];
+    const key = topicNoteKey(t.topic);
+    let ai = null;
+    for (const id of sessionIds) {
+        const sess = sessById.get(id);
+        if (sess && sess.teachingNotes && sess.teachingNotes[key]) { ai = sess.teachingNotes[key]; break; }
+    }
+    const first = sessById.get(sessionIds[0]) || {};
+    return {
+        topic: t.topic, key, pct: t.pct, pages: [...(t.pages || [])],
+        students: t.weakStudents || [],
+        items, ai,
+        sessionIds,
+        subject: first.subject || '',
+        classLevel: first.class || '',
+        chapter: Array.isArray(first.chaptersCovered) ? first.chaptersCovered.slice(0, 2).join(', ') : ''
+    };
+}
+
+/** Payload for /api/teaching-notes: only scheme points, missed points and mistakes (small, cheap). */
+export function notesAiPayload(d) {
+    return {
+        topic: d.topic, subject: d.subject, classLevel: d.classLevel, chapter: d.chapter,
+        items: d.items.map(it => ({
+            qNum: it.qNum,
+            question: it.question,
+            points: it.points.map(p => p.text),
+            missed: it.points.filter(p => p.missing + p.half > 0).map(p => `${p.text} (missed by ${p.missing}, half for ${p.half}, of ${p.n})`)
+        })),
+        mistakes: [...new Set([
+            ...d.items.flatMap(it => it.reasons.map(r => r.text)),
+            ...d.items.flatMap(it => it.mistakes.map(m => `${m.text}${m.explanation ? ' — ' + m.explanation : ''}`))
+        ])].slice(0, 6)
+    };
+}
+
+function renderAiNotes(ai) {
+    return `
+        <div class="tn-ai">
+            <div class="tn-ai-h">✨ Simple explanation <span class="ti-sub">written by the Flash model from your marking scheme</span></div>
+            ${ai.explanation ? `<p class="tn-ai-text">${esc(ai.explanation)}</p>` : ''}
+            ${ai.keyPoints && ai.keyPoints.length ? `<div class="tn-sub-h">Points to write for full marks</div><ul>${ai.keyPoints.map(k => `<li>${esc(k)}</li>`).join('')}</ul>` : ''}
+            ${ai.mistakesToAvoid && ai.mistakesToAvoid.length ? `<div class="tn-sub-h">Mistakes to avoid</div><ul>${ai.mistakesToAvoid.map(k => `<li>${esc(k)}</li>`).join('')}</ul>` : ''}
+            ${ai.checkQuestions && ai.checkQuestions.length ? `<div class="tn-sub-h">Quick check questions</div><ol>${ai.checkQuestions.map(c => `<li><b>${esc(c.q)}</b><div class="tn-ans">Answer: ${esc(c.a)}</div></li>`).join('')}</ol>` : ''}
+        </div>`;
+}
+
+/** HTML for one topic's notes. print = true hides buttons. */
+export function renderTopicNotes(d, { print = false, busy = false, error = '' } = {}) {
+    const items = d.items.map(it => `
+        <div class="tn-q">
+            <div class="tn-qh"><b>${esc(it.qNum)}</b> · ${fmtMarks(it.max)} mark${it.max === 1 ? '' : 's'} · <span class="ti-sub">${esc(it.testName)}</span> <span class="tn-avg">class average ${fmtMarks(Math.round(it.avg * 10) / 10)}/${fmtMarks(it.max)}</span></div>
+            ${it.question ? `<div class="tn-question">${esc(it.question)}</div>` : ''}
+            <div class="tn-sub-h">What to teach (model answer)</div>
+            ${it.points.length ? `<ol class="tn-points">${it.points.map(p => `
+                <li class="${p.focus ? 'tn-focus' : ''}">${esc(p.text)}${p.n ? ` <span class="tn-tag ${p.missing ? 'tn-miss' : (p.half ? 'tn-half' : 'tn-ok')}">${p.missing + p.half ? `${p.missing ? `missed by ${p.missing}` : ''}${p.missing && p.half ? ', ' : ''}${p.half ? `half marks for ${p.half}` : ''} of ${p.n}` : `all ${p.n} got it`}</span>` : ''}</li>`).join('')}</ol>`
+            : '<div class="ti-empty">The marking scheme has no model answer for this question.</div>'}
+            ${it.reasons.length || it.mistakes.length ? `<div class="tn-sub-h">Common mistakes</div><ul class="tn-mistakes">
+                ${it.reasons.map(r => `<li>${esc(r.text)} <span class="ti-sub">(${r.count} student${r.count === 1 ? '' : 's'})</span></li>`).join('')}
+                ${it.mistakes.map(m => `<li>Wrote "<b>${esc(m.text)}</b>"${m.explanation ? ` — ${esc(m.explanation)}` : ''} <span class="ti-sub">(${m.count})</span></li>`).join('')}
+            </ul>` : ''}
+        </div>`).join('');
+
+    let aiBlock = '';
+    if (d.ai) aiBlock = renderAiNotes(d.ai);
+    else if (!print) {
+        aiBlock = `<div class="tn-ai tn-ai-empty">
+            <button type="button" class="ti-btn" data-ti-ai="${esc(d.key)}" ${busy ? 'disabled' : ''}>${busy ? '⏳ Writing simple explanation…' : '✨ Simple explanation (Flash)'}</button>
+            <span class="ti-sub">Uses the low-cost Flash model once for this topic; saved so it is never generated again.</span>
+            ${error ? `<div class="tn-err">${esc(error)}</div>` : ''}
+        </div>`;
+    }
+
+    return `
+        <div class="tn-topic">
+            <div class="tn-head">
+                <div class="tn-title">📘 ${esc(d.topic)}</div>
+                <div>${d.pct !== null && d.pct !== undefined ? `<span class="ti-pill ti-${band(d.pct || 0)}">class ${pctText(d.pct)}</span>` : ''}${d.pages.length ? ` <span class="tn-ncert">NCERT p. ${esc(d.pages.join(', '))}</span>` : ''}</div>
+            </div>
+            ${d.students.length ? `<div class="tn-who"><b>Students for this class:</b> ${d.students.map(s => `${esc(s.name)} <span class="ti-sub">${pctText(s.pct)}</span>`).join(' · ')}</div>` : ''}
+            ${aiBlock}
+            ${items || '<div class="ti-empty">No questions found for this topic.</div>'}
+        </div>`;
+}
+
+function renderNotesPanel() {
+    const body = document.getElementById('tiNotesBody');
+    if (!body || !state.notesOpen) return;
+    body.innerHTML = state.notesOpen.map(t => {
+        const d = buildTopicNotesData(t, state.sessions);
+        return renderTopicNotes(d, { busy: state.notesBusy.has(d.key), error: state.notesError.get(d.key) || '' });
+    }).join('') || '<div class="ti-empty">No remedial topics.</div>';
+}
+
+function openNotes(topics) {
+    if (!topics || !topics.length) return;
+    closeNotes();
+    state.notesOpen = topics;
+    const overlay = document.createElement('div');
+    overlay.id = 'tiNotesOverlay';
+    overlay.className = 'ti-overlay';
+    overlay.innerHTML = `
+        <div class="ti-card tn-panel" role="dialog" aria-label="Teaching notes">
+            <div class="tn-panel-head">
+                <div><b>📘 Teaching notes</b> <span class="ti-sub">${topics.length === 1 ? esc(topics[0].topic) : `${topics.length} remedial topics, weakest first`}</span></div>
+                <div class="tn-panel-actions">
+                    <button type="button" class="ti-btn" data-tn-print="1">🖨️ Print notes</button>
+                    <button type="button" class="ti-btn ti-btn-light" data-tn-close="1">Close</button>
+                </div>
+            </div>
+            <div id="tiNotesBody"></div>
+        </div>`;
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay || e.target.closest('[data-tn-close]')) { closeNotes(); return; }
+        if (e.target.closest('[data-tn-print]')) { printNotes(); return; }
+        const ai = e.target.closest('[data-ti-ai]');
+        if (ai) generateAiNotes(ai.dataset.tiAi);
+    });
+    document.body.appendChild(overlay);
+    renderNotesPanel();
+}
+
+function closeNotes() {
+    document.getElementById('tiNotesOverlay')?.remove();
+    state.notesOpen = null;
+}
+
+async function generateAiNotes(key) {
+    const t = (state.notesOpen || []).find(x => topicNoteKey(x.topic) === key);
+    if (!t || state.notesBusy.has(key)) return;
+    if (typeof state.generateNotes !== 'function') {
+        state.notesError.set(key, 'Simple explanation is not available here.');
+        renderNotesPanel();
+        return;
+    }
+    const d = buildTopicNotesData(t, state.sessions);
+    state.notesBusy.add(key);
+    state.notesError.delete(key);
+    renderNotesPanel();
+    try {
+        const notes = await state.generateNotes(notesAiPayload(d));
+        const saved = { ...notes, topic: d.topic, createdAt: new Date().toISOString() };
+        const sid = d.sessionIds[0];
+        const sess = state.sessions.find(s => s.id === sid);
+        if (sess) sess.teachingNotes = { ...(sess.teachingNotes || {}), [key]: saved };
+        if (sid && typeof state.saveNotes === 'function') {
+            try { await state.saveNotes(sid, key, saved); } catch (err) { console.warn('Could not save teaching notes:', err); }
+        }
+    } catch (err) {
+        console.error('Teaching notes failed:', err);
+        state.notesError.set(key, `Could not write the explanation: ${err && err.message ? err.message : err}`);
+    } finally {
+        state.notesBusy.delete(key);
+        renderNotesPanel();
+    }
+}
+
+function printNotes() {
+    const topics = state.notesOpen || [];
+    if (!topics.length || !state.model) return;
+    const info = printScopeInfo(state.model);
+    const body = topics.map((t, i) => `<div class="tip-notes${i ? ' tip-notes-next' : ''}">${brandHtml('Remedial Class · Teaching Notes', info)}${renderTopicNotes(buildTopicNotesData(t, state.sessions), { print: true })}</div>`).join('');
+    const title = `Teaching Notes - ${topics.length === 1 ? topics[0].topic : `${info.grade} ${topics.length} topics`}`;
+    printDocument(printDocShell(title, body), title);
 }
 
 // ---------- printing ----------
@@ -628,7 +893,7 @@ h5 { font-size: 17px; margin: 0 0 6px; color: #0f172a; }
 
 /* hide interactive bits */
 .ti-link { color: #0f172a; text-decoration: none; cursor: default; }
-.ti-copy, .ti-card-actions, .no-print, .ti-printbar { display: none !important; }
+.ti-copy, .ti-card-actions, .no-print, .ti-printbar, .ti-group-actions, .ti-notes-btn { display: none !important; }
 
 /* student action card: one column, big text */
 .ti-next { break-inside: avoid; }
@@ -646,6 +911,25 @@ h5 { font-size: 17px; margin: 0 0 6px; color: #0f172a; }
 .tip-card .ti-strong { font-size: 14px; margin-top: 8px; }
 .tip-card .ti-spark { width: 320px; height: 66px; }
 h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
+/* teaching notes: portrait, large text */
+.tip-notes { page: card; }
+.tip-notes-next { break-before: page; }
+.tip-notes .tn-topic { border-width: 1.5px; border-left-width: 6px; padding: 12px 14px; }
+.tip-notes .tn-title { font-size: 24px; }
+.tip-notes .tn-ncert { font-size: 14px; }
+.tip-notes .tn-who { font-size: 15px; }
+.tip-notes .tn-qh { font-size: 17px; }
+.tip-notes .tn-avg { font-size: 13px; }
+.tip-notes .tn-question { font-size: 15px; }
+.tip-notes .tn-sub-h { font-size: 13px; color: #1e293b; }
+.tip-notes .tn-points { font-size: 16px; }
+.tip-notes .tn-tag { font-size: 12px; }
+.tip-notes .tn-mistakes { font-size: 15px; }
+.tip-notes .tn-ai { font-size: 15.5px; border-width: 1.5px; }
+.tip-notes .tn-ans { font-size: 14px; }
+.tip-notes .tn-q { break-inside: auto; }
+.tip-notes .tn-points li, .tip-notes .tn-ai li { break-inside: avoid; }
+.tip-notes .tn-sub-h, .tip-notes .tn-qh { break-after: avoid; }
 .ti-spark { break-before: avoid; page-break-before: avoid; }
 `;
 
@@ -773,6 +1057,12 @@ function bindListeners() {
             render();
             return;
         }
+        const nb = e.target.closest('[data-ti-notes]');
+        if (nb && state.model) {
+            const groups = remedialGroups(state.model);
+            openNotes(nb.dataset.tiNotes === 'all' ? groups : [groups[Number(nb.dataset.tiNotes)]].filter(Boolean));
+            return;
+        }
         const pp = e.target.closest('[data-ti-printpage]');
         if (pp) { printInsights(pp.dataset.tiPrintpage === 'cards'); return; }
         const s = e.target.closest('[data-ti-sort]');
@@ -781,8 +1071,7 @@ function bindListeners() {
         if (st) { openStudentCard(st.dataset.tiStudent); return; }
         const cp = e.target.closest('[data-ti-copy]');
         if (cp && state.model) {
-            const groups = state.model.topics.filter(t => t.weakStudents.length && (t.pct < STRONG_THRESHOLD * 100 || t.weakStudents.length >= 2));
-            const t = groups[Number(cp.dataset.tiCopy)];
+            const t = remedialGroups(state.model)[Number(cp.dataset.tiCopy)];
             if (!t) return;
             const text = groupText(t);
             const done = () => { cp.textContent = '✅ Copied'; setTimeout(() => { cp.textContent = '📋 Copy list'; }, 1500); };
@@ -798,13 +1087,15 @@ function bindListeners() {
         if (e.target.id === 'tiSession') { state.session = e.target.value; render(); }
         if (e.target.id === 'tiBatch') { state.batch = e.target.value; render(); }
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeStudentCard(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeStudentCard(); closeNotes(); } });
 }
 
 /** Entry point, called by dashboard.js when the page is shown or data refreshes. */
-export function renderTeacherInsights({ results = [], sessions = [] } = {}) {
+export function renderTeacherInsights({ results = [], sessions = [], generateNotes = null, saveNotes = null } = {}) {
     state.results = results || [];
     state.sessions = sessions || [];
+    if (generateNotes) state.generateNotes = generateNotes;
+    if (saveNotes) state.saveNotes = saveNotes;
     bindListeners();
     render();
 }
@@ -819,6 +1110,37 @@ const STYLES = `
 .ti-grade-btn span { font-size: 0.7rem; font-weight: 600; color: #64748b; }
 .ti-grade-btn.active { background: linear-gradient(135deg, #4f46e5, #7c3aed); border-color: #4f46e5; color: #fff; }
 .ti-grade-btn.active span { color: #e0e7ff; }
+.ti-group-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.ti-notes-btn { background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; border-radius: 6px; padding: 0.3rem 0.65rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
+.ti-notes-all { margin-left: 0.4rem; font-size: 0.8rem; }
+.tn-panel { max-width: 920px; }
+.tn-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.6rem; margin-bottom: 0.8rem; font-size: 1.05rem; }
+.tn-panel-actions { display: flex; gap: 0.5rem; }
+.tn-topic { border: 1px solid #e2e8f0; border-left: 5px solid #4f46e5; border-radius: 10px; padding: 0.85rem 1rem; margin-bottom: 1rem; }
+.tn-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.tn-title { font-size: 1.15rem; font-weight: 800; color: #1e293b; }
+.tn-ncert { font-size: 0.8rem; font-weight: 700; color: #3730a3; background: #eef2ff; border-radius: 999px; padding: 0.05rem 0.55rem; }
+.tn-who { margin: 0.45rem 0; font-size: 0.88rem; color: #334155; }
+.tn-q { border-top: 1px dashed #cbd5e1; padding-top: 0.6rem; margin-top: 0.6rem; }
+.tn-qh { font-size: 0.95rem; color: #1e293b; display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: baseline; }
+.tn-avg { margin-left: auto; font-size: 0.78rem; color: #475569; }
+.tn-question { background: #f8fafc; border-radius: 6px; padding: 0.45rem 0.65rem; margin: 0.35rem 0; font-size: 0.9rem; color: #1e293b; font-style: italic; }
+.tn-sub-h { font-size: 0.78rem; font-weight: 800; color: #475569; text-transform: uppercase; letter-spacing: 0.03em; margin: 0.5rem 0 0.2rem; }
+.tn-points { margin: 0; padding-left: 1.4rem; font-size: 0.92rem; color: #1e293b; }
+.tn-points li { margin-bottom: 0.25rem; }
+.tn-points li.tn-focus { font-weight: 700; }
+.tn-tag { display: inline-block; font-size: 0.72rem; font-weight: 700; border-radius: 999px; padding: 0 0.45rem; margin-left: 0.25rem; }
+.tn-miss { background: #fee2e2; color: #991b1b; }
+.tn-half { background: #fef3c7; color: #92400e; }
+.tn-ok { background: #dcfce7; color: #166534; }
+.tn-mistakes { margin: 0; padding-left: 1.2rem; font-size: 0.88rem; color: #7c2d12; }
+.tn-ai { background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 8px; padding: 0.6rem 0.8rem; margin: 0.5rem 0; font-size: 0.9rem; color: #2e1065; }
+.tn-ai-empty { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.tn-ai-h { font-weight: 800; margin-bottom: 0.3rem; }
+.tn-ai-text { margin: 0 0 0.3rem; line-height: 1.5; }
+.tn-ai ul, .tn-ai ol { margin: 0.1rem 0 0.3rem; padding-left: 1.3rem; }
+.tn-ans { color: #4c1d95; font-size: 0.85rem; }
+.tn-err { width: 100%; color: #b91c1c; font-size: 0.82rem; }
 .ti-printbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: -0.35rem 0 1.1rem; }
 .ti-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.9rem; margin-bottom: 1.25rem; }
 .ti-kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.85rem 1rem; min-width: 0; }
