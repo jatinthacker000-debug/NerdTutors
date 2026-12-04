@@ -1024,7 +1024,8 @@ function syncStudentSubjectFilter() {
     if (classVal === 'Class 10th') {
         options = [
             { value: 'all', label: 'All Subjects (Class 10th)' },
-            { value: 'Social Science', label: 'Social Science' }
+            { value: 'Social Science', label: 'Social Science' },
+            { value: 'Mathematics', label: 'Mathematics' }
         ];
     } else if (classVal === 'Class 12th') {
         options = [
@@ -1039,7 +1040,8 @@ function syncStudentSubjectFilter() {
             { value: 'Economics', label: 'Economics' },
             { value: 'Business Studies', label: 'Business Studies' },
             { value: 'Accountancy', label: 'Accountancy' },
-            { value: 'Social Science', label: 'Social Science' }
+            { value: 'Social Science', label: 'Social Science' },
+            { value: 'Mathematics', label: 'Mathematics' }
         ];
     }
 
@@ -1585,7 +1587,8 @@ function syncAnalyticsSubjectFilter() {
     if (classVal === 'Class 10th') {
         options = [
             { value: 'all', label: 'All Subjects (Class 10th)' },
-            { value: 'Social Science', label: 'Social Science' }
+            { value: 'Social Science', label: 'Social Science' },
+            { value: 'Mathematics', label: 'Mathematics' }
         ];
     } else if (classVal === 'Class 12th') {
         options = [
@@ -1600,7 +1603,8 @@ function syncAnalyticsSubjectFilter() {
             { value: 'Economics', label: 'Economics' },
             { value: 'Business Studies', label: 'Business Studies' },
             { value: 'Accountancy', label: 'Accountancy' },
-            { value: 'Social Science', label: 'Social Science' }
+            { value: 'Social Science', label: 'Social Science' },
+            { value: 'Mathematics', label: 'Mathematics' }
         ];
     }
 

@@ -179,7 +179,8 @@ export function syncMatrixSubjectFilter() {
     if (classVal === 'Class 10th') {
         options = [
             { value: 'all', label: 'All Subjects (Class 10th)' },
-            { value: 'Social Science', label: 'Social Science' }
+            { value: 'Social Science', label: 'Social Science' },
+            { value: 'Mathematics', label: 'Mathematics' }
         ];
     } else if (classVal === 'Class 12th') {
         options = [
@@ -194,7 +195,8 @@ export function syncMatrixSubjectFilter() {
             { value: 'Economics', label: 'Economics' },
             { value: 'Business Studies', label: 'Business Studies' },
             { value: 'Accountancy', label: 'Accountancy' },
-            { value: 'Social Science', label: 'Social Science' }
+            { value: 'Social Science', label: 'Social Science' },
+            { value: 'Mathematics', label: 'Mathematics' }
         ];
     }
 

@@ -1408,6 +1408,12 @@
 
                 // Auto-provision Gemini Context Cache if not already set (75% savings)
                 let activeCacheId = selectedSession.cachedContentId || null;
+                // Treat a cache that has expired (or expires within 5 minutes) as missing, so a new one is built.
+                const cacheExpiryMs = selectedSession.cacheExpiresAt ? Date.parse(selectedSession.cacheExpiresAt) : NaN;
+                if (activeCacheId && !Number.isNaN(cacheExpiryMs) && cacheExpiryMs - Date.now() < 5 * 60 * 1000) {
+                    console.log("⌛ Context cache expired; creating a fresh one.");
+                    activeCacheId = null;
+                }
                 if (!activeCacheId && selectedSession.questions && selectedSession.markingScheme) {
                     try {
                         loadingStatus.textContent = "⚡ Initializing exam context cache (75% token discount)...";

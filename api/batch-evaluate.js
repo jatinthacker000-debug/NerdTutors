@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getVertexAccessToken, getVertexCredentialsInfo } from './vertex-auth.js';
+import { parseModelJson, parseCacheResource, vertexHostForLocation, PLAIN_MATH_NOTATION_RULE } from './_model-json.js';
 
 // Force load .env.local if present locally
 try {
@@ -58,8 +59,8 @@ function getSubjectDirectives(subject) {
         selectedRules = directives.SOCIAL_SCIENCE_087;
         subjectHeader = "SOCIAL SCIENCE (CBSE CODE 087)";
     } else if (sub.includes("math")) {
-        selectedRules = directives.MATHEMATICS_041;
-        subjectHeader = "MATHEMATICS (CBSE CODE 041)";
+        selectedRules = directives.MATHEMATICS_041_241;
+        subjectHeader = "MATHEMATICS (CBSE CODE 041 STANDARD / 241 BASIC)";
     }
     if (!selectedRules) return "";
     return `\n=== SUBJECT-SPECIFIC BOARD DIRECTIVES: ${subjectHeader} ===\n${JSON.stringify(selectedRules)}\n`;
@@ -173,9 +174,7 @@ export default async function handler(req, res) {
 
     const projectId = credsInfo.projectId || process.env.GCP_PROJECT_ID || "nerd-tutors-001";
     const location = process.env.GCP_LOCATION || "global";
-    const host = location === "global" 
-        ? "aiplatform.googleapis.com" 
-        : (location === "us" ? "aiplatform.us.rep.googleapis.com" : (location === "eu" ? "aiplatform.eu.rep.googleapis.com" : `${location}-aiplatform.googleapis.com`));
+    const host = vertexHostForLocation(location);
 
     const authAudit = {
         serviceAccountFetched: Boolean(credsInfo.configured),
@@ -362,11 +361,11 @@ export default async function handler(req, res) {
                     let inferredSubject = manifest?.subject || '';
                     if (!inferredSubject) {
                         const dLower = disp.toLowerCase();
-                        if (dLower.includes('account')) inferredSubject = 'Accountancy';
+                        if (dLower.includes('math')) inferredSubject = 'Mathematics';
+                        else if (dLower.includes('account')) inferredSubject = 'Accountancy';
                         else if (dLower.includes('eco')) inferredSubject = 'Economics';
                         else if (dLower.includes('business') || dLower.includes('bst')) inferredSubject = 'Business Studies';
                         else if (dLower.includes('social') || dLower.includes('sst')) inferredSubject = 'Social Science';
-                        else if (dLower.includes('math')) inferredSubject = 'Mathematics';
                     }
 
                     updatedJobs.push({
@@ -550,7 +549,7 @@ export default async function handler(req, res) {
                     if (cleaned.startsWith("```json")) cleaned = cleaned.replace(/^```json\s*/i, "").replace(/```\s*$/i, "");
                     else if (cleaned.startsWith("```")) cleaned = cleaned.replace(/^```\s*/i, "").replace(/```\s*$/i, "");
 
-                    const evalObj = JSON.parse(cleaned);
+                    const evalObj = parseModelJson(cleaned);
 
                     // Robust student name resolution: Model Output > Manifest Meta > Student N
                     let resolvedStudentName = evalObj.studentName || meta.studentName;
@@ -568,14 +567,22 @@ export default async function handler(req, res) {
                         let runningSum = 0;
                         evalObj.results.forEach(resObj => {
                             const qNum = resObj.questionNumber || resObj.questionId || "";
-                            const isMCQ = (Number(resObj.maxMarks) <= 1.0) && (/mcq|q0?[1-8]\b|section\s*a/i.test(qNum));
+                            // 1-mark questions in Q1-Q20 are MCQ / Assertion-Reason in CBSE papers (Maths, BST, Accountancy, Economics).
+                            const hasOptions = Boolean(resObj.studentOption || resObj.correctOption);
+                            const isMCQ = (Number(resObj.maxMarks) <= 1.0) && (hasOptions || /mcq|q0?[1-8]\b|section\s*a/i.test(qNum) || /^\s*q\.?\s*(9|1\d|20)\s*$/i.test(qNum));
                             if (isMCQ) {
                                 resObj.maxMarks = 1.0;
-                                const fb = (resObj.feedback || "").toLowerCase();
-                                const isWrong = fb.includes("incorrect") || fb.includes("wrong") || fb.includes("0/1");
-                                if (isWrong) resObj.score = 0;
-                                else if (Number(resObj.score) >= 0.5) resObj.score = 1.0;
-                                else resObj.score = 0;
+                                const studentOpt = resObj.studentOption ? String(resObj.studentOption).trim().toUpperCase() : "";
+                                const correctOpt = resObj.correctOption ? String(resObj.correctOption).trim().toUpperCase() : "";
+                                if (studentOpt && correctOpt) {
+                                    resObj.score = studentOpt === correctOpt ? 1.0 : 0;
+                                } else {
+                                    const fb = (resObj.feedback || "").toLowerCase();
+                                    const isWrong = fb.includes("incorrect") || fb.includes("wrong") || fb.includes("0/1");
+                                    if (isWrong) resObj.score = 0;
+                                    else if (Number(resObj.score) >= 0.5) resObj.score = 1.0;
+                                    else resObj.score = 0;
+                                }
                             }
                             // Clamping
                             resObj.score = Math.min(Math.max(0, Number(resObj.score) || 0), Number(resObj.maxMarks) || 1);
@@ -648,7 +655,13 @@ export default async function handler(req, res) {
         }
 
         const isArgon = model.includes("argon") || model.includes("gemini-4");
-        const isExplicitCache = Boolean(cachedContentId && (cachedContentId.startsWith('cachedContents/') || cachedContentId.includes('/cachedContents/')));
+        // A Vertex cache can only be used by a batch job in the same region. If the regions differ
+        // (or the ID is not a real Vertex cache), send the full prompt instead so the job cannot fail.
+        const cacheResource = parseCacheResource(cachedContentId);
+        const isExplicitCache = Boolean(cacheResource && cacheResource.location === location);
+        if (cachedContentId && !isExplicitCache) {
+            console.warn(`⚠️ Cache ${cachedContentId} not usable for batch in location "${location}". Using full prompt.`);
+        }
 
     const reasoningGuardrailPrompt = `
 --- REASONING DIRECTIVES (STEP-BY-STEP EVALUATION) ---
@@ -686,6 +699,8 @@ CRITICAL CONSTRAINTS:
 4. UNIVERSAL QUESTION LABELS & WEIGHTS:
    - Match the question numbers and maxMarks exactly as written in the Marking Scheme headers (e.g. if the scheme has Q1, Q2, Q3... or sub-parts like Q3(a), Q3(b), use those exact labels).
    - Never invent unlisted question numbers, and never alter question maxMarks weights.
+5. MATH NOTATION IN OUTPUT: ${PLAIN_MATH_NOTATION_RULE}
+6. MCQ FIELDS: For every MCQ / Assertion-Reason question, fill "studentOption" and "correctOption" with the option letters (A-D); use null for other questions.
 ${subjectDirectives}
 
 ${markingScheme ? `--- OFFICIAL MARKING SCHEME & QUESTION RUBRIC ---\n${markingScheme}\n` : (questions ? `--- EXAM QUESTIONS ---\n${questions}\n` : "")}
@@ -695,7 +710,7 @@ Return STRICT JSON:
 {
   "studentName": "<exact student name from prompt>",
   "results": [
-    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <1|0.5|0>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
+    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "studentOption": "<A-D or null>", "correctOption": "<A-D or null>", "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <1|0.5|0>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
   ],
   "extraPoints": [{ "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 }],
   "totalScore": <number>,

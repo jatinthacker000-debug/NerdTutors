@@ -30,6 +30,16 @@ let isEvaluatingBundle = false;
 let bundleScheduleTimer = null;
 let scheduledTimeStr = null;
 
+// Returns the session's real (explicit) context cache ID, or null when there is none,
+// it is the "implicit" placeholder, or it has expired / expires within 5 minutes.
+function usableCacheId(session) {
+    const id = session?.cachedContentId || '';
+    if (!id.includes('cachedContents/')) return null;
+    const expiresMs = session.cacheExpiresAt ? Date.parse(session.cacheExpiresAt) : NaN;
+    if (!Number.isNaN(expiresMs) && expiresMs - Date.now() < 5 * 60 * 1000) return null;
+    return id;
+}
+
 export function setupBundleEvaluator() {
     const sessionSelect = document.getElementById('bundleSessionSelect');
     const fileInput = document.getElementById('bundleFileInput');
@@ -161,7 +171,7 @@ function renderSessionCacheStatus() {
         return;
     }
 
-    const hasCache = Boolean(selectedBundleSession.cachedContentId);
+    const hasCache = Boolean(usableCacheId(selectedBundleSession));
     cacheStatusWrap.innerHTML = `
         <div style="display: flex; align-items: center; justify-content: space-between; background: ${hasCache ? '#f0fdf4' : '#fffbeb'}; border: 1.5px solid ${hasCache ? '#bbf7d0' : '#fde68a'}; border-radius: 10px; padding: 0.75rem 1.25rem; margin-top: 0.75rem;">
             <div style="display: flex; align-items: center; gap: 0.65rem;">
@@ -584,7 +594,7 @@ async function submitGoogleBatchJob() {
                 markingScheme: selectedBundleSession.markingScheme,
                 maxMarks: Number(selectedBundleSession.maxMarks) || 40,
                 otherInstructions: selectedBundleSession.otherInstructions || "",
-                cachedContentId: selectedBundleSession.cachedContentId || null,
+                cachedContentId: usableCacheId(selectedBundleSession),
                 model: 'gemini-4-argon',
                 students: studentsPayload
             };
@@ -857,11 +867,12 @@ async function submitGoogleBatchJob() {
         let subject = job.subject || '';
         const allText = (rawName + ' ' + (job.displayName || '')).toLowerCase();
         if (!subject || subject === 'General' || subject.toLowerCase() === 'none' || subject === 'General Subject') {
-            if (allText.includes('account') || allText.includes('acc')) subject = 'Accountancy';
+            // Check maths first: short keys like 'eco' also match words such as "second".
+            if (allText.includes('math')) subject = 'Mathematics';
+            else if (allText.includes('account') || allText.includes('acc')) subject = 'Accountancy';
             else if (allText.includes('economics') || allText.includes('eco')) subject = 'Economics';
             else if (allText.includes('business') || allText.includes('bst')) subject = 'Business Studies';
             else if (allText.includes('social') || allText.includes('sst') || allText.includes('civic') || allText.includes('history')) subject = 'Social Science';
-            else if (allText.includes('math')) subject = 'Mathematics';
             else subject = 'General Subject';
         }
 
@@ -870,7 +881,7 @@ async function submitGoogleBatchJob() {
             .replace(/^NT_/i, '')
             .replace(/^NerdTutors_/i, '')
             .replace(/Class[_-]?\d+th?/i, '')
-            .replace(/\b(Accountancy|Economics|Business_Studies|Social_Science)\b/gi, '')
+            .replace(/\b(Accountancy|Economics|Business_Studies|Social_Science|Mathematics)\b/gi, '')
             .replace(/__\d+$/g, '')
             .replace(/_\d{10,}$/g, '')
             .replace(/[-_]\d+$/, '')

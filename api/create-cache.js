@@ -11,6 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { getVertexAccessToken } from './vertex-auth.js';
+import { PLAIN_MATH_NOTATION_RULE } from './_model-json.js';
 
 // Force load .env.local if present locally to bypass Vercel CLI sync overrides
 try {
@@ -69,8 +70,8 @@ function getSubjectDirectives(subject) {
         selectedRules = directives.SOCIAL_SCIENCE_087;
         subjectHeader = "SOCIAL SCIENCE (CBSE CODE 087)";
     } else if (sub.includes("math")) {
-        selectedRules = directives.MATHEMATICS_041;
-        subjectHeader = "MATHEMATICS (CBSE CODE 041)";
+        selectedRules = directives.MATHEMATICS_041_241;
+        subjectHeader = "MATHEMATICS (CBSE CODE 041 STANDARD / 241 BASIC)";
     }
 
     if (!selectedRules) return "";
@@ -164,6 +165,7 @@ ${subjectDirectivesText}
 5. UNATTEMPTED QUESTIONS: If question is missing from answer sheet, award score = 0 and feedback: "The question was not attempted."
 6. VALUE POINTS OVER RIGID WORDING: If student conveys core concept using valid alternative subject expression, award marks.
 7. ZERO LANGUAGE DEDUCTIONS: In non-language subjects, zero marks deducted for minor spelling or grammar errors.
+8. MATH NOTATION IN OUTPUT: ${PLAIN_MATH_NOTATION_RULE}
 9. CANONICAL QUESTION NUMBERING & SUB-PARTS (CRITICAL):
    - Always use canonical numbering matching the official exam paper.
    - LEAF-LEVEL ONLY: If a question contains sub-parts (e.g. Q2 has (a) and (b)), evaluate ONLY at the leaf level ("Q2(a)", "Q2(b)"). NEVER output a composite parent entry like "Q2" when evaluating sub-parts!
@@ -183,6 +185,8 @@ Return STRICT JSON in the following format:
       "questionNumber": "Q1",
       "questionText": "",
       "maxMarks": <number - immutable question weight>,
+      "studentOption": "<uppercase letter A/B/C/D if MCQ, else null>",
+      "correctOption": "<uppercase letter A/B/C/D from marking scheme if MCQ, else null>",
       "studentAnswerText": "<brief quote if marks lost, else ''>",
       "feedback": "<concise feedback under 15 words>",
       "score": <number - awarded marks>,
@@ -214,7 +218,12 @@ OUTPUT-ONLY NOTE: "points" (every scheme point, for every question including ful
 
     if (isVertex) {
         const projectId = process.env.GCP_PROJECT_ID || "975383880672";
-        const location = process.env.GCP_LOCATION || "us-central1";
+        // Explicit context caches live in a region. "global", "us" and "eu" are not valid
+        // regional hosts for cachedContents, so fall back to us-central1 for those.
+        // ocr-evaluate / batch-evaluate read the region back from the returned cache name.
+        const configuredLocation = process.env.GCP_LOCATION || "";
+        const location = process.env.GCP_CACHE_LOCATION
+            || (!configuredLocation || ["global", "us", "eu"].includes(configuredLocation) ? "us-central1" : configuredLocation);
 
         let authToken = null;
         try {
@@ -286,7 +295,11 @@ OUTPUT-ONLY NOTE: "points" (every scheme point, for every question including ful
         }
 
         const isArgon = (model || "").includes("argon") || (model || "").includes("gemini-4");
-        if (isArgon && (rawText.includes("does not support explicit context caching") || response.status === 400)) {
+        // Only treat the response as "implicit caching" when Google says explicit caching is not
+        // supported for this model. Any other 400 (cache too small, bad region, bad request) is a
+        // real error and must not be saved on the session as if a cache existed.
+        const explicitCachingUnsupported = /does not support (explicit )?(context )?caching|caching is not supported|cachedcontent.*not supported/i.test(rawText);
+        if (isArgon && explicitCachingUnsupported) {
             console.log(`⚡ [Implicit Caching Confirmed] Model ${model} automatically uses Google Cloud implicit KV-caching with 75% cost discount.`);
             return res.status(200).json({
                 success: true,

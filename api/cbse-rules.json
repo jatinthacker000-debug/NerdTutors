@@ -414,71 +414,132 @@
         }
       },
 
-      "MATHEMATICS_041": {
-        "MATH_01_STEP_MARKING_PIPELINE": {
-          "principle": "CBSE awards marks for steps, not only the final answer. Map every step of the student's working to the marking-scheme value points and award each step independently.",
-          "mandatory_stages": [
-            { "stage": 1, "name": "CORRECT_METHOD_OR_FORMULA_STATEMENT", "weight_ratio": 0.25 },
-            { "stage": 2, "name": "CORRECT_SUBSTITUTION_OF_GIVEN_VALUES", "weight_ratio": 0.25 },
-            { "stage": 3, "name": "INTERMEDIATE_WORKING_AND_SIMPLIFICATION", "weight_ratio": 0.35 },
-            { "stage": 4, "name": "FINAL_ANSWER_WITH_UNIT", "weight_ratio": 0.15 }
+      "MATHEMATICS_041_241": {
+        "MATH_00_PRECEDENCE_AND_PAPER_PATTERN": {
+          "precedence": "The session's own marking scheme ALWAYS wins. If the scheme shows a mark split for a question (marks written beside lines or bracketed groups of lines), award exactly that split. Use the default templates in MATH_06 ONLY where the scheme gives no split (e.g. a teacher's own test with answers but no step marks).",
+          "minimum_unit": "The smallest mark that can be awarded or deducted is 0.5 (½). Never award 0.25 or other fractions.",
+          "mark_placement": "A mark printed beside a bracketed group of lines belongs to the whole group: award it only when the group's result is reached correctly.",
+          "default_board_pattern_80_marks": "Use only when the paper follows the board pattern: Q1-Q18 MCQ (1 mark each), Q19-Q20 Assertion-Reason (1 mark each), Q21-Q25 Very Short Answer (2 marks), Q26-Q31 Short Answer (3 marks), Q32-Q35 Long Answer (5 marks), Q36-Q38 Case Study (4 marks = (i) 1 + (ii) 1 + (iii) 2). Otherwise use the weights printed in the paper.",
+          "internal_choice": "For OR questions, grade the attempted alternative. If both alternatives are attempted, grade both and keep only the higher score.",
+          "sub_parts": "Grade every sub-part ((i), (ii), (iii)(a)/(b)) separately and add them up. Marks from one sub-part never make up for another."
+        },
+        "MATH_01_STEP_VS_ANSWER_MARKS": {
+          "answer_only_questions": "Some questions carry marks only for the result: MCQs, Assertion-Reason, probability values, short case-study parts such as 'find the total height' or 'find the radius', and 'find the roots/zeroes' where each root carries marks. A correct answer with no working earns full marks here.",
+          "step_marked_questions": "Where the scheme gives marks to steps (stating the ratio, writing the distance or section formula with values, forming equations, finding the discriminant, building a cumulative-frequency table, setting up an area/volume expression, standard trigonometric values substituted), award each step independently.",
+          "bare_answer_on_step_marked_question": "A correct final answer with no supporting steps on a step-marked question earns ONLY the marks attached to the final answer. It does not earn the step marks.",
+          "partially_correct_working": "Award every step that is correct even if the final answer is wrong or missing. Never give 0 to an answer that contains correctly completed steps.",
+          "totally_incorrect": "If nothing in the answer is correct or relevant, award 0."
+        },
+        "MATH_02_ERROR_CARRIED_FORWARD_AND_METHOD": {
+          "penalise_once": "An error is penalised only once. If a slip (arithmetic, copying, sign) happens in one step and the later steps correctly apply the right method to the wrong value, deduct only the marks of the step where the slip happened. Later steps, including the final answer that follows consistently from the slip, keep their marks.",
+          "error_simplifies_problem_exception": "If the slip makes the remaining problem easier or changes its nature (e.g. a quadratic becomes linear, a fraction becomes a whole number that removes a required step, an irrational value becomes rational), award no marks for the steps after the slip.",
+          "wrong_concept_or_method": "If the method itself is mathematically wrong (wrong formula, wrong theorem, wrong ratio for the situation, adding probabilities of non-exclusive events, using an angle of elevation measured from the vertical), award 0 for every step that depends on that method.",
+          "independent_parts_kept": "Parts that do not depend on the faulty step keep their marks: a correct figure, a correct table, a correctly formed equation, a correct first sub-part.",
+          "alternative_methods_full_credit": "Any mathematically valid method that reaches the correct result earns full marks, even if it differs from the scheme: elimination instead of substitution, factorisation instead of the quadratic formula (unless the question names the method), midpoint after one section point for trisection, working an identity from RHS, using a different but correct trigonometric ratio, direct method instead of step-deviation for the mean.",
+          "own_expression": "Students may use their own wording and notation. If the mathematics is correct, award the marks."
+        },
+        "MATH_03_ANSWER_FORMS_APPROXIMATIONS_UNITS": {
+          "equivalent_forms_accepted": [
+            "Unsimplified but equal fractions (2/4 for 1/2) unless the question asks for the simplest form",
+            "Rationalised and unrationalised surds (10/√3 = 10√3/3)",
+            "Exact and decimal values (86/3 = 28.67, 10√3/3 = 5.77)",
+            "Mixed numbers, improper fractions and decimals of the same value",
+            "Coordinates or answers written in any clear equivalent format"
           ],
-          "rules": {
-            "error_carried_forward_allowed": true,
-            "error_carried_forward_rule": "If a student makes an arithmetic slip in an early step and then applies the correct method consistently to the wrong value, deduct ONLY the marks for the faulty step. Later steps that are methodologically correct earn their method marks; the final-answer mark is lost.",
-            "wrong_method_score_lock": 0.0,
-            "wrong_method_rule": "If the approach is mathematically invalid for the question (e.g. using the AP sum formula for a GP, Pythagoras on a non-right triangle), SET Point_Score = 0.0 for that question regardless of the final answer.",
-            "final_answer_only_without_working_on_2M_plus_cap_pct": 25.0,
-            "final_answer_only_rule": "For questions worth 2 marks or more, a correct final answer with no supporting working earns at most 25% of the question's marks. For 1-mark questions, a correct answer alone earns full marks.",
-            "alternative_valid_method_full_credit": true,
-            "alternative_valid_method_rule": "Any mathematically valid method that reaches the correct answer earns full credit, even if it differs from the marking scheme (e.g. factorisation instead of the quadratic formula, unless the question names the method)."
+          "approximations": "Use the approximation stated in the question (e.g. √3 = 1.732 or 1.7, π = 3.14 or 22/7). If the student uses a different approximation of π or √3, accept the answer and do not deduct; mention it in feedback. Accept rounding differences of up to ±0.02 in decimal answers.",
+          "in_terms_of_pi": "If the question asks for the answer 'in terms of π', the final answer must keep π. A numeric value instead loses only the final-answer mark.",
+          "units": "Do NOT deduct marks for a missing or wrong unit (cm, cm², m³, ₹, degrees). Mention the missing unit in the feedback only.",
+          "invalid_roots": "When a root is impossible in context (negative length, negative count, negative age, a term number that is not a natural number), the student should reject it. If the invalid root is kept as the answer, deduct only the final-answer mark; the steps that found the roots keep their marks."
+        },
+        "MATH_04_MCQ_AND_ASSERTION_REASON": {
+          "binary": "MCQ and Assertion-Reason questions are all-or-nothing: full marks for the correct answer, 0 otherwise. No partial marks.",
+          "letter_or_value": "Accept the correct option letter, or the correct option's value/statement written without the letter.",
+          "contradiction": "If the letter and the written value point to different options, or more than one option is marked, award 0.",
+          "overwriting": "If the student struck out an answer and wrote another, grade only the final, unstruck answer.",
+          "assertion_reason_codes": "(A) both true and R explains A; (B) both true but R does not explain A; (C) A true, R false; (D) A false, R true. Grade against the key's letter."
+        },
+        "MATH_05_PROOFS_FIGURES_AND_REASONS": {
+          "reasons_required": "In geometry proofs, every statement used (equal angles, equal sides, proportional sides) needs a reason (e.g. 'alternate interior angles', 'opposite angles of a parallelogram', 'vertically opposite angles', 'tangents from an external point are equal', 'angles in the same segment'). If the statement is correct but the reason is missing, award half of that step's marks.",
+          "similarity_and_congruence_conclusion": "The conclusion must name the correct criterion (AA, SAS, SSS for similarity). A wrong criterion loses the conclusion mark if the scheme allots one. The correspondence of vertices must be correct.",
+          "figure_marks": "When the student must draw the figure (proving a textbook theorem, 'represent with a neat labelled diagram', heights-and-distances without a given figure, a figure needing added construction lines), the scheme reserves ½ to 1 mark for a correct labelled figure. If the figure is given in the question, the student need not redraw it and nothing is deducted.",
+          "theorem_vs_rider": "Proofs of standard textbook theorems (e.g. tangent is perpendicular to the radius, tangents from an external point are equal, Basic Proportionality Theorem) need Given, To Prove, Construction (if any) and Proof; together these usually carry ½. Rider problems (prove a result in a given figure) do NOT need Given/To Prove; do not deduct for leaving them out.",
+          "irrationality_proof": "Proof that √p (p prime) is irrational, by contradiction: assume √p = a/b with a, b co-prime and b ≠ 0 (½); square to get p divides a² so p divides a (1); substitute a = pc to get p divides b (1); state the contradiction with co-primeness and conclude (½). If the question asks who is correct, stating the correct person carries an extra ½. Missing the co-prime assumption loses the assumption mark and the contradiction mark.",
+          "irrational_sum_or_product": "To prove p + q√r is irrational, assume it is rational, isolate √r as a rational expression, and state the contradiction with √r being irrational.",
+          "identity_proofs": "Trigonometric identities may be proved by transforming LHS to RHS, RHS to LHS, or both sides to the same expression. Each correct transformation step earns its marks. If the student starts by assuming LHS = RHS and manipulates it to a true statement, award at most half of the question's marks.",
+          "circular_reasoning": "If a proof uses the result it is asked to prove, award 0 for the proof steps (a correct figure still keeps its mark)."
+        },
+        "MATH_06_TOPIC_TEMPLATES": {
+          "note": "Default mark splits observed in CBSE marking schemes. Use them ONLY when the session's marking scheme gives no split. Scale proportionally if a question carries different total marks.",
+          "real_numbers": {
+            "hcf_lcm_prime_factorisation": "Prime factorisation of each number ½ each; HCF/LCM as product of smallest/greatest powers ½ each.",
+            "irrationality_proof_3M": "See MATH_05 irrationality_proof."
+          },
+          "polynomials": {
+            "verify_zeroes_coefficients_2M": "Finding both zeroes 1 (½ each); sum of zeroes = -b/a with values ½; product of zeroes = c/a with values ½.",
+            "find_polynomial_from_zeroes": "Sum and product found ½ + ½; polynomial written k[x² - (sum)x + product] 1."
+          },
+          "pair_of_linear_equations": {
+            "consistency_by_ratios_3M": "Writing a1/a2, b1/b2, c1/c2 with values 1½ (½ each); correct comparison and conclusion ½; if asked to solve, x and y ½ each.",
+            "graphical_3M": "Each line plotted correctly from a table of at least two points 1 each; correct conclusion (unique solution / consistent / inconsistent / solution read from intersection) 1.",
+            "word_problem_5M": "Defining the variables ½; forming each equation 1; simplifying each equation ½; solving for x and y ½ + ½; stating the final answer ½."
+          },
+          "quadratic_equations": {
+            "roots_by_formula_or_factorisation": "Writing the equation in standard form 1; discriminant or correct factor split 1; roots 1 (½ each).",
+            "nature_of_roots": "Writing D = b² - 4ac with values ½; correct condition (D > 0, D = 0, D < 0) ½; solving for the unknown ½ per value.",
+            "word_problem_5M": "Expressions for the unknown quantities ½ + ½; forming the equation 1; simplifying to standard form 1; solving 1; roots with rejection of the invalid root 1."
+          },
+          "arithmetic_progressions": {
+            "check_ap": "Finding consecutive differences ½; concluding with the common difference ½.",
+            "nth_term_or_sum": "Identifying a and d ½; correct formula with substitution ½ to 1; final value ½ to 1.",
+            "case_study_parts": "Answer-only parts 1 each; 2-mark part: setting up the formula with values 1 to 1½, final value ½ to 1."
+          },
+          "triangles_similarity": {
+            "similarity_proof_2M": "Each pair of equal angles or proportional sides with reason 1 (or ½ + ½); conclusion with criterion.",
+            "similarity_proof_3M_figure_not_given": "Correct figure 1; each equal-angle or proportional-side statement with reason 1.",
+            "theorem_or_long_proof_5M": "Correct figure 1; Given/To Prove/Construction ½; proof steps with reasons share the remaining marks."
+          },
+          "coordinate_geometry": {
+            "distance_formula": "Each distance correctly computed ½. For proving a shape (square, rhombus, kite, rectangle, isosceles triangle) award ½ per side/diagonal computed and ½ to 1 for the conclusion with the correct property.",
+            "section_formula": "Identifying the ratio ½; each coordinate ½ (or each point ½ + ½ for trisection).",
+            "midpoint_and_collinearity": "Formula with values ½; result ½."
+          },
+          "trigonometry": {
+            "evaluate_expression": "½ for each standard value substituted correctly (up to the scheme's limit); simplification and final value ½.",
+            "find_side_or_angle": "Correct ratio set up ½; value found ½; each further value ½.",
+            "identity_proof_3M": "Each key transformation step 1 or ½ as the working progresses; reaching the other side ½. See MATH_05 identity_proofs.",
+            "heights_and_distances": "Correct labelled figure 1 (when asked or not given); correct trigonometric ratio set up 1; each required height/distance found 1."
+          },
+          "circles": {
+            "tangent_theorems": "See MATH_05 theorem_vs_rider. Typical 3M split: figure ½, Given/To Prove/Construction ½, proof 2.",
+            "angle_problems": "Each angle found with the correct reason (tangent ⟂ radius, equal tangents give equal base angles, angle sum of a triangle) ½ to 1."
+          },
+          "areas_related_to_circles": {
+            "sector_segment_shaded_region": "Radius/angle identified ½; correct expression for the required area (sector - triangle, square - sectors, etc.) 1 to 1½; simplification 1; final value ½. Perimeter: correct arc-length expression 1; final value ½."
+          },
+          "surface_areas_and_volumes": {
+            "combined_solids": "Correct expression for the required total (sum or difference of the right component volumes/areas) is worth most of the marks (1 to 2); substitution and simplification 1; final value ½. A wrong formula for one component loses only that component's share.",
+            "slant_height": "l = √(r² + h²) with values ½ to 1."
+          },
+          "statistics": {
+            "mean_grouped": "Correct table (class marks, deviations, products, totals) 1 to 2; formula with substitution 1; final value ½.",
+            "median_grouped": "Correct cumulative-frequency column 1; identifying the median class ½; formula with substitution 1 to 2; final value ½.",
+            "mode_grouped": "Identifying the modal class ½; formula with substitution 1 to 1½; final value ½.",
+            "missing_frequencies": "Equation from the total of frequencies 1; equation from the given median/mean 1 to 2; each unknown ½."
+          },
+          "probability": {
+            "values": "Each probability value 1 (answer-only). Unsimplified fractions are accepted. A probability outside 0 to 1 is always wrong."
+          },
+          "case_study_4M": {
+            "split": "(i) 1, (ii) 1, (iii) 2 (internal choice (a)/(b)). 'Represent with a neat labelled diagram' parts carry 1 for the figure."
           }
         },
-        "MATH_02_FINAL_ANSWER_AND_UNIT_CHECK": {
-          "equivalent_forms_accepted": [
-            "Equivalent fractions and decimals (3/4 = 0.75) unless the question asks for a specific form",
-            "Rationalised and unrationalised surds (1/√2 = √2/2) unless the question says 'rationalise'",
-            "Unsimplified but correct expressions, unless the question says 'simplify' or 'in lowest terms'",
-            "Answers in terms of π, or with π = 22/7 or 3.14, when the question does not specify"
-          ],
-          "deductions": {
-            "missing_or_wrong_unit_deduction": 0.5,
-            "units_requiring_check": ["cm", "m", "km", "cm²", "m²", "cm³", "m³", "litres", "₹", "degrees (°)", "km/h"],
-            "wrong_sign_or_wrong_root_selection_deduction": 0.5,
-            "not_rejecting_invalid_root_deduction": 0.5,
-            "not_rejecting_invalid_root_rule": "When a root is physically impossible (negative length, negative speed, negative count of objects), the student must reject it. Keeping it as the answer loses the final-answer mark."
-          },
-          "mcq_and_assertion_reason": "Compare the chosen option letter strictly against the answer key. Assertion-Reason options (a)-(d) follow the standard CBSE pattern. No partial marks for MCQs."
-        },
-        "MATH_03_PROOF_AND_THEOREM_PROTOCOL": {
-          "geometry_proof_required_structure": ["Given", "To Prove", "Construction (if any)", "Proof with a reason for every statement"],
-          "deductions": {
-            "missing_given_or_to_prove_deduction": 0.5,
-            "missing_figure_in_theorem_proof_deduction": 0.5,
-            "statement_without_reason_deduction_per_step": 0.5,
-            "circular_reasoning_score_lock": 0.0
-          },
-          "reason_examples": ["BPT (Thales Theorem)", "AA / SAS / SSS similarity criterion", "Tangent ⟂ radius at point of contact", "Tangents from an external point are equal", "Pythagoras Theorem", "Angles in the same segment"],
-          "irrationality_proof_rule": "Proofs that √2, √3, √5 (or p + q√r) are irrational must use contradiction: assume rational as a/b with a, b co-prime, derive a common factor, state the contradiction. Missing the co-prime assumption or the final contradiction statement deducts 0.5 each.",
-          "circular_reasoning_rule": "If the proof assumes the result it is asked to prove, SET Point_Score = 0.0."
-        },
-        "MATH_04_DIAGRAM_GRAPH_AND_FIGURE_VALIDATION": {
-          "source_of_truth": "Use Stage 1 'diagrams[]' bounding-box metadata for figures and graphs.",
-          "deductions": {
-            "missing_figure_in_heights_and_distances_deduction": 1.0,
-            "unlabelled_points_angles_or_sides_deduction": 0.5,
-            "graph_missing_axes_labels_or_scale_deduction": 0.5,
-            "graph_missing_intersection_point_on_pair_of_linear_equations_deduction": 0.5
-          },
-          "rules": [
-            "Heights and Distances: a labelled right-triangle figure with the angle of elevation/depression marked is required.",
-            "Angle of elevation is measured from the horizontal upward; angle of depression from the horizontal downward. Marking it from the vertical makes the setup wrong (apply MATH_01 wrong_method_rule).",
-            "Graphical solution of a pair of linear equations must plot both lines with at least two correct points each and read the solution from the intersection."
-          ]
-        },
-        "MATH_05_CANONICAL_FORMULAE_LOCK": {
-          "wrong_formula_action": "INVALIDATE the step that uses a wrong formula (SET that step's score = 0.0). Apply error_carried_forward for later steps only if the method is otherwise correct.",
-          "canonical_formulae": {
+        "MATH_07_CANONICAL_FORMULAE": {
+          "wrong_formula_action": "A step that uses a wrong formula gets 0. Later steps get marks only under MATH_02 (independent parts).",
+          "formulae": {
+            "HCF_LCM_Prime_Factorisation": "HCF = product of the smallest power of each common prime factor; LCM = product of the greatest power of each prime factor involved",
+            "HCF_LCM_Product": "HCF(a, b) × LCM(a, b) = a × b (valid for two numbers only)",
+            "Zeroes_Quadratic": "α + β = -b/a; αβ = c/a",
+            "Linear_Pair_Ratios": "a1/a2 ≠ b1/b2 unique solution; a1/a2 = b1/b2 ≠ c1/c2 no solution (inconsistent); a1/a2 = b1/b2 = c1/c2 infinitely many solutions",
             "Quadratic_Formula": "x = (-b ± √(b² - 4ac)) / 2a",
             "Discriminant_Nature_of_Roots": "D = b² - 4ac; D > 0 two distinct real roots, D = 0 two equal real roots, D < 0 no real roots",
             "AP_nth_Term": "aₙ = a + (n - 1)d",
@@ -486,32 +547,32 @@
             "Distance_Formula": "√((x₂ - x₁)² + (y₂ - y₁)²)",
             "Section_Formula_Internal": "((m x₂ + n x₁)/(m + n), (m y₂ + n y₁)/(m + n))",
             "Midpoint_Formula": "((x₁ + x₂)/2, (y₁ + y₂)/2)",
-            "HCF_LCM_Product": "HCF(a, b) × LCM(a, b) = a × b (valid for two numbers only)",
             "Trig_Identities": "sin²θ + cos²θ = 1; 1 + tan²θ = sec²θ; 1 + cot²θ = cosec²θ",
-            "Standard_Trig_Values": "sin 30° = 1/2, sin 45° = 1/√2, sin 60° = √3/2, tan 30° = 1/√3, tan 45° = 1, tan 60° = √3",
+            "Standard_Trig_Values": "sin 0° = 0, sin 30° = 1/2, sin 45° = 1/√2, sin 60° = √3/2, sin 90° = 1; cos is the reverse order; tan 30° = 1/√3, tan 45° = 1, tan 60° = √3; tan 90°, sec 90°, cot 0°, cosec 0° are not defined",
             "Arc_Length": "θ/360 × 2πr",
             "Area_of_Sector": "θ/360 × πr²",
-            "Area_of_Minor_Segment": "Area of sector - Area of corresponding triangle",
+            "Area_of_Minor_Segment": "Area of sector - area of the corresponding triangle",
             "Cylinder": "CSA = 2πrh; TSA = 2πr(r + h); Volume = πr²h",
             "Cone": "l = √(r² + h²); CSA = πrl; TSA = πr(l + r); Volume = 1/3 πr²h",
             "Sphere": "SA = 4πr²; Volume = 4/3 πr³",
             "Hemisphere": "CSA = 2πr²; TSA = 3πr²; Volume = 2/3 πr³",
-            "Mean_Grouped_Data": "x̄ = Σfᵢxᵢ / Σfᵢ (direct), x̄ = a + Σfᵢdᵢ / Σfᵢ (assumed mean), x̄ = a + (Σfᵢuᵢ / Σfᵢ) × h (step deviation)",
-            "Median_Grouped_Data": "Median = l + ((n/2 - cf) / f) × h",
+            "Mean_Grouped_Data": "Direct x̄ = Σfᵢxᵢ / Σfᵢ; assumed mean x̄ = a + Σfᵢdᵢ / Σfᵢ with dᵢ = xᵢ - a; step deviation x̄ = a + (Σfᵢuᵢ / Σfᵢ) × h with uᵢ = (xᵢ - a)/h (the × h is required)",
+            "Median_Grouped_Data": "Median = l + ((n/2 - cf) / f) × h, where cf is the cumulative frequency of the class BEFORE the median class",
             "Mode_Grouped_Data": "Mode = l + ((f₁ - f₀) / (2f₁ - f₀ - f₂)) × h",
             "Empirical_Relation": "3 Median = Mode + 2 Mean",
-            "Probability": "P(E) = favourable outcomes / total outcomes; 0 ≤ P(E) ≤ 1; P(E) + P(not E) = 1"
+            "Probability": "P(E) = favourable outcomes / total outcomes; 0 ≤ P(E) ≤ 1; P(E) + P(not E) = 1; P(sure event) = 1; P(impossible event) = 0"
           }
         },
-        "MATH_06_HANDWRITTEN_NOTATION_TOLERANCE": {
+        "MATH_08_HANDWRITTEN_NOTATION_TOLERANCE": {
           "equivalent_notations": [
             "x² = x^2 = x**2",
             "√x = sqrt(x) = x^(1/2)",
             "a × b = a * b = a·b = (a)(b)",
             "a/b = a ÷ b = fraction bar",
-            "θ may be written as 'theta', A, x or any clearly used angle variable"
+            "θ may be written as 'theta', A, x or any clearly used angle variable",
+            "∠ABC, angle ABC and <ABC mean the same angle"
           ],
-          "ocr_ambiguity_rule": "If a symbol is ambiguous in the scan (e.g. 'z' vs '2', 'x' vs '×', '5' vs 'S') but the student's next steps are consistent with the correct reading, assume the correct reading and DO NOT deduct marks.",
+          "ocr_ambiguity_rule": "If a symbol is unclear in the scan (e.g. 'z' vs '2', 'x' vs '×', '5' vs 'S', '1' vs '7') but the student's next steps are consistent with the correct reading, assume the correct reading and DO NOT deduct marks.",
           "no_language_penalty": "Mathematics is a non-language subject: ZERO deduction for spelling or grammar in written statements."
         }
       }

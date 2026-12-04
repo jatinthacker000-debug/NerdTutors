@@ -21,7 +21,7 @@ import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMark
 import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=5';
 
 const SUBJECTS_BY_GRADE = {
-    'Class 10th': ['Social Science'],
+    'Class 10th': ['Social Science', 'Mathematics'],
     'Class 12th': ['Economics', 'Business Studies', 'Accountancy']
 };
 const WEAK_PCT = 60;          // a topic below this is "weak" for a student
