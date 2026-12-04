@@ -454,15 +454,19 @@ function renderPoints(m, limit = 15) {
 
 function sparkline(tests) {
     if (tests.length < 2) return '';
-    const w = 220, h = 46, pad = 5;
+    const w = 220, h = 52, pad = 8;
     const xs = tests.map((_, i) => pad + (i * (w - 2 * pad)) / (tests.length - 1));
     const ys = tests.map(t => h - pad - (Math.max(0, Math.min(100, t.pct)) / 100) * (h - 2 * pad));
     const path = xs.map((x, i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(' ');
     return `<svg class="ti-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Score trend">
         <path d="${path}" fill="none" stroke="#4f46e5" stroke-width="2"/>
         ${xs.map((x, i) => `<circle cx="${x.toFixed(1)}" cy="${ys[i].toFixed(1)}" r="3" fill="${bandColor(tests[i].pct)}"><title>${esc(tests[i].name)}: ${Math.round(tests[i].pct)}%</title></circle>`).join('')}
+        ${xs.map((x, i) => `<text x="${x.toFixed(1)}" y="${(ys[i] > h / 2 ? ys[i] - 6 : ys[i] + 12).toFixed(1)}" text-anchor="${i === 0 ? 'start' : i === xs.length - 1 ? 'end' : 'middle'}" font-size="9" font-weight="700" fill="#334155">${i + 1}</text>`).join('')}
     </svg>`;
 }
+
+const scoreCls = (p) => (p === null || p === undefined ? 'ti-none' : p > 60 ? 'ti-good' : p > 30 ? 'ti-avg' : 'ti-weak');
+const scorePill = (p) => `<span class="ti-pill ti-score ${scoreCls(p)}">${pctText(p)}</span>`;
 
 export function buildStudentCardHtml(st, model, { maxPoints = 10 } = {}) {
     const classType = new Map(model.types.map(t => [t.type, t.pct]));
@@ -470,8 +474,9 @@ export function buildStudentCardHtml(st, model, { maxPoints = 10 } = {}) {
     const weak = st.weakTopics.filter(t => t.pct < WEAK_PCT);
     const strong = st.weakTopics.filter(t => t.pct >= WEAK_PCT).reverse();
     const missed = [...st.missed.values()];
-    const trendTxt = st.trend === null ? '' : (st.trend >= 0 ? `<span style="color:#10b981">▲ ${Math.round(st.trend)} pts</span>` : `<span style="color:#ef4444">▼ ${Math.round(-st.trend)} pts</span>`);
+    const trendTxt = st.trend === null ? '' : (st.trend >= 0 ? `<span style="color:#047857">▲ ${Math.round(st.trend)} pts</span>` : `<span style="color:#b91c1c">▼ ${Math.round(-st.trend)} pts</span>`);
     const latest = st.tests[st.tests.length - 1];
+    const multiTest = model.tests.length > 1;
 
     return `
         <div class="ti-card-head">
@@ -483,34 +488,40 @@ export function buildStudentCardHtml(st, model, { maxPoints = 10 } = {}) {
         </div>
 
         <div class="ti-card-sec ti-next">
-            <h5>✅ Next steps</h5>
+            <h5><span class="ti-ico">✅</span> Next steps</h5>
             <ol>${nextStepsFor(st, model).map(s => `<li>${s}</li>`).join('')}</ol>
         </div>
 
-        <div class="ti-two">
-            <div class="ti-card-sec">
-                <h5>📉 Weak topics</h5>
-                ${weak.length ? `<table class="ti-table"><thead><tr><th>Topic</th><th>Student</th><th>Class</th></tr></thead><tbody>
-                    ${weak.map(t => { const info = topicInfo.get(t.topic); return `<tr><td>${esc(t.topic)}${info && info.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...info.pages].join(', '))}</div>` : ''}</td><td><b style="color:${bandColor(t.pct)}">${pctText(t.pct)}</b> <span class="ti-sub">${fmtMarks(t.got)}/${fmtMarks(t.max)}</span></td><td class="ti-sub">${pctText(info ? info.pct : null)}</td></tr>`; }).join('')}
+        <div class="ti-two ti-card-grid">
+            <div class="ti-card-sec ti-sec-weak">
+                <h5><span class="ti-ico">📉</span> Weak topics</h5>
+                ${weak.length ? `<table class="ti-table ti-card-table"><thead><tr><th>Topic</th><th class="ti-num">Student</th><th class="ti-num">Marks</th><th class="ti-num">Class</th></tr></thead><tbody>
+                    ${weak.map(t => { const info = topicInfo.get(t.topic); return `<tr><td>${esc(t.topic)}${info && info.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...info.pages].join(', '))}</div>` : ''}</td><td class="ti-num">${scorePill(t.pct)}</td><td class="ti-num ti-marks">${fmtMarks(t.got)}/${fmtMarks(t.max)}</td><td class="ti-num ti-classval">${pctText(info ? info.pct : null)}</td></tr>`; }).join('')}
                 </tbody></table>` : '<div class="ti-empty ti-ok">No weak topics.</div>'}
-                ${strong.length ? `<div class="ti-strong"><b>Strong:</b> ${strong.map(t => `<span class="ti-pill ti-good">${esc(t.topic)} ${pctText(t.pct)}</span>`).join(' ')}</div>` : ''}
+                ${strong.length ? `<div class="ti-strong"><div class="ti-strong-h"><span class="ti-ico">💪</span> Strong topics</div><div class="ti-strong-list">${strong.map(t => `<span class="ti-pill ti-good">${esc(t.topic)} · ${pctText(t.pct)}</span>`).join('')}</div></div>` : ''}
             </div>
-            <div class="ti-card-sec">
-                <h5>🧩 Question types vs class</h5>
-                <table class="ti-table"><thead><tr><th>Type</th><th>Student</th><th>Class</th></tr></thead><tbody>
-                    ${[...st.types.entries()].sort((a, b) => typeOrder(a[0]) - typeOrder(b[0])).map(([type, v]) => { const p = pct(v.got, v.max); const c = classType.get(type); return `<tr><td>${esc(type)}</td><td><b style="color:${bandColor(p || 0)}">${pctText(p)}</b></td><td class="ti-sub">${pctText(c)}</td></tr>`; }).join('')}
-                </tbody></table>
-                ${st.tests.length > 1 ? `<h5 style="margin-top:0.75rem">📈 Trend</h5>${sparkline(st.tests)}<div class="ti-sub">${st.tests.map(t => `${esc(t.name)}: ${Math.round(t.pct)}%`).join(' · ')}</div>` : ''}
+            <div class="ti-card-sec ti-sec-types">
+                <div class="ti-tt-types">
+                    <h5><span class="ti-ico">🧩</span> Question types vs class</h5>
+                    <table class="ti-table ti-card-table"><thead><tr><th>Type</th><th class="ti-num">Student</th><th class="ti-num">Class</th><th class="ti-num">Gap</th></tr></thead><tbody>
+                        ${[...st.types.entries()].sort((a, b) => typeOrder(a[0]) - typeOrder(b[0])).map(([type, v]) => { const p = pct(v.got, v.max); const c = classType.get(type); const gap = (p === null || c === null || c === undefined) ? null : Math.round(p - c); return `<tr><td><b>${esc(type)}</b></td><td class="ti-num">${scorePill(p)}</td><td class="ti-num ti-classval">${pctText(c)}</td><td class="ti-num ti-gap ${gap === null ? '' : gap < 0 ? 'ti-gap-neg' : 'ti-gap-pos'}">${gap === null ? '—' : (gap > 0 ? '+' : gap < 0 ? '−' : '') + Math.abs(gap)}</td></tr>`; }).join('')}
+                    </tbody></table>
+                </div>
+                ${st.tests.length > 1 ? `<div class="ti-tt-trend">
+                    <h5><span class="ti-ico">📈</span> Trend</h5>
+                    ${sparkline(st.tests)}
+                    <table class="ti-table ti-card-table ti-trend-table"><tbody>${st.tests.map((t, i) => `<tr><td><span class="ti-trend-n">${i + 1}</span> ${esc(t.name)}</td><td class="ti-num">${scorePill(t.pct)}</td></tr>`).join('')}</tbody></table>
+                </div>` : ''}
             </div>
         </div>
 
         ${missed.length ? `
-        <div class="ti-card-sec">
-            <h5>🔍 Marking-scheme points lost</h5>
-            <table class="ti-table"><thead><tr><th>Point</th><th>Topic</th><th>Status</th><th>Why</th></tr></thead><tbody>
-                ${missed.slice(0, maxPoints).map(p => `<tr><td>${esc(p.label)}${model.tests.length > 1 ? `<div class="ti-sub">${esc(p.test)}</div>` : ''}</td><td>${esc(p.topic)}</td><td><span class="ti-pill ti-${p.status === 'half' ? 'avg' : 'weak'}">${p.status === 'half' ? '½ Half' : '✗ Missing'}</span></td><td class="ti-sub">${esc(p.reason)}</td></tr>`).join('')}
+        <div class="ti-card-sec ti-sec-points">
+            <h5><span class="ti-ico">🔍</span> Marking-scheme points lost</h5>
+            <table class="ti-table ti-card-table ti-points-table"><thead><tr><th>Point</th><th>Topic</th><th>Status</th><th>Why</th></tr></thead><tbody>
+                ${missed.slice(0, maxPoints).map(p => `<tr><td>${esc(p.label)}${multiTest ? `<div class="ti-sub">${esc(p.test)}</div>` : ''}</td><td>${esc(p.topic)}</td><td><span class="ti-pill ti-${p.status === 'half' ? 'avg' : 'weak'}">${p.status === 'half' ? '½ Half' : '✗ Missing'}</span></td><td class="ti-why">${esc(p.reason)}</td></tr>`).join('')}
             </tbody></table>
-            ${missed.length > maxPoints ? `<div class="ti-sub">+ ${missed.length - maxPoints} more point(s) — see the report card</div>` : ''}
+            ${missed.length > maxPoints ? `<div class="ti-sub" style="margin-top:4px">+ ${missed.length - maxPoints} more point(s) — see the report card</div>` : ''}
         </div>` : ''}
 
         <div class="ti-card-actions no-print">
@@ -971,7 +982,8 @@ const PRINT_CSS = `
 *, *:before, *:after { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 html { font-size: 19px; }
 html, body { margin: 0; padding: 0; background: #fff; }
-body { font-family: 'Poppins', 'Segoe UI', Tahoma, Arial, sans-serif; color: #0f172a; font-size: 15px; line-height: 1.4; }
+body { font-family: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #0f172a; font-size: 15px; line-height: 1.45; font-feature-settings: 'tnum' 1; -webkit-font-smoothing: antialiased; }
+button, select, input { font-family: inherit; }
 
 /* header */
 .tip-brand { text-align: center; border-bottom: 4px solid #1e3c72; margin-bottom: 10px; padding-bottom: 6px; break-after: avoid; }
@@ -1044,21 +1056,45 @@ h5 { font-size: 17px; margin: 0 0 6px; color: #0f172a; }
 .ti-link { color: #0f172a; text-decoration: none; cursor: default; }
 .ti-copy, .ti-card-actions, .no-print, .ti-printbar, .ti-group-actions, .ti-notes-btn { display: none !important; }
 
-/* student action card: one column, big text */
+/* student action card: portrait A4, clean report layout */
 .ti-next { break-inside: avoid; }
 .ti-card-sec { break-inside: auto; margin-bottom: 12px; }
-.tip-card .ti-card-head { padding-bottom: 8px; margin-bottom: 10px; border-bottom-width: 3px; }
-.tip-card .ti-card-name { font-size: 26px; }
-.tip-card .ti-card-score { font-size: 34px; }
-.tip-card .ti-next { padding: 10px 14px; border-width: 1.5px; }
-.tip-card .ti-next ol { font-size: 16px; color: #1e1b4b; }
-.tip-card .ti-next li { margin-bottom: 5px; }
-.tip-card h5 { font-size: 18px; margin-bottom: 6px; }
-.tip-card .ti-two { display: block; }
-.tip-card .ti-table { font-size: 15px; }
-.tip-card .ti-table th, .tip-card .ti-table td { padding: 5px 8px; }
-.tip-card .ti-strong { font-size: 14px; margin-top: 8px; }
-.tip-card .ti-spark { width: 320px; height: 66px; }
+.tip-card .tip-brand h1 { font-size: 24px; }
+.tip-card .tip-scope { font-size: 13px; margin-bottom: 10px; }
+.tip-card .ti-ico { display: none; }
+.tip-card .ti-card-head { padding: 0 0 8px; margin-bottom: 12px; border-bottom: 2px solid #1e3c72; align-items: flex-end; }
+.tip-card .ti-card-name { font-size: 24px; font-weight: 800; color: #0f172a; letter-spacing: -0.2px; }
+.tip-card .ti-card-head .ti-sub { font-size: 13px; }
+.tip-card .ti-card-score { font-size: 34px; font-weight: 800; }
+.tip-card .ti-card-score .ti-sub { font-size: 12px; font-weight: 600; margin-top: 4px; }
+.tip-card h5 { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #1e3c72; margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1.5px solid #cbd5e1; }
+.tip-card .ti-next { padding: 10px 14px; border: 1.5px solid #c7d2fe; border-left: 5px solid #4f46e5; border-radius: 6px; background: #f5f7ff; }
+.tip-card .ti-next h5 { border-bottom: none; padding-bottom: 0; color: #3730a3; }
+.tip-card .ti-next ol { font-size: 14px; color: #1e1b4b; padding-left: 20px; line-height: 1.45; }
+.tip-card .ti-next li { margin-bottom: 3px; }
+.tip-card .ti-card-grid { display: block; }
+.tip-card .ti-card-grid > div { margin-bottom: 14px; }
+.tip-card .ti-sec-types { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; break-inside: avoid; }
+.tip-card .ti-tt-trend { margin-top: 0; }
+.tip-card .ti-table { font-size: 13.5px; table-layout: auto; }
+.tip-card .ti-table th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; background: #eef2f7; color: #1e293b; padding: 5px 8px; border-bottom: 1.5px solid #94a3b8; }
+.tip-card .ti-table td { padding: 5px 8px; border-bottom: 1px solid #e2e8f0; line-height: 1.3; }
+.tip-card .ti-table tbody tr:nth-child(even) td { background: #f8fafc; }
+.tip-card .ti-card-table th.ti-num, .tip-card .ti-card-table td.ti-num { width: 1%; padding-left: 12px; padding-right: 12px; }
+.tip-card .ti-table .ti-sub { font-size: 11.5px; display: block; margin-top: 1px; }
+.tip-card .ti-score { font-size: 12.5px; min-width: 46px; padding: 1px 6px; }
+.tip-card .ti-marks, .tip-card .ti-classval { font-size: 13px; color: #334155 !important; }
+.tip-card .ti-gap { font-size: 13px; }
+.tip-card .ti-strong { margin-top: 10px; font-size: 13px; }
+.tip-card .ti-strong-h { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #166534; margin-bottom: 5px; }
+.tip-card .ti-strong-list { gap: 5px; }
+.tip-card .ti-strong .ti-pill { font-size: 12px; font-weight: 600; padding: 2px 9px; white-space: normal; border: 1px solid #bbf7d0; }
+.tip-card .ti-spark { width: 100%; height: auto; max-height: 90px; margin: 2px 0 6px; }
+.tip-card .ti-trend-table td { font-size: 12.5px; padding: 3px 6px; }
+.tip-card .ti-points-table td:nth-child(1) { width: 30%; }
+.tip-card .ti-points-table td:nth-child(2) { width: 22%; }
+.tip-card .ti-points-table td:nth-child(3) { width: 1%; white-space: nowrap; }
+.tip-card .ti-why { font-size: 12.5px; color: #334155; }
 h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 /* teaching notes: portrait, large text */
 .tip-notes { page: card; }
@@ -1105,7 +1141,7 @@ function brandHtml(subtitle, info) {
 
 function printDocShell(title, body) {
     return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>${STYLES}${PRINT_CSS}</style></head><body>${body}</body></html>`;
 }
 
@@ -1189,11 +1225,15 @@ function printInsights(withCards) {
     printDocument(html, `Teacher Insights - ${scope}${withCards ? ' (with student cards)' : ''}`);
 }
 
+/** Printable document for one student's action card. Exported for tests. */
+export function buildStudentCardPrintHtml(st, model, info) {
+    return printDocShell(`Action Card - ${st.name}`,
+        `<div class="tip-card" style="break-before:auto">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, model, { maxPoints: 6 })}</div></div>`);
+}
+
 function printCard(st) {
     const info = printScopeInfo(state.model);
-    const html = printDocShell(`Action Card - ${st.name}`,
-        `<div class="tip-card" style="break-before:auto">${brandHtml('Student Action Card', info)}<div class="ti-card">${buildStudentCardHtml(st, state.model, { maxPoints: 6 })}</div></div>`);
-    printDocument(html, `Action Card - ${st.name}`);
+    printDocument(buildStudentCardPrintHtml(st, state.model, info), `Action Card - ${st.name}`);
 }
 
 function bindListeners() {
@@ -1356,7 +1396,20 @@ td.ti-cell { border: 2px solid #fff; }
 .ti-next { background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 0.7rem 0.9rem; }
 .ti-next ol { margin: 0; padding-left: 1.2rem; font-size: 0.88rem; color: #312e81; }
 .ti-next li { margin-bottom: 0.25rem; }
-.ti-strong { margin-top: 0.5rem; font-size: 0.8rem; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.ti-strong { margin-top: 0.6rem; font-size: 0.8rem; }
+.ti-strong-h { font-weight: 700; color: #334155; margin-bottom: 0.3rem; }
+.ti-strong-list { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.ti-card-table th.ti-num, .ti-card-table td.ti-num { text-align: center; white-space: nowrap; width: 1%; }
+.ti-card-table td { vertical-align: top; }
+.ti-score { min-width: 3.1em; text-align: center; }
+.ti-marks, .ti-classval { color: #475569; font-size: 0.8rem; }
+.ti-gap { font-weight: 800; font-size: 0.8rem; }
+.ti-gap-neg { color: #b91c1c; }
+.ti-gap-pos { color: #047857; }
+.ti-tt-trend { margin-top: 0.85rem; }
+.ti-trend-table td { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
+.ti-trend-n { display: inline-block; min-width: 1.3em; height: 1.3em; line-height: 1.3em; text-align: center; border-radius: 50%; background: #e0e7ff; color: #3730a3; font-size: 0.72rem; font-weight: 800; margin-right: 0.3rem; }
+.ti-why { color: #475569; font-size: 0.8rem; }
 .ti-spark { display: block; margin: 0.2rem 0; }
 .ti-card-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid #e2e8f0; padding-top: 0.8rem; }
 .ti-btn { background: linear-gradient(135deg, #1e3c72, #2a5298); color: #fff; border: none; border-radius: 7px; padding: 0.5rem 1rem; font-weight: 700; cursor: pointer; font-size: 0.86rem; }
