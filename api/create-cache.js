@@ -198,7 +198,7 @@ Return STRICT JSON in the following format:
         }
       ],
       "points": [
-        { "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <1|0.5|0>, "quote": "<student's words for this point>", "reason": "<one line if not Full>" }
+        { "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <marks given for this point, in steps of 0.5>, "max": <marks this point is worth in the scheme: usually 1; maths steps can be 0.5, 1.5, 2>, "quote": "<student's words for this point>", "reason": "<one line if not Full>" }
       ]
     }
   ],

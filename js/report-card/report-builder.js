@@ -52,6 +52,53 @@ function stripMarkdown(s) {
         .trim();
 }
 
+// ---------- maths text for display ----------
+const SUP = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '−': '⁻', 'n': 'ⁿ', '(': '⁽', ')': '⁾' };
+const SUB = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', 'n': 'ₙ' };
+const LATEX_SYMBOLS = {
+    times: '×', cdot: '·', div: '÷', pm: '±', mp: '∓', neq: '≠', ne: '≠', leq: '≤', le: '≤', geq: '≥', ge: '≥',
+    approx: '≈', sim: '~', cong: '≅', equiv: '≡', pi: 'π', theta: 'θ', alpha: 'α', beta: 'β', gamma: 'γ', phi: 'φ',
+    Delta: 'Δ', delta: 'δ', angle: '∠', triangle: '△', therefore: '∴', because: '∵', Rightarrow: '⇒', implies: '⇒',
+    rightarrow: '→', to: '→', Leftrightarrow: '⇔', iff: '⇔', infty: '∞', circ: '°', degree: '°', parallel: '∥', perp: '⊥',
+    sum: 'Σ', sin: 'sin', cos: 'cos', tan: 'tan', cot: 'cot', sec: 'sec', cosec: 'cosec', csc: 'cosec', log: 'log',
+    quad: ' ', qquad: ' ', left: '', right: ''
+};
+const mapChars = (s, table) => [...s].every(c => table[c]) ? [...s].map(c => table[c]).join('') : null;
+
+/**
+ * Turns LaTeX or caret notation that slipped into model output into plain Unicode for the report:
+ *   "\frac{3 \pm \sqrt{13}}{2}" -> "(3 ± √13)/2",  "x^2" -> "x²",  "a_{11}" -> "a₁₁".
+ * Text without any of these markers is returned unchanged.
+ */
+export function prettyMath(input) {
+    let s = String(input == null ? '' : input);
+    if (!/[\\$^_\f\t\b]/.test(s)) return s;
+    // JSON turned "\frac" into a form-feed + "rac", "\times" into a tab + "imes", "\beta" into a backspace + "eta"
+    s = s.replace(/\f(?=rac\b)/g, '\\f')
+        .replace(/\t(?=(?:imes|heta|an|ext|riangle|herefore|o)\b)/g, '\\t')
+        .replace(/\x08(?=(?:eta|ecause|ar)\b)/g, '\\b')
+        .replace(/[\f\b]/g, '');
+    s = s.replace(/\$+/g, '');
+    s = s.replace(/\\(?:text|mathrm|mathbf|operatorname)\s*\{([^{}]*)\}/g, '$1');
+    s = s.replace(/\\[,;:! ]/g, ' ');
+    const wrap = (x) => (/^[\w.√²³⁰-⁹π]+$/.test(x.trim()) ? x.trim() : `(${x.trim()})`);
+    for (let i = 0; i < 5 && /\\[dt]?frac|\\sqrt/.test(s); i++) {
+        s = s.replace(/\\sqrt\s*\{([^{}]*)\}/g, (_, a) => `√${wrap(a)}`)
+            .replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, (_, a, b) => `${wrap(a)}/${wrap(b)}`);
+    }
+    s = s.replace(/\\sqrt\s*(\w)/g, '√$1');
+    s = s.replace(/\^\s*\\circ/g, '°');
+    s = s.replace(/\\([A-Za-z]+)/g, (m, name) => (name in LATEX_SYMBOLS ? LATEX_SYMBOLS[name] : name));
+    s = s.replace(/\\([{}()[\]])/g, '$1');
+    s = s.replace(/\^\s*\{([^{}]*)\}/g, (m, a) => mapChars(a.replace(/\s+/g, ''), SUP) ?? `^(${a})`)
+        .replace(/\^\s*([0-9n+\-−]+)/g, (m, a) => mapChars(a, SUP) ?? m)
+        .replace(/([A-Za-z])_\s*\{([0-9n]+)\}/g, (m, v, a) => v + mapChars(a, SUB))
+        .replace(/([A-Za-z])_([0-9n])(?![A-Za-z0-9])/g, (m, v, a) => v + SUB[a]);
+    return s.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+const escM = (s) => esc(prettyMath(s));
+
 /**
  * Canonical question label so "Question 3", "Q.3", "q3" and "Q 3" all match.
  * Sub-parts become "Q3(a)", "Q5(ii)".
@@ -114,9 +161,11 @@ function normPoint(p, idx) {
     const idNum = rawId.match(/\d+/);
     const id = idNum ? `P${parseInt(idNum[0], 10)}` : rawId.toUpperCase();
     const hasMarks = p.marks !== undefined && p.marks !== null && p.marks !== '';
-    const status = normStatus(p.status || p.result || p.verdict, hasMarks ? p.marks : undefined, toNum(p.maxMarks || p.max, 1) || 1);
+    const pointMax = toNum(p.max !== undefined ? p.max : p.maxMarks, 0);
+    const status = normStatus(p.status || p.result || p.verdict, hasMarks ? p.marks : undefined, pointMax || 1);
     return {
         id,
+        max: pointMax > 0 ? pointMax : null,
         name: stripMarkdown(p.name || p.title || p.point_name || p.label || p.description || ''),
         status,
         marks: hasMarks ? toNum(p.marks) : defaultMarksFor(status),
@@ -236,12 +285,16 @@ const isNoiseLine = (l) => SCHEME_NOISE.some(re => re.test(l));
 /** Removes keyword brackets, mark tags and markdown from one model-answer line. */
 export function cleanSchemeLine(line) {
     let t = stripMarkdown(line);
-    t = t.replace(/\[[^\]]*\]/g, '');                                       // [keywords: ...], [1 mark]
+    // [keywords: ...], [1 mark], [½], [NCERT p. 54] — but keep maths brackets such as "n/2 [2a + (n − 1)d]"
+    t = t.replace(/\[(?:[^\]]*\b(?:marks?|keywords?|key\s*words?|ncert|page|pg|ch(?:apter)?|award|accept|deduct|note|any)\b[^\]]*|\s*(?:\d*½|\d+(?:\.\d+)?)\s*)\]/gi, '');
     t = t.replace(/\{[^}]*\}/g, '');
     t = t.replace(/\(\s*(?:\d+(?:\.\d+)?|½)\s*(?:marks?|m)\s*\)/gi, '');    // (1 mark)
     t = t.replace(/[-–—:|]\s*(?:\d+(?:\.\d+)?|½)\s*marks?\s*$/i, '');      // – 1 mark
     t = t.replace(/\s+x\s*\d+(?:\.\d+)?\s*marks?.*$/i, '');
-    t = t.replace(/\bKeywords?\s*[:\-–].*$/i, '');
+    t = t.replace(/\(?\s*\bKeywords?\s*[:\-–].*$/i, '');
+    // Bare mark tags at the end of a line, as in maths schemes: "(½)", "(1)", "(½ + ½)", "(1½ + ½)", "(3×½)"
+    t = t.replace(/\s+\(\s*(?:\d*½|\d+(?:\.\d+)?)(?:\s*[+×x*]\s*(?:\d*½|\d+(?:\.\d+)?))*\s*\)\s*$/i, '');
+    t = t.replace(/\s*\(\s*$/, '');
     t = t.replace(/^[\s\-*•·>]+/, '');
     t = t.replace(/\s{2,}/g, ' ').replace(/[\s,;:\-–—|]+$/, '').trim();
     return t;
@@ -266,9 +319,43 @@ export function getSchemeBlock(schemeText, qNum) {
             if (qHead.test(nl) || stopHead.test(nl)) break;
             block.push(nl);
         }
-        return block.join('\n');
+        return narrowToSubPart(block, qNum);
     }
     return '';
+}
+
+/**
+ * For a sub-part label such as "Q8(ii)" or "Q8(iii)(a)", keeps only the lines of that sub-part
+ * (from a line starting "(ii)" up to the next sub-part marker at the same level).
+ * If the question block has no sub-part markers, the whole block is kept.
+ */
+function narrowToSubPart(blockLines, qNum) {
+    const parts = (normQ(qNum).match(/\(([a-z]+)\)/g) || []).map(p => p.slice(1, -1));
+    if (!parts.length) return blockLines.join('\n');
+    const headLine = blockLines[0];
+    const qPrefix = /^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\s*[.:)]?\s*/i;
+    let current = [headLine.replace(qPrefix, ''), ...blockLines.slice(1)];
+    let narrowed = false;
+    for (const part of parts) {
+        const markerRe = /^[ivx]+$/.test(part) ? /^[\s>*\-•]*\(\s*([ivx]+)\s*\)|^[\s>*\-•]*([ivx]+)\s*\)/i : /^[\s>*\-•]*\(\s*([a-h])\s*\)|^[\s>*\-•]*([a-h])\s*\)/i;
+        const markerOf = (l) => { const m = String(l).match(markerRe); return m ? (m[1] || m[2]).toLowerCase() : null; };
+        if (!current.some(l => markerOf(l))) continue; // no sub-part markers at this level: keep everything
+        const out = [];
+        let collecting = false;
+        current.forEach(l => {
+            const mk = markerOf(l);
+            if (mk) collecting = mk === part;
+            else if (/^\s*OR\s*$/i.test(l)) { collecting = false; return; }
+            if (collecting) out.push(mk ? l.replace(markerRe, '').trim() : l);
+        });
+        if (!out.length) return ''; // the block has sub-parts but not this one: another part's answer would mislead
+        current = out;
+        narrowed = true;
+    }
+    if (!narrowed) return blockLines.join('\n');
+    // Keep only the "Q8." label of the heading: the parent's question text is not this part's answer.
+    const label = (headLine.match(qPrefix) || ['Q'])[0].trim();
+    return [label, ...current.filter(l => l !== '')].join('\n');
 }
 
 /**
@@ -304,9 +391,15 @@ export function getModelPoints(schemeText, qNum) {
     });
     if (result.length === 0) {
         // Single-line answer (e.g. MCQ key on the heading line or the next line)
-        const candidates = [head.replace(/^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\S*\s*/i, ''), ...lines];
+        const headText = head.replace(/^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\S*\s*/i, '');
+        const ansRe = /^[\s>*\-•]*(?:ans(?:wer)?|correct\s*(?:answer|option)|key)\s*[:.\-–]/i;
+        const ansLine = [head, ...lines].map(stripMarkdown).find(l => ansRe.test(l) || /^[#*\s>\-•\[(]*Ans(?:wer)?\b/i.test(l));
+        // Prefer an explicit "Ans:" line; otherwise keep the old behaviour (heading text first).
+        const candidates = ansLine
+            ? [ansLine.replace(/^[#*\s>\-•\[(]*(?:Q|Question)\s*\.?\s*\d+\S*\s*/i, '')]
+            : [headText, ...lines];
         candidates.forEach(c => {
-            const t = cleanSchemeLine(c).replace(/^ans(?:wer)?\s*[:.\-]\s*/i, '');
+            const t = cleanSchemeLine(c).replace(/^(?:ans(?:wer)?|correct\s*(?:answer|option)|key)\s*[:.\-–]?\s*/i, '');
             if (t && !isNoiseLine(t) && result.length < 3) result.push({ id: `P${result.length + 1}`, text: t });
         });
     }
@@ -736,7 +829,7 @@ function toDate(v) {
 
 function textBlock(raw) {
     if (!raw) return '';
-    let safe = esc(stripMarkdown(String(raw)).trim());
+    let safe = esc(prettyMath(stripMarkdown(String(raw)).trim()));
     safe = safe.replace(/\n\n+/g, '<br>').replace(/\n/g, '<br>');
     return safe;
 }
@@ -747,10 +840,10 @@ function renderPointRow(p) {
     return `
         <tr class="pt-${st.cls}">
             <td class="pt-id">${esc(p.id)}</td>
-            <td class="pt-name">${esc(p.name || '—')}</td>
+            <td class="pt-name">${escM(p.name || '—')}</td>
             <td class="pt-status"><span class="chip ${st.cls}">${st.icon} ${st.label}</span></td>
-            <td class="pt-marks">${fmtMarks(p.marks)}</td>
-            <td class="pt-quote">${p.quote ? `<em>"${esc(p.quote)}"</em>` : ''}${p.status !== 'full' && p.reason ? (p.quote ? `<div class="pt-reason">↳ ${esc(p.reason)}</div>` : `<span class="pt-reason">${esc(p.reason)}</span>`) : (p.quote ? '' : '<span class="muted">—</span>')}</td>
+            <td class="pt-marks">${fmtMarks(p.marks)}${p.max && !near(p.max, 1) ? `<span class="pt-max">/${fmtMarks(p.max)}</span>` : ''}</td>
+            <td class="pt-quote">${p.quote ? `<em>"${escM(p.quote)}"</em>` : ''}${p.status !== 'full' && p.reason ? (p.quote ? `<div class="pt-reason">↳ ${escM(p.reason)}</div>` : `<span class="pt-reason">${escM(p.reason)}</span>`) : (p.quote ? '' : '<span class="muted">—</span>')}</td>
         </tr>`;
 }
 
@@ -779,7 +872,7 @@ function renderMcqLine(q, schemeText, tag = '') {
             <span class="q-line-num">${esc(q.qNum)}</span>
             <span class="q-line-tick">✗</span>
             <span class="q-line-score">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>
-            <span class="q-line-pts">${chose ? `— You wrote <em>"${esc(chose)}"</em>` : '— Not attempted'}${key ? ` · <strong>Correct: ${esc(key)}</strong>` : (why ? ` · ${esc(why)}` : '')}</span>${tag}
+            <span class="q-line-pts">${chose ? `— You wrote <em>"${escM(chose)}"</em>` : '— Not attempted'}${key ? ` · <strong>Correct: ${escM(key)}</strong>` : (why ? ` · ${escM(why)}` : '')}</span>${tag}
             <span class="q-line-topic">${esc(q.topic)}</span>
         </div>`;
 }
@@ -798,22 +891,22 @@ function renderQuestionCard(q, extras, schemeText, tag = '') {
                 <tbody>${q.points.map(renderPointRow).join('')}</tbody>
             </table>`;
     } else {
-        if (q.studentAnswer) body += `<p class="q-ans"><strong>Your answer:</strong> <em>"${esc(stripQuotes(q.studentAnswer))}"</em></p>`;
+        if (q.studentAnswer) body += `<p class="q-ans"><strong>Your answer:</strong> <em>"${escM(stripQuotes(q.studentAnswer))}"</em></p>`;
         if (q.incorrectPhrases.length) {
-            body += `<p class="q-mistake"><strong>Mistake:</strong> ${q.incorrectPhrases.map(ph => `<span class="wrong">"${esc(stripQuotes(ph && ph.wrongText))}"</span> — ${esc(ph && ph.explanation)}`).join('; ')}</p>`;
+            body += `<p class="q-mistake"><strong>Mistake:</strong> ${q.incorrectPhrases.map(ph => `<span class="wrong">"${escM(stripQuotes(ph && ph.wrongText))}"</span> — ${escM(ph && ph.explanation)}`).join('; ')}</p>`;
         }
-        if (q.feedback) body += `<p class="q-feedback"><strong>Why marks were lost:</strong> ${esc(stripMarkdown(q.feedback))}</p>`;
+        if (q.feedback) body += `<p class="q-feedback"><strong>Why marks were lost:</strong> ${escM(stripMarkdown(q.feedback))}</p>`;
     }
 
     if (extras.length) {
-        body += `<p class="q-extra">${extras.map(e => `<span class="extra-tag">+${fmtMarks(e.marks)} extra point</span> "${esc(e.quote)}"`).join('<br>')}</p>`;
+        body += `<p class="q-extra">${extras.map(e => `<span class="extra-tag">+${fmtMarks(e.marks)} extra point</span> "${escM(e.quote)}"`).join('<br>')}</p>`;
     }
 
     if (modelPts.length) {
         body += `
             <div class="model-box">
                 <strong>🔑 ${q.points.length ? 'What you missed (model points)' : (isMcq ? 'Correct answer' : 'Model points')}:</strong>
-                <ul>${modelPts.map(m => `<li>${q.points.length ? `<b>${esc(m.id)}</b> ${m.status === 'half' ? '<span class="chip half mini">½</span> ' : ''}` : ''}${esc(m.text)}</li>`).join('')}</ul>
+                <ul>${modelPts.map(m => `<li>${q.points.length ? `<b>${esc(m.id)}</b> ${m.status === 'half' ? '<span class="chip half mini">½</span> ' : ''}` : ''}${escM(m.text)}</li>`).join('')}</ul>
             </div>`;
     }
 
@@ -823,7 +916,7 @@ function renderQuestionCard(q, extras, schemeText, tag = '') {
                 <span><strong>${esc(q.qNum)}</strong> <span class="q-topic">· ${esc(q.topic)}</span>${tag}</span>
                 <span class="q-badge ${lost}">${q.score <= 0 ? '✗' : '!'} ${fmtMarks(q.score)} / ${fmtMarks(q.max)}</span>
             </div>
-            ${q.questionText ? `<div class="q-text">${esc(stripMarkdown(q.questionText))}</div>` : ''}
+            ${q.questionText ? `<div class="q-text">${escM(stripMarkdown(q.questionText))}</div>` : ''}
             ${body}
         </div>`;
 }
@@ -856,6 +949,8 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
     const timeStr = d.toLocaleTimeString();
 
     const extrasFor = (qNum) => parsed.extraPoints.filter(e => e.questionNumber === qNum);
+    // Maths-style steps can be worth more than 1 mark; the legend then explains "given/worth".
+    const hasWeightedPoints = parsed.questions.some(q => q.points.some(p => (p.max && !near(p.max, 1)) || p.marks > 1));
 
     const questionsHtml = parsed.questions.map(q => {
         const extras = extrasFor(q.qNum);
@@ -881,7 +976,7 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
         <div class="report-block revise-box">
             <h3 class="section-title compact">📖 What to Revise</h3>
             ${revise.length ? `<ul>${revise.map(t => `<li><strong>${esc(t.topic)}</strong> — ${fmtMarks(t.got)}/${fmtMarks(t.max)} (${esc(t.questions.join(', '))})${t.pages.length ? ` · NCERT page ${esc(t.pages.join(', '))}` : ''}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0.25rem 0 0;">All topics are strong. Keep practising full answers with every point.</p>'}
-            ${res.improvements && res.improvements.length ? `<ul class="tips">${res.improvements.slice(0, 3).map(i => `<li>${esc(stripMarkdown(i))}</li>`).join('')}</ul>` : ''}
+            ${res.improvements && res.improvements.length ? `<ul class="tips">${res.improvements.slice(0, 3).map(i => `<li>${escM(stripMarkdown(i))}</li>`).join('')}</ul>` : ''}
         </div>`;
 
     let teacherHtml = '';
@@ -958,7 +1053,7 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
                     <div><span style="color: #15803d;">✓</span> Full</div>
                     <div><span style="color: #b7791f;">!</span> Partial</div>
                     <div><span style="color: #c53030;">✗</span> No marks</div>
-                    <div>Points: ✓ Full 1 · ½ Half 0.5 · ✗ Missing 0</div>
+                    <div>${hasWeightedPoints ? 'Points: ✓ Full · ½ Part marks · ✗ Missing · marks shown as given/worth' : 'Points: ✓ Full 1 · ½ Half 0.5 · ✗ Missing 0'}</div>
                 </div>
             </div>
         </div>
@@ -1175,7 +1270,8 @@ export function getReportCss() {
         .pt-id { font-weight: 800; color: #1e3c72; width: 2.2rem; }
         .pt-name { width: 30%; }
         .pt-status { width: 5.2rem; }
-        .pt-marks { width: 2.8rem; font-weight: 800; text-align: center; }
+        .pt-marks { width: 2.8rem; font-weight: 800; text-align: center; white-space: nowrap; }
+        .pt-max { font-weight: 600; opacity: 0.6; font-size: 0.85em; }
         .pt-reason { color: #b45309; font-size: 0.72rem; margin-top: 0.1rem; }
         tr.pt-missing .pt-marks { color: #c53030; }
         tr.pt-half .pt-marks { color: #b7791f; }

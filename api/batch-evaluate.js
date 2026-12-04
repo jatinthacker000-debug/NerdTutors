@@ -710,7 +710,7 @@ Return STRICT JSON:
 {
   "studentName": "<exact student name from prompt>",
   "results": [
-    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "studentOption": "<A-D or null>", "correctOption": "<A-D or null>", "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <1|0.5|0>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
+    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "studentOption": "<A-D or null>", "correctOption": "<A-D or null>", "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <marks given for this point, in steps of 0.5>, "max": <marks this point is worth in the scheme: usually 1; maths steps can be 0.5, 1.5, 2>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
   ],
   "extraPoints": [{ "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 }],
   "totalScore": <number>,
