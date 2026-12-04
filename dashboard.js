@@ -18,6 +18,7 @@ import {
 import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=272';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=5';
 import { renderTeacherInsights } from './js/teacher-insights.js?v=9';
+import { renderWeaknessReport } from './js/weakness-report.js?v=1';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
@@ -60,6 +61,7 @@ const elements = {
     exportPage: document.getElementById('exportPage'),
     matrixPage: document.getElementById('matrixPage'),
     insightsPage: document.getElementById('insightsPage'),
+    weaknessPage: document.getElementById('weaknessPage'),
 
     // Stats
     totalStudents: document.getElementById('totalStudents'),
@@ -195,6 +197,7 @@ async function loadTestResults() {
 
         if (currentPage === 'analytics') initAnalyticsCharts();
         if (currentPage === 'insights') renderInsightsPage();
+        if (currentPage === 'weakness') renderWeaknessPage();
 
         // Update Student Progress Chart with real data
         loadRealDataIntoProgressChart(appState.testResults);
@@ -666,12 +669,23 @@ function renderInsightsPage() {
     }
 }
 
+// ==================== STUDENT WEAKNESS REPORT ====================
+function renderWeaknessPage() {
+    try {
+        renderWeaknessReport({ results: appState.testResults, sessions: appState.sessions || analyticsSessions || [] });
+    } catch (err) {
+        console.error('Weakness Report render error:', err);
+        const root = document.getElementById('weaknessRoot');
+        if (root) root.innerHTML = `<div style="color:#b91c1c;padding:1rem;">Could not build the Weakness Report: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
 // ==================== PAGE NAVIGATION ====================
 function showPage(pageName) {
     currentPage = pageName;
 
     // Hide all pages
-    const pages = ['dashboardPage', 'studentsPage', 'resultsPage', 'analyticsPage', 'exportPage', 'matrixPage', 'insightsPage'];
+    const pages = ['dashboardPage', 'studentsPage', 'resultsPage', 'analyticsPage', 'exportPage', 'matrixPage', 'insightsPage', 'weaknessPage'];
     pages.forEach(page => {
         const el = elements[page];
         if (el) {
@@ -688,7 +702,8 @@ function showPage(pageName) {
         'analytics': 'analyticsPage',
         'export': 'exportPage',
         'matrix': 'matrixPage',
-        'insights': 'insightsPage'
+        'insights': 'insightsPage',
+        'weakness': 'weaknessPage'
     };
 
     const targetPage = elements[pageMap[pageName]];
@@ -1929,6 +1944,10 @@ function setupEventListeners() {
                 case '#insights':
                     showPage('insights');
                     renderInsightsPage();
+                    break;
+                case '#weakness':
+                    showPage('weakness');
+                    renderWeaknessPage();
                     break;
             }
 

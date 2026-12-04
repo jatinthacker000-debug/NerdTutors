@@ -44,6 +44,10 @@
                 <span class="nav-icon">🧑‍🏫</span>
                 <span class="nav-label">Teacher Insights</span>
             </a>
+            <a href="#weakness" class="nav-item" title="Weakness Report">
+                <span class="nav-icon">🎯</span>
+                <span class="nav-label">Weakness Report</span>
+            </a>
             <a href="#matrix" class="nav-item" title="Question Matrix">
                 <span class="nav-icon">🔢</span>
                 <span class="nav-label">Question Matrix</span>
@@ -741,6 +745,17 @@
                 </div>
             </div>
 
+            <!-- Student Weakness Report: pick tests + students, print one page each (js/weakness-report.js) -->
+            <div class="page-section" id="weaknessPage" style="display: none;">
+                <div class="content-section">
+                    <div class="section-header">
+                        <h3 class="section-title">🎯 Student Weakness Report</h3>
+                        <span style="color: #64748b; font-size: 0.85rem;">Pick a test and students, then print one clear page per student to discuss in class.</span>
+                    </div>
+                    <div id="weaknessRoot"></div>
+                </div>
+            </div>
+
         </div>
     </div>
     </div>
@@ -955,7 +970,7 @@
     </div>
 
     <!-- ==================== FIREBASE & APP SCRIPTS ==================== -->
-    <script type="module" src="dashboard.js?v=281"></script>
+    <script type="module" src="dashboard.js?v=282"></script>
 </body>
 
 </html>
