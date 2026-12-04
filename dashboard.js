@@ -18,7 +18,7 @@ import {
 import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=272';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=5';
 import { renderTeacherInsights } from './js/teacher-insights.js?v=9';
-import { renderWeaknessReport } from './js/weakness-report.js?v=2';
+import { renderWeaknessReport } from './js/weakness-report.js?v=3';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 

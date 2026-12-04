@@ -182,7 +182,7 @@ export function buildWeaknessModel(rows, sessions) {
         const wrong = topics.filter(t => t.lost.some(q => q.zero))
             .map(t => ({ ...t, zeroQs: t.lost.filter(q => q.zero), partQs: t.lost.filter(q => !q.zero) }))
             .sort((a, b) => b.zeroQs.reduce((x, q) => x + q.lost, 0) - a.zeroQs.reduce((x, q) => x + q.lost, 0) || a.pct - b.pct);
-        const partial = topics.filter(t => t.lost.length && !t.lost.some(q => q.zero)).sort((a, b) => a.pct - b.pct || b.lostMarks - a.lostMarks);
+        const partial = topics.filter(t => t.lost.length && !t.lost.some(q => q.zero)).sort((a, b) => b.lostMarks - a.lostMarks || a.pct - b.pct);
         const strong = topics.filter(t => t.lostMarks <= 0 && t.max >= 1).sort((a, b) => b.max - a.max).slice(0, 6);
         const lostWrong = wrong.reduce((x, t) => x + t.zeroQs.reduce((y, q) => y + q.lost, 0), 0);
         const testIds = new Set(st.tests.map(t => t.id));
@@ -237,11 +237,13 @@ function planFor(st) {
     const h = habitsFor(st)[0];
     if (h) steps.push(esc(h.practice || h.fix));
     if (steps.length < 3) steps.push('Practise 2 questions from these topics and check them against the marking points.');
-    return steps.slice(0, 3);
+    const out = steps.slice(0, 3);
+    if (st.wrong.length || st.partial.length) out.push('After a week, test yourself on every ticked topic without notes. If you still miss points, untick it and revise again.');
+    return out;
 }
 
 // ---------- report HTML ----------
-function topicBlock(t, multiTest) {
+function topicBlock(t, multiTest, first = false) {
     const qLine = (q) => `<b>${esc(q.qNum)}</b> <span class="wr-qm">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>${multiTest ? ` <span class="wr-qt">${esc(q.test)}</span>` : ''}`;
     const rows = t.zeroQs.map(q => {
         const head = `${qLine(q)}${q.question ? ` <span class="wr-qq">${esc(q.question)}</span>` : ''}`;
@@ -253,7 +255,7 @@ function topicBlock(t, multiTest) {
     return `
         <div class="wr-topic wr-${band(t.pct)}-b">
             <div class="wr-topic-h">
-                <div><div class="wr-topic-name">${esc(t.topic)}</div>${t.pages.size ? `<div class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</div>
+                <div class="wr-tick-wrap"><span class="wr-box wr-box-lg"></span><div><div class="wr-topic-name">${esc(t.topic)}${first ? ' <span class="wr-start">Start here</span>' : ''}</div>${t.pages.size ? `<div class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</div></div>
                 <div class="wr-topic-score"><b>${fmtMarks(t.got)}/${fmtMarks(t.max)}</b> <span class="wr-pill wr-${band(t.pct)}">${pctText(t.pct)}</span><div class="wr-cls">class ${pctText(t.classPct)}</div></div>
             </div>
             <ol class="wr-qs">${rows.join('')}</ol>
@@ -263,7 +265,7 @@ function topicBlock(t, multiTest) {
 
 function partialList(list) {
     return `<div class="wr-partial">${list.map(t => `
-        <div class="wr-pt-row"><span class="wr-pt-name">${esc(t.topic)}${t.pages.size ? ` <span class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</span>` : ''}</span><span class="wr-pt-score">${fmtMarks(t.got)}/${fmtMarks(t.max)}</span></div>`).join('')}
+        <div class="wr-pt-row"><span class="wr-pt-name"><span class="wr-box"></span>${esc(t.topic)}${t.pages.size ? ` <span class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</span>` : ''}</span><span class="wr-pt-score">${fmtMarks(t.got)}/${fmtMarks(t.max)}</span></div>`).join('')}
     </div>`;
 }
 
@@ -291,11 +293,11 @@ export function buildStudentReportHtml(st, info = {}) {
         </div>
 
         ${st.wrong.length ? `
-        <div class="wr-h2">${n()} · Answers fully wrong <span class="wr-h2-sub">— learn these again; the points the marking scheme wanted</span></div>
-        ${st.wrong.map(t => topicBlock(t, multiTest)).join('')}` : ''}
+        <div class="wr-h2">${n()} · Answers fully wrong <span class="wr-h2-sub">— the points the marking scheme wanted · tick ☐ when revised</span></div>
+        ${st.wrong.map((t, i) => topicBlock(t, multiTest, i === 0)).join('')}` : ''}
 
         ${st.partial.length ? `
-        <div class="wr-h2">${n()} · Partly correct <span class="wr-h2-sub">— revise these topics</span></div>
+        <div class="wr-h2">${n()} · Partly correct <span class="wr-h2-sub">— revise these, biggest mark loss first · tick ☐ when revised</span></div>
         ${partialList(st.partial)}` : ''}
 
         ${!st.wrong.length && !st.partial.length ? `<div class="wr-h2">${n()} · Where you lost marks</div><div class="wr-none">No marks lost in ${multiTest ? 'these tests' : 'this test'}. Excellent work!</div>` : ''}
@@ -384,7 +386,11 @@ const STYLES = `
 .wr-strong span { background: #dcfce7; color: #14532d; border-radius: 999px; padding: 2px 9px; font-size: 12px; }
 .wr-plan { margin: 0; padding: 0; list-style: none; }
 .wr-plan li { display: flex; gap: 7px; margin-bottom: 3px; font-size: 12.5px; }
-.wr-box { flex-shrink: 0; width: 13px; height: 13px; border: 1.8px solid #1e3c72; border-radius: 3px; margin-top: 3px; }
+.wr-box { flex-shrink: 0; display: inline-block; width: 13px; height: 13px; border: 1.8px solid #1e3c72; border-radius: 3px; margin-top: 3px; }
+.wr-tick-wrap { display: flex; gap: 8px; align-items: flex-start; }
+.wr-box-lg { width: 15px; height: 15px; margin-top: 2px; }
+.wr-pt-name .wr-box { margin: 0 6px 0 0; vertical-align: -2px; }
+.wr-start { display: inline-block; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; background: #1e3c72; color: #fff; border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
 .wr-foot { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #cbd5e1; margin-top: 10px; padding-top: 5px; font-size: 11px; color: #475569; }
 
 /* page UI */
