@@ -15,7 +15,7 @@
 // - Only the latest attempt per student per test is counted.
 // ============================================
 
-import { parseR14, getModelPoints, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=4';
+import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=4';
 import { studentKey, resultPct, toTime } from './analytics-insights.js?v=5';
 
 
@@ -116,6 +116,8 @@ export function buildWeaknessModel(rows, sessions) {
         const parsed = parseR14(r, scheme, session);
         if (!parsed.questions.length) return;
         const testName = (session && session.name) || r.sessionName || 'Test';
+        const subject = (session && session.subject) || r.subject || '';
+        const sessChapter = (session && (session.chapter || session.chapterName)) || '';
         const testTime = sessionTime(session) || resultTime(r);
 
         const key = studentKey(r.studentName);
@@ -138,7 +140,9 @@ export function buildWeaknessModel(rows, sessions) {
             cTop.got += q.score; cTop.max += q.max;
             classTopic.set(q.topic, cTop);
 
-            const T = st.topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), lost: [] };
+            const T = st.topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), lost: [], subject, chapters: new Map() };
+            const ch = String((getQuestionTopic(q.qNum, session) || {}).chapter || sessChapter || '').trim();
+            if (ch) T.chapters.set(ch, (T.chapters.get(ch) || 0) + q.max);
             T.got += q.score; T.max += q.max;
             if (q.ncertPage) T.pages.add(q.ncertPage);
 
@@ -225,25 +229,62 @@ function habitsFor(st) {
     return out.slice(0, 2);
 }
 
-function planFor(st) {
-    const steps = [];
-    const f = st.wrong.length ? st.wrong : st.partial;
-    if (f.length) {
-        const parts = f.slice(0, 2).map(t => `<b>${esc(t.topic)}</b>${t.pages.size ? ` (NCERT p. ${esc([...t.pages].join(', '))})` : ''}`);
-        steps.push(`Re-read ${parts.join(' and ')}.`);
-    }
-    const worst = st.wrong.flatMap(t => t.zeroQs).filter(q => q.max > 1).sort((a, b) => b.lost - a.lost)[0];
-    if (worst) steps.push(`Re-write the answer to <b>${esc(worst.qNum)}</b>${st.tests.length > 1 ? ` (${esc(worst.test)})` : ''} using the points listed above, and show it to your teacher.`);
-    const h = habitsFor(st)[0];
-    if (h) steps.push(esc(h.practice || h.fix));
-    if (steps.length < 3) steps.push('Practise 2 questions from these topics and check them against the marking points.');
-    const out = steps.slice(0, 3);
-    if (st.wrong.length || st.partial.length) out.push('After a week, test yourself on every ticked topic without notes. If you still miss points, untick it and revise again.');
-    return out;
+/**
+ * Every weak topic, grouped subject → chapter. Inside each chapter, topics where an
+ * answer scored 0 come first, then partly correct ones; each by marks lost.
+ * Chapters with a 0-mark topic come first, then by marks lost.
+ */
+function revisionGroups(st) {
+    const items = [
+        ...st.wrong.map(t => ({ t, zero: true })),
+        ...st.partial.map(t => ({ t, zero: false }))
+    ];
+    const chapterOf = (t) => [...t.chapters.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const subjects = new Map();
+    items.forEach(it => {
+        const subj = it.t.subject || '';
+        const ch = chapterOf(it.t);
+        if (!subjects.has(subj)) subjects.set(subj, new Map());
+        const chs = subjects.get(subj);
+        if (!chs.has(ch)) chs.set(ch, []);
+        chs.get(ch).push(it);
+    });
+    const score = (list) => ({ zero: list.some(i => i.zero), lost: list.reduce((x, i) => x + i.t.lostMarks, 0) });
+    const byPriority = (a, b) => (b.zero - a.zero) || (b.lost - a.lost);
+    return [...subjects.entries()].map(([subject, chs]) => {
+        const chapters = [...chs.entries()].map(([chapter, list]) => ({
+            chapter,
+            topics: list.sort((a, b) => (b.zero - a.zero) || (b.t.lostMarks - a.t.lostMarks)),
+            ...score(list)
+        })).sort((a, b) => (!a.chapter - !b.chapter) || byPriority(a, b));
+        return { subject, chapters, ...score(chapters.flatMap(c => c.topics)) };
+    }).sort(byPriority);
+}
+
+function revisionList(st) {
+    const groups = revisionGroups(st);
+    const showSubject = groups.length > 1 || (groups[0] && groups[0].subject);
+    const topicRow = ({ t, zero }, label = t.topic) => `<li><span class="wr-box"></span><span class="wr-rev-t">${esc(label)}${t.pages.size ? ` <span class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</span>` : ''} <span class="wr-tag ${zero ? 'wr-missing' : 'wr-half'}">${zero ? 'Scored 0' : 'Partly correct'}</span></span></li>`;
+    let chNum = 0;
+    return groups.map(g => `
+        <div class="wr-rev-subj">
+            ${showSubject && g.subject ? `<div class="wr-rev-sname">${esc(g.subject)}</div>` : ''}
+            ${g.chapters.map(c => {
+                // chapter with one topic of the same name: one line is enough
+                if (c.chapter && c.topics.length === 1 && c.topics[0].t.topic.toLowerCase() === c.chapter.toLowerCase()) {
+                    return `<div class="wr-rev-ch"><ul class="wr-rev-topics wr-rev-solo">${topicRow(c.topics[0], `${++chNum}. ${c.chapter}`)}</ul></div>`;
+                }
+                const head = c.chapter ? `${++chNum}. ${esc(c.chapter)}` : (g.chapters.length > 1 ? 'Other topics' : '');
+                return `<div class="wr-rev-ch">
+                    ${head ? `<div class="wr-rev-cname">${head}</div>` : ''}
+                    <ul class="wr-rev-topics">${c.topics.map(it => topicRow(it)).join('')}</ul>
+                </div>`;
+            }).join('')}
+        </div>`).join('');
 }
 
 // ---------- report HTML ----------
-function topicBlock(t, multiTest, first = false) {
+function topicBlock(t, multiTest) {
     const qLine = (q) => `<b>${esc(q.qNum)}</b> <span class="wr-qm">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>${multiTest ? ` <span class="wr-qt">${esc(q.test)}</span>` : ''}`;
     const rows = t.zeroQs.map(q => {
         const head = `${qLine(q)}${q.question ? ` <span class="wr-qq">${esc(q.question)}</span>` : ''}`;
@@ -255,7 +296,7 @@ function topicBlock(t, multiTest, first = false) {
     return `
         <div class="wr-topic wr-${band(t.pct)}-b">
             <div class="wr-topic-h">
-                <div class="wr-tick-wrap"><span class="wr-box wr-box-lg"></span><div><div class="wr-topic-name">${esc(t.topic)}${first ? ' <span class="wr-start">Start here</span>' : ''}</div>${t.pages.size ? `<div class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</div></div>
+                <div><div class="wr-topic-name">${esc(t.topic)}</div>${t.pages.size ? `<div class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</div>
                 <div class="wr-topic-score"><b>${fmtMarks(t.got)}/${fmtMarks(t.max)}</b> <span class="wr-pill wr-${band(t.pct)}">${pctText(t.pct)}</span><div class="wr-cls">class ${pctText(t.classPct)}</div></div>
             </div>
             <ol class="wr-qs">${rows.join('')}</ol>
@@ -265,7 +306,7 @@ function topicBlock(t, multiTest, first = false) {
 
 function partialList(list) {
     return `<div class="wr-partial">${list.map(t => `
-        <div class="wr-pt-row"><span class="wr-pt-name"><span class="wr-box"></span>${esc(t.topic)}${t.pages.size ? ` <span class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</span>` : ''}</span><span class="wr-pt-score">${fmtMarks(t.got)}/${fmtMarks(t.max)}</span></div>`).join('')}
+        <div class="wr-pt-row"><span class="wr-pt-name">${esc(t.topic)}${t.pages.size ? ` <span class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</span>` : ''}</span><span class="wr-pt-score">${fmtMarks(t.got)}/${fmtMarks(t.max)}</span></div>`).join('')}
     </div>`;
 }
 
@@ -293,11 +334,11 @@ export function buildStudentReportHtml(st, info = {}) {
         </div>
 
         ${st.wrong.length ? `
-        <div class="wr-h2">${n()} · Answers fully wrong <span class="wr-h2-sub">— the points the marking scheme wanted · tick ☐ when revised</span></div>
-        ${st.wrong.map((t, i) => topicBlock(t, multiTest, i === 0)).join('')}` : ''}
+        <div class="wr-h2">${n()} · Answers fully wrong <span class="wr-h2-sub">— the points the marking scheme wanted</span></div>
+        ${st.wrong.map(t => topicBlock(t, multiTest)).join('')}` : ''}
 
         ${st.partial.length ? `
-        <div class="wr-h2">${n()} · Partly correct <span class="wr-h2-sub">— revise these, biggest mark loss first · tick ☐ when revised</span></div>
+        <div class="wr-h2">${n()} · Partly correct <span class="wr-h2-sub">— biggest mark loss first</span></div>
         ${partialList(st.partial)}` : ''}
 
         ${!st.wrong.length && !st.partial.length ? `<div class="wr-h2">${n()} · Where you lost marks</div><div class="wr-none">No marks lost in ${multiTest ? 'these tests' : 'this test'}. Excellent work!</div>` : ''}
@@ -307,16 +348,17 @@ export function buildStudentReportHtml(st, info = {}) {
         <div class="wr-h2">${n()} · How you lose marks</div>
         <div class="wr-habits">${habits.map(h => `<div class="wr-habit"><b>${esc(h.title)}</b><div>${esc(h.fix)}</div></div>`).join('')}</div>` : ''}
 
-        <div class="wr-row">
-            ${st.strong.length ? `<div class="wr-col">
-                <div class="wr-h2">${n()} · Full marks in</div>
-                <div class="wr-strong">${st.strong.map(t => `<span>${esc(t.topic)} <b>${pctText(t.pct)}</b></span>`).join('')}</div>
-            </div>` : ''}
-            <div class="wr-col">
-                <div class="wr-h2">Before the next test</div>
-                <ol class="wr-plan">${planFor(st).map(s => `<li><span class="wr-box"></span><span>${s}</span></li>`).join('')}</ol>
-            </div>
-        </div>
+        ${st.strong.length ? `
+        <div class="wr-h2">${n()} · Full marks in</div>
+        <div class="wr-strong">${st.strong.map(t => `<span>${esc(t.topic)} <b>${pctText(t.pct)}</b></span>`).join('')}</div>` : ''}
+
+        ${st.wrong.length || st.partial.length ? `
+        <div class="wr-rev">
+            <div class="wr-h2">${n()} · What to revise <span class="wr-h2-sub">— subject and chapter wise · topics where you scored 0 first · tick ☐ when done</span></div>
+            ${revisionList(st)}
+        </div>` : ''}
+
+        <div class="wr-best">All the best for your future exams!</div>
 
         <div class="wr-foot"><span>Teacher's note: ________________________________________________</span><span>${esc(info.date || '')}</span></div>
     </div>`;
@@ -380,17 +422,23 @@ const STYLES = `
 .wr-habits { display: grid; gap: 5px; }
 .wr-habit { border: 1.5px solid #fde68a; background: #fffbeb; border-radius: 6px; padding: 5px 10px; font-size: 12.5px; break-inside: avoid; }
 .wr-habit b { color: #92400e; }
-.wr-row { display: flex; gap: 18px; break-inside: avoid; }
-.wr-col { flex: 1; min-width: 0; }
 .wr-strong { display: flex; flex-wrap: wrap; gap: 5px; }
 .wr-strong span { background: #dcfce7; color: #14532d; border-radius: 999px; padding: 2px 9px; font-size: 12px; }
-.wr-plan { margin: 0; padding: 0; list-style: none; }
-.wr-plan li { display: flex; gap: 7px; margin-bottom: 3px; font-size: 12.5px; }
 .wr-box { flex-shrink: 0; display: inline-block; width: 13px; height: 13px; border: 1.8px solid #1e3c72; border-radius: 3px; margin-top: 3px; }
-.wr-tick-wrap { display: flex; gap: 8px; align-items: flex-start; }
-.wr-box-lg { width: 15px; height: 15px; margin-top: 2px; }
-.wr-pt-name .wr-box { margin: 0 6px 0 0; vertical-align: -2px; }
-.wr-start { display: inline-block; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; background: #1e3c72; color: #fff; border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
+.wr-rev { break-inside: avoid; }
+.wr-rev-subj { margin-bottom: 4px; }
+.wr-rev-sname { font-weight: 800; font-size: 13px; color: #0f172a; margin: 2px 0 3px; break-after: avoid; }
+.wr-rev-ch { break-inside: avoid; margin-bottom: 5px; }
+.wr-rev-cname { font-weight: 700; font-size: 12.5px; color: #1e3c72; margin-bottom: 2px; }
+.wr-rev-topics { list-style: none; margin: 0; padding: 0 0 0 14px; }
+.wr-rev-solo { padding-left: 0; }
+.wr-rev-solo .wr-rev-t { font-weight: 700; color: #1e3c72; }
+.wr-rev-topics li { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; padding: 1px 0; break-inside: avoid; }
+.wr-rev-topics .wr-box { margin-top: 2px; }
+.wr-rev-t { flex: 1; min-width: 0; }
+.wr-rev-t .wr-ncert { font-size: 11px; }
+.wr-rev-t .wr-tag { margin-left: 4px; }
+.wr-best { text-align: center; font-weight: 800; color: #1e3c72; font-size: 15px; margin: 14px 0 0; padding: 8px; border-top: 1.5px solid #cbd5e1; border-bottom: 1.5px solid #cbd5e1; break-inside: avoid; }
 .wr-foot { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #cbd5e1; margin-top: 10px; padding-top: 5px; font-size: 11px; color: #475569; }
 
 /* page UI */
