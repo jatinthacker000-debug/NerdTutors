@@ -2,8 +2,9 @@
 // STUDENT WEAKNESS REPORT
 // Pick tests and students, then print ONE page per student that says:
 //   1. Score vs class average
-//   2. The 3 topics where they lost the most marks, with the exact
-//      marking-scheme points they missed (question by question)
+//   2. Topics where a whole answer was wrong (0 marks), with every
+//      marking-scheme point the answer needed
+//   3. Topics where answers were only partly right: topic names only
 //   3. One or two answer-writing habits to fix
 //   4. What they did well
 //   5. A short 3-step plan before the next test
@@ -17,9 +18,6 @@
 import { parseR14, getModelPoints, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=4';
 import { studentKey, resultPct, toTime } from './analytics-insights.js?v=5';
 
-const WEAK_PCT = 60;        // topic below this counts as weak
-const MAX_TOPICS = 3;       // topics shown per student
-const MAX_POINTS = 3;       // missed points shown per topic
 
 const state = {
     results: [],
@@ -154,7 +152,13 @@ export function buildWeaknessModel(rows, sessions) {
                 missedPoints.push({ id: p.id, name: clip(name, 120), status: p.status, reason: clip(p.reason, 110) });
             });
             if (qLost > 0) {
+                const zero = q.score <= 0;
+                // Whole answer wrong and no point-by-point data: list every point the scheme wanted
+                if (zero && !missedPoints.length && scheme) {
+                    getModelPoints(scheme, q.qNum).forEach(mp => missedPoints.push({ id: mp.id, name: clip(mp.text, 120), status: 'missing', reason: '' }));
+                }
                 T.lost.push({
+                    zero,
                     qNum: q.qNum, test: testName, testId: r.sessionId, max: q.max, score: q.score, lost: qLost,
                     question: clip(q.questionText, 110),
                     points: missedPoints.sort((a, b) => (a.status === b.status ? 0 : a.status === 'missing' ? -1 : 1)),
@@ -174,14 +178,13 @@ export function buildWeaknessModel(rows, sessions) {
             classPct: pct(classTopic.get(t.topic)?.got || 0, classTopic.get(t.topic)?.max || 0),
             lost: t.lost.sort((a, b) => b.lost - a.lost || naturalQSort(a.qNum, b.qNum))
         }));
-        // Focus topics: weak ones with the most marks lost; top up with any topic that still lost ≥ 1 mark
-        let focus = topics.filter(t => t.pct < WEAK_PCT && t.lostMarks > 0).sort((a, b) => b.lostMarks - a.lostMarks || a.pct - b.pct);
-        if (focus.length < MAX_TOPICS) {
-            const extra = topics.filter(t => !focus.includes(t) && t.lostMarks >= 1 && t.pct < 80).sort((a, b) => b.lostMarks - a.lostMarks);
-            focus = focus.concat(extra);
-        }
-        focus = focus.slice(0, MAX_TOPICS);
-        const strong = topics.filter(t => t.pct >= 75 && t.max >= 1 && !focus.includes(t)).sort((a, b) => b.pct - a.pct || b.max - a.max).slice(0, 4);
+        // Whole answer wrong (0 marks) -> full detail. Only partly right -> topic name only.
+        const wrong = topics.filter(t => t.lost.some(q => q.zero))
+            .map(t => ({ ...t, zeroQs: t.lost.filter(q => q.zero), partQs: t.lost.filter(q => !q.zero) }))
+            .sort((a, b) => b.zeroQs.reduce((x, q) => x + q.lost, 0) - a.zeroQs.reduce((x, q) => x + q.lost, 0) || a.pct - b.pct);
+        const partial = topics.filter(t => t.lost.length && !t.lost.some(q => q.zero)).sort((a, b) => a.pct - b.pct || b.lostMarks - a.lostMarks);
+        const strong = topics.filter(t => t.lostMarks <= 0 && t.max >= 1).sort((a, b) => b.max - a.max).slice(0, 6);
+        const lostWrong = wrong.reduce((x, t) => x + t.zeroQs.reduce((y, q) => y + q.lost, 0), 0);
         const testIds = new Set(st.tests.map(t => t.id));
         let cg = 0, cm = 0;
         testIds.forEach(id => { const c = classTest.get(id); if (c) { cg += c.got; cm += c.max; } });
@@ -191,9 +194,11 @@ export function buildWeaknessModel(rows, sessions) {
             classPct: pct(cg, cm),
             tests: st.tests.sort((a, b) => a.time - b.time),
             topics,
-            focus,
+            wrong,
+            partial,
             strong,
-            recoverable: focus.reduce((s, t) => s + t.lostMarks, 0)
+            lostWrong,
+            lostPartial: Math.max(0, st.max - st.got - lostWrong)
         };
     }).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -222,13 +227,13 @@ function habitsFor(st) {
 
 function planFor(st) {
     const steps = [];
-    const f = st.focus;
+    const f = st.wrong.length ? st.wrong : st.partial;
     if (f.length) {
         const parts = f.slice(0, 2).map(t => `<b>${esc(t.topic)}</b>${t.pages.size ? ` (NCERT p. ${esc([...t.pages].join(', '))})` : ''}`);
         steps.push(`Re-read ${parts.join(' and ')}.`);
     }
-    const worst = f.flatMap(t => t.lost).filter(q => q.max > 1).sort((a, b) => b.lost - a.lost)[0];
-    if (worst) steps.push(`Re-write the answer to <b>${esc(worst.qNum)}</b>${st.tests.length > 1 ? ` (${esc(worst.test)})` : ''} with every missed point listed above, and show it to your teacher.`);
+    const worst = st.wrong.flatMap(t => t.zeroQs).filter(q => q.max > 1).sort((a, b) => b.lost - a.lost)[0];
+    if (worst) steps.push(`Re-write the answer to <b>${esc(worst.qNum)}</b>${st.tests.length > 1 ? ` (${esc(worst.test)})` : ''} using the points listed above, and show it to your teacher.`);
     const h = habitsFor(st)[0];
     if (h) steps.push(esc(h.practice || h.fix));
     if (steps.length < 3) steps.push('Practise 2 questions from these topics and check them against the marking points.');
@@ -237,22 +242,13 @@ function planFor(st) {
 
 // ---------- report HTML ----------
 function topicBlock(t, multiTest) {
-    let shown = 0;
-    const rows = [];
-    let hidden = 0;
-    t.lost.forEach(q => {
-        const pts = q.points.length ? q.points : null;
-        if (shown >= MAX_POINTS) { hidden += pts ? pts.length : 1; return; }
-        const head = `<b>${esc(q.qNum)}</b> <span class="wr-qm">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>${multiTest ? ` <span class="wr-qt">${esc(q.test)}</span>` : ''}${q.question ? ` <span class="wr-qq">${esc(q.question)}</span>` : ''}`;
-        if (pts) {
-            const take = pts.slice(0, MAX_POINTS - shown);
-            hidden += pts.length - take.length;
-            shown += take.length;
-            rows.push(`<li><div class="wr-qh">${head}</div><ul class="wr-pts">${take.map(p => `<li><span class="wr-tag wr-${p.status}">${p.status === 'half' ? 'Half' : 'Missed'}</span> ${esc(p.name)}${p.reason && p.reason.toLowerCase() !== p.name.toLowerCase() ? ` <span class="wr-why">— ${esc(p.reason)}</span>` : ''}</li>`).join('')}</ul></li>`);
-        } else {
-            shown += 1;
-            rows.push(`<li><div class="wr-qh">${head}</div>${q.tip ? `<ul class="wr-pts"><li>${esc(q.tip)}</li></ul>` : ''}</li>`);
-        }
+    const qLine = (q) => `<b>${esc(q.qNum)}</b> <span class="wr-qm">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>${multiTest ? ` <span class="wr-qt">${esc(q.test)}</span>` : ''}`;
+    const rows = t.zeroQs.map(q => {
+        const head = `${qLine(q)}${q.question ? ` <span class="wr-qq">${esc(q.question)}</span>` : ''}`;
+        const body = q.points.length
+            ? `<ul class="wr-pts">${q.points.map(p => `<li><span class="wr-tag wr-${p.status}">${p.status === 'half' ? 'Half' : 'Missed'}</span> ${esc(p.name)}${p.reason && p.reason.toLowerCase() !== p.name.toLowerCase() ? ` <span class="wr-why">— ${esc(p.reason)}</span>` : ''}</li>`).join('')}</ul>`
+            : (q.tip ? `<ul class="wr-pts"><li>${esc(q.tip)}</li></ul>` : '');
+        return `<li><div class="wr-qh">${head}</div>${body}</li>`;
     });
     return `
         <div class="wr-topic wr-${band(t.pct)}-b">
@@ -260,9 +256,15 @@ function topicBlock(t, multiTest) {
                 <div><div class="wr-topic-name">${esc(t.topic)}</div>${t.pages.size ? `<div class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</div>
                 <div class="wr-topic-score"><b>${fmtMarks(t.got)}/${fmtMarks(t.max)}</b> <span class="wr-pill wr-${band(t.pct)}">${pctText(t.pct)}</span><div class="wr-cls">class ${pctText(t.classPct)}</div></div>
             </div>
-            ${rows.length ? `<ol class="wr-qs">${rows.join('')}</ol>` : ''}
-            ${hidden > 0 ? `<div class="wr-more">+ ${hidden} more point${hidden === 1 ? '' : 's'} lost in this topic</div>` : ''}
+            <ol class="wr-qs">${rows.join('')}</ol>
+            ${t.partQs.length ? `<div class="wr-more">Also partly correct in this topic: ${t.partQs.map(qLine).join(', ')}</div>` : ''}
         </div>`;
+}
+
+function partialList(list) {
+    return `<div class="wr-partial">${list.map(t => `
+        <div class="wr-pt-row"><span class="wr-pt-name">${esc(t.topic)}${t.pages.size ? ` <span class="wr-ncert">NCERT p. ${esc([...t.pages].join(', '))}</span>` : ''}</span><span class="wr-pt-score">${fmtMarks(t.got)}/${fmtMarks(t.max)}</span></div>`).join('')}
+    </div>`;
 }
 
 /** One printable page for one student. Exported for tests. */
@@ -271,6 +273,8 @@ export function buildStudentReportHtml(st, info = {}) {
     const habits = habitsFor(st);
     const testLine = st.tests.map(t => esc(t.name)).join(' · ');
     const diff = st.pct !== null && st.classPct !== null ? Math.round(st.pct - st.classPct) : null;
+    let sec = 0;
+    const n = () => ++sec;
     return `
     <div class="wr-page">
         <div class="wr-brand"><span class="wr-logo">NERD TUTORS</span><span class="wr-doc">Student Weakness Report</span></div>
@@ -286,19 +290,24 @@ export function buildStudentReportHtml(st, info = {}) {
             </div>
         </div>
 
-        ${st.focus.length ? `
-        <div class="wr-h2">1 · Where you lost the most marks <span class="wr-h2-sub">— and the points the marking scheme wanted</span></div>
-        ${st.focus.map(t => topicBlock(t, multiTest)).join('')}
-        ${st.recoverable > 0 ? `<div class="wr-recover">Fixing these ${st.focus.length === 1 ? 'topic' : st.focus.length + ' topics'} can win back up to <b>${fmtMarks(st.recoverable)} marks</b>.</div>` : ''}
-        ` : `<div class="wr-h2">1 · Where you lost marks</div><div class="wr-none">No weak topics in ${multiTest ? 'these tests' : 'this test'}. Excellent work!</div>`}
+        ${st.wrong.length ? `
+        <div class="wr-h2">${n()} · Answers fully wrong <span class="wr-h2-sub">— learn these again; the points the marking scheme wanted</span></div>
+        ${st.wrong.map(t => topicBlock(t, multiTest)).join('')}` : ''}
+
+        ${st.partial.length ? `
+        <div class="wr-h2">${n()} · Partly correct <span class="wr-h2-sub">— revise these topics</span></div>
+        ${partialList(st.partial)}` : ''}
+
+        ${!st.wrong.length && !st.partial.length ? `<div class="wr-h2">${n()} · Where you lost marks</div><div class="wr-none">No marks lost in ${multiTest ? 'these tests' : 'this test'}. Excellent work!</div>` : ''}
+        ${st.lostWrong + st.lostPartial > 0 ? `<div class="wr-recover">Marks lost: ${[st.lostWrong > 0 ? `<b>${fmtMarks(st.lostWrong)}</b> on fully wrong answers` : '', st.lostPartial > 0 ? `<b>${fmtMarks(st.lostPartial)}</b> on partly correct answers` : ''].filter(Boolean).join(' and ')}.</div>` : ''}
 
         ${habits.length ? `
-        <div class="wr-h2">2 · How you lose marks</div>
+        <div class="wr-h2">${n()} · How you lose marks</div>
         <div class="wr-habits">${habits.map(h => `<div class="wr-habit"><b>${esc(h.title)}</b><div>${esc(h.fix)}</div></div>`).join('')}</div>` : ''}
 
         <div class="wr-row">
             ${st.strong.length ? `<div class="wr-col">
-                <div class="wr-h2">${habits.length ? '3' : '2'} · You did well in</div>
+                <div class="wr-h2">${n()} · Full marks in</div>
                 <div class="wr-strong">${st.strong.map(t => `<span>${esc(t.topic)} <b>${pctText(t.pct)}</b></span>`).join('')}</div>
             </div>` : ''}
             <div class="wr-col">
@@ -359,7 +368,12 @@ const STYLES = `
 .wr-half { background: #fef3c7; color: #92400e; }
 .wr-why { font-size: 11.5px; color: #475569; }
 .wr-more { font-size: 11.5px; color: #64748b; margin-top: 2px; }
-.wr-recover { background: #eef2ff; color: #312e81; border-radius: 6px; padding: 5px 10px; font-size: 12.5px; }
+.wr-partial { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin-bottom: 6px; }
+.wr-pt-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 2px; border-bottom: 1px dotted #cbd5e1; font-size: 12.5px; break-inside: avoid; }
+.wr-pt-name { min-width: 0; }
+.wr-pt-name .wr-ncert { font-size: 11px; margin-left: 3px; }
+.wr-pt-score { font-weight: 700; color: #92400e; white-space: nowrap; }
+.wr-recover { margin-top: 4px; background: #eef2ff; color: #312e81; border-radius: 6px; padding: 5px 10px; font-size: 12.5px; }
 .wr-none { background: #f0fdf4; color: #166534; border-radius: 6px; padding: 8px 10px; }
 .wr-habits { display: grid; gap: 5px; }
 .wr-habit { border: 1.5px solid #fde68a; background: #fffbeb; border-radius: 6px; padding: 5px 10px; font-size: 12.5px; break-inside: avoid; }
@@ -514,7 +528,7 @@ function render() {
                 </div>
                 ${model.students.length ? `<div class="wr-list wr-tall">${shown.map(s => `
                     <label class="wr-item ${s.key === state.preview ? 'wr-focus' : ''}"><input type="checkbox" data-wr-student="${esc(s.key)}" ${state.students.has(s.key) ? 'checked' : ''}>
-                        <span class="wr-it-name">${esc(s.name)}<div class="wr-it-sub">${fmtMarks(s.got)}/${fmtMarks(s.max)} · ${s.focus.length} topic${s.focus.length === 1 ? "" : "s"} to fix${s.tests.length > 1 ? ` · ${s.tests.length} tests` : ''}</div></span>
+                        <span class="wr-it-name">${esc(s.name)}<div class="wr-it-sub">${fmtMarks(s.got)}/${fmtMarks(s.max)} · ${s.wrong.length} wrong · ${s.partial.length} partly correct${s.tests.length > 1 ? ` · ${s.tests.length} tests` : ''}</div></span>
                         <span class="wr-pill wr-${band(s.pct)}">${pctText(s.pct)}</span>
                         <button type="button" class="wr-eye" data-wr-preview="${esc(s.key)}">View</button></label>`).join('') || '<div class="wr-empty">No match.</div>'}</div>`
                     : '<div class="wr-empty">Select at least one test to see students.</div>'}
