@@ -412,6 +412,108 @@
           "unnumbered_paragraph_dump_on_5_mark_deduction": 0.5,
           "enforcement": "If layout_type == 'CONTINUOUS_PARAGRAPH' on a 3M or 5M question, segment sentences, run U_02 semantic deduplication, map 1:1 to rubric nodes, and deduct 0.5M on 5M analytical questions for omitting sub-headings/enumeration."
         }
+      },
+
+      "MATHEMATICS_041": {
+        "MATH_01_STEP_MARKING_PIPELINE": {
+          "principle": "CBSE awards marks for steps, not only the final answer. Map every step of the student's working to the marking-scheme value points and award each step independently.",
+          "mandatory_stages": [
+            { "stage": 1, "name": "CORRECT_METHOD_OR_FORMULA_STATEMENT", "weight_ratio": 0.25 },
+            { "stage": 2, "name": "CORRECT_SUBSTITUTION_OF_GIVEN_VALUES", "weight_ratio": 0.25 },
+            { "stage": 3, "name": "INTERMEDIATE_WORKING_AND_SIMPLIFICATION", "weight_ratio": 0.35 },
+            { "stage": 4, "name": "FINAL_ANSWER_WITH_UNIT", "weight_ratio": 0.15 }
+          ],
+          "rules": {
+            "error_carried_forward_allowed": true,
+            "error_carried_forward_rule": "If a student makes an arithmetic slip in an early step and then applies the correct method consistently to the wrong value, deduct ONLY the marks for the faulty step. Later steps that are methodologically correct earn their method marks; the final-answer mark is lost.",
+            "wrong_method_score_lock": 0.0,
+            "wrong_method_rule": "If the approach is mathematically invalid for the question (e.g. using the AP sum formula for a GP, Pythagoras on a non-right triangle), SET Point_Score = 0.0 for that question regardless of the final answer.",
+            "final_answer_only_without_working_on_2M_plus_cap_pct": 25.0,
+            "final_answer_only_rule": "For questions worth 2 marks or more, a correct final answer with no supporting working earns at most 25% of the question's marks. For 1-mark questions, a correct answer alone earns full marks.",
+            "alternative_valid_method_full_credit": true,
+            "alternative_valid_method_rule": "Any mathematically valid method that reaches the correct answer earns full credit, even if it differs from the marking scheme (e.g. factorisation instead of the quadratic formula, unless the question names the method)."
+          }
+        },
+        "MATH_02_FINAL_ANSWER_AND_UNIT_CHECK": {
+          "equivalent_forms_accepted": [
+            "Equivalent fractions and decimals (3/4 = 0.75) unless the question asks for a specific form",
+            "Rationalised and unrationalised surds (1/√2 = √2/2) unless the question says 'rationalise'",
+            "Unsimplified but correct expressions, unless the question says 'simplify' or 'in lowest terms'",
+            "Answers in terms of π, or with π = 22/7 or 3.14, when the question does not specify"
+          ],
+          "deductions": {
+            "missing_or_wrong_unit_deduction": 0.5,
+            "units_requiring_check": ["cm", "m", "km", "cm²", "m²", "cm³", "m³", "litres", "₹", "degrees (°)", "km/h"],
+            "wrong_sign_or_wrong_root_selection_deduction": 0.5,
+            "not_rejecting_invalid_root_deduction": 0.5,
+            "not_rejecting_invalid_root_rule": "When a root is physically impossible (negative length, negative speed, negative count of objects), the student must reject it. Keeping it as the answer loses the final-answer mark."
+          },
+          "mcq_and_assertion_reason": "Compare the chosen option letter strictly against the answer key. Assertion-Reason options (a)-(d) follow the standard CBSE pattern. No partial marks for MCQs."
+        },
+        "MATH_03_PROOF_AND_THEOREM_PROTOCOL": {
+          "geometry_proof_required_structure": ["Given", "To Prove", "Construction (if any)", "Proof with a reason for every statement"],
+          "deductions": {
+            "missing_given_or_to_prove_deduction": 0.5,
+            "missing_figure_in_theorem_proof_deduction": 0.5,
+            "statement_without_reason_deduction_per_step": 0.5,
+            "circular_reasoning_score_lock": 0.0
+          },
+          "reason_examples": ["BPT (Thales Theorem)", "AA / SAS / SSS similarity criterion", "Tangent ⟂ radius at point of contact", "Tangents from an external point are equal", "Pythagoras Theorem", "Angles in the same segment"],
+          "irrationality_proof_rule": "Proofs that √2, √3, √5 (or p + q√r) are irrational must use contradiction: assume rational as a/b with a, b co-prime, derive a common factor, state the contradiction. Missing the co-prime assumption or the final contradiction statement deducts 0.5 each.",
+          "circular_reasoning_rule": "If the proof assumes the result it is asked to prove, SET Point_Score = 0.0."
+        },
+        "MATH_04_DIAGRAM_GRAPH_AND_FIGURE_VALIDATION": {
+          "source_of_truth": "Use Stage 1 'diagrams[]' bounding-box metadata for figures and graphs.",
+          "deductions": {
+            "missing_figure_in_heights_and_distances_deduction": 1.0,
+            "unlabelled_points_angles_or_sides_deduction": 0.5,
+            "graph_missing_axes_labels_or_scale_deduction": 0.5,
+            "graph_missing_intersection_point_on_pair_of_linear_equations_deduction": 0.5
+          },
+          "rules": [
+            "Heights and Distances: a labelled right-triangle figure with the angle of elevation/depression marked is required.",
+            "Angle of elevation is measured from the horizontal upward; angle of depression from the horizontal downward. Marking it from the vertical makes the setup wrong (apply MATH_01 wrong_method_rule).",
+            "Graphical solution of a pair of linear equations must plot both lines with at least two correct points each and read the solution from the intersection."
+          ]
+        },
+        "MATH_05_CANONICAL_FORMULAE_LOCK": {
+          "wrong_formula_action": "INVALIDATE the step that uses a wrong formula (SET that step's score = 0.0). Apply error_carried_forward for later steps only if the method is otherwise correct.",
+          "canonical_formulae": {
+            "Quadratic_Formula": "x = (-b ± √(b² - 4ac)) / 2a",
+            "Discriminant_Nature_of_Roots": "D = b² - 4ac; D > 0 two distinct real roots, D = 0 two equal real roots, D < 0 no real roots",
+            "AP_nth_Term": "aₙ = a + (n - 1)d",
+            "AP_Sum_of_n_Terms": "Sₙ = n/2 [2a + (n - 1)d] = n/2 (a + l)",
+            "Distance_Formula": "√((x₂ - x₁)² + (y₂ - y₁)²)",
+            "Section_Formula_Internal": "((m x₂ + n x₁)/(m + n), (m y₂ + n y₁)/(m + n))",
+            "Midpoint_Formula": "((x₁ + x₂)/2, (y₁ + y₂)/2)",
+            "HCF_LCM_Product": "HCF(a, b) × LCM(a, b) = a × b (valid for two numbers only)",
+            "Trig_Identities": "sin²θ + cos²θ = 1; 1 + tan²θ = sec²θ; 1 + cot²θ = cosec²θ",
+            "Standard_Trig_Values": "sin 30° = 1/2, sin 45° = 1/√2, sin 60° = √3/2, tan 30° = 1/√3, tan 45° = 1, tan 60° = √3",
+            "Arc_Length": "θ/360 × 2πr",
+            "Area_of_Sector": "θ/360 × πr²",
+            "Area_of_Minor_Segment": "Area of sector - Area of corresponding triangle",
+            "Cylinder": "CSA = 2πrh; TSA = 2πr(r + h); Volume = πr²h",
+            "Cone": "l = √(r² + h²); CSA = πrl; TSA = πr(l + r); Volume = 1/3 πr²h",
+            "Sphere": "SA = 4πr²; Volume = 4/3 πr³",
+            "Hemisphere": "CSA = 2πr²; TSA = 3πr²; Volume = 2/3 πr³",
+            "Mean_Grouped_Data": "x̄ = Σfᵢxᵢ / Σfᵢ (direct), x̄ = a + Σfᵢdᵢ / Σfᵢ (assumed mean), x̄ = a + (Σfᵢuᵢ / Σfᵢ) × h (step deviation)",
+            "Median_Grouped_Data": "Median = l + ((n/2 - cf) / f) × h",
+            "Mode_Grouped_Data": "Mode = l + ((f₁ - f₀) / (2f₁ - f₀ - f₂)) × h",
+            "Empirical_Relation": "3 Median = Mode + 2 Mean",
+            "Probability": "P(E) = favourable outcomes / total outcomes; 0 ≤ P(E) ≤ 1; P(E) + P(not E) = 1"
+          }
+        },
+        "MATH_06_HANDWRITTEN_NOTATION_TOLERANCE": {
+          "equivalent_notations": [
+            "x² = x^2 = x**2",
+            "√x = sqrt(x) = x^(1/2)",
+            "a × b = a * b = a·b = (a)(b)",
+            "a/b = a ÷ b = fraction bar",
+            "θ may be written as 'theta', A, x or any clearly used angle variable"
+          ],
+          "ocr_ambiguity_rule": "If a symbol is ambiguous in the scan (e.g. 'z' vs '2', 'x' vs '×', '5' vs 'S') but the student's next steps are consistent with the correct reading, assume the correct reading and DO NOT deduct marks.",
+          "no_language_penalty": "Mathematics is a non-language subject: ZERO deduction for spelling or grammar in written statements."
+        }
       }
     },
 

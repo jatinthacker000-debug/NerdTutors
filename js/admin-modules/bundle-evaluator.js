@@ -861,6 +861,7 @@ async function submitGoogleBatchJob() {
             else if (allText.includes('economics') || allText.includes('eco')) subject = 'Economics';
             else if (allText.includes('business') || allText.includes('bst')) subject = 'Business Studies';
             else if (allText.includes('social') || allText.includes('sst') || allText.includes('civic') || allText.includes('history')) subject = 'Social Science';
+            else if (allText.includes('math')) subject = 'Mathematics';
             else subject = 'General Subject';
         }
 
@@ -1042,6 +1043,8 @@ async function submitGoogleBatchJob() {
                 theme = { badgeBg: '#fffbeb', badgeText: '#b45309', badgeBorder: '#fef3c7', accentColor: '#f59e0b', icon: '📙' };
             } else if (sLower.includes('social')) {
                 theme = { badgeBg: '#e0f2fe', badgeText: '#0369a1', badgeBorder: '#bae6fd', accentColor: '#0284c7', icon: '🌍' };
+            } else if (sLower.includes('math')) {
+                theme = { badgeBg: '#ffe4e6', badgeText: '#9f1239', badgeBorder: '#fecdd3', accentColor: '#e11d48', icon: '📐' };
             }
 
             // Clean formatted Date & Time

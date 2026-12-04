@@ -84,12 +84,12 @@ export function closeConfirmModal() {
     confirmCallback = null;
 }
 
-// Sync class and subject options (CBSE Standard: Class 10th has Social Science only; Class 12th has Economics, Business Studies, Accountancy)
+// Sync class and subject options (CBSE Standard: Class 10th has Social Science and Mathematics; Class 12th has Economics, Business Studies, Accountancy)
 export function syncClassSubjects(classElement, subjectElement, targetSubject = null) {
     if (!classElement || !subjectElement) return;
     const cls = classElement.value;
     const subjects = cls === 'Class 10th'
-        ? ['Social Science']
+        ? ['Social Science', 'Mathematics']
         : ['Economics', 'Business Studies', 'Accountancy'];
 
     const current = targetSubject || subjectElement.value;

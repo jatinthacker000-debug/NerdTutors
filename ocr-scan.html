@@ -413,6 +413,7 @@
                             <option value="Business Studies">Business Studies</option>
                             <option value="Accountancy">Accountancy</option>
                             <option value="Social Science">Social Science</option>
+                            <option value="Mathematics">Mathematics</option>
                         </select>
                     </div>
                 </div>
@@ -748,7 +749,7 @@
         function syncStudentSubjectOptions(targetSubject = null) {
             const cls = studentClass.value;
             const subjects = cls === 'Class 10th' 
-                ? ['Social Science'] 
+                ? ['Social Science', 'Mathematics'] 
                 : ['Economics', 'Business Studies', 'Accountancy'];
 
             const current = targetSubject || studentSubject.value;

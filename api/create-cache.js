@@ -68,6 +68,9 @@ function getSubjectDirectives(subject) {
     } else if (sub.includes("social") || sub.includes("history") || sub.includes("geography") || sub.includes("civics")) {
         selectedRules = directives.SOCIAL_SCIENCE_087;
         subjectHeader = "SOCIAL SCIENCE (CBSE CODE 087)";
+    } else if (sub.includes("math")) {
+        selectedRules = directives.MATHEMATICS_041;
+        subjectHeader = "MATHEMATICS (CBSE CODE 041)";
     }
 
     if (!selectedRules) return "";

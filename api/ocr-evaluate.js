@@ -62,6 +62,9 @@ function getSubjectDirectives(subject) {
     } else if (sub.includes("social") || sub.includes("history") || sub.includes("geography") || sub.includes("civics")) {
         selectedRules = directives.SOCIAL_SCIENCE_087;
         subjectHeader = "SOCIAL SCIENCE (CBSE CODE 087)";
+    } else if (sub.includes("math")) {
+        selectedRules = directives.MATHEMATICS_041;
+        subjectHeader = "MATHEMATICS (CBSE CODE 041)";
     }
 
     if (!selectedRules) return "";
@@ -345,7 +348,7 @@ For every question, evaluate the concepts, explanations, and key value points pr
   - If the option does not match: score = 0.0.
   - No fractional partial marks are EVER permitted for MCQs.
 - 🔴 STRICT MCQ BREVITY CAP (CRITICAL): For 1-mark MCQs (e.g. Q1-Q10, Q18-Q27), keep "feedback" strictly to 1 short sentence (e.g. "Option (D) is correct." or "Incorrect option chosen; correct is (D)."). For MCQs, NEVER write paragraphs of theory, history, or background notes. Maximum 1 short sentence (under 15 words). Set "improvements": [].
-- 🔴 ZERO DEDUCTIONS FOR LANGUAGE OR GRAMMAR: In non-language subjects (Economics 030, Business Studies, Accountancy, Social Science), ZERO marks (0.0) shall be deducted for spelling errors, minor grammatical slips, or imperfect English phrasing as long as the subject concept is intelligible.
+- 🔴 ZERO DEDUCTIONS FOR LANGUAGE OR GRAMMAR: In non-language subjects (Economics 030, Business Studies, Accountancy, Social Science, Mathematics 041), ZERO marks (0.0) shall be deducted for spelling errors, minor grammatical slips, or imperfect English phrasing as long as the subject concept is intelligible.
 - 🔴 OFF-TOPIC RULE: If a student's answer contains completely off-topic or irrelevant statements that do not address the prompt at all, award 0 marks.
 - 🔴 DEFEND VS REFUTE STANCE RULE (CRITICAL CBSE STANDARD):
   For questions asking the student to "Defend or Refute" a given statement:
