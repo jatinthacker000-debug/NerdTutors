@@ -483,62 +483,20 @@ function pickAlternative(groups, pointNames = []) {
     return best;
 }
 
-// A step that carries its own marks in the scheme: "… = 98π (1)", "… (½ + ½)", "… [1 mark]", "… | ½ |"
-const STEP_MARK_RE = /(?:\(\s*(?:\d*½|\d+(?:\.\d+)?)(?:\s*[+×x*]\s*(?:\d*½|\d+(?:\.\d+)?))*\s*(?:marks?|m)?\s*\)|\[\s*(?:\d*½|\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*\]|\|\s*(?:\d*½|\d+(?:\.\d+)?)\s*\|?)\s*$/i;
-
 /**
- * The mark-bearing steps of one question in scheme order (maths schemes put a mark tag at the end
- * of each step instead of numbering points). With alternatives, the one matching the point names.
- */
-export function getSchemeSteps(schemeText, qNum, pointNames = []) {
-    const block = getSchemeBlock(schemeText, qNum);
-    if (!block) return [];
-    const groups = [[]];
-    const blockLines = block.split('\n');
-    // The first step often sits on the heading line itself ("Q37. (i) Area = … (1)")
-    blockLines[0] = blockLines[0].replace(/^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\s*[.:)]?\s*/i, '');
-    blockLines.forEach(l => {
-        const raw = stripMarkdown(l);
-        if (OR_LINE_RE.test(raw) && groups[groups.length - 1].length) { groups.push([]); return; }
-        if (!STEP_MARK_RE.test(raw.trim())) return;
-        const text = cleanSchemeLine(raw.replace(/\|\s*(?:\d*½|\d+(?:\.\d+)?)\s*\|?\s*$/, '').replace(/^\|/, ''));
-        if (text && !isNoiseLine(text)) groups[groups.length - 1].push({ text });
-    });
-    const filled = groups.filter(g => g.length);
-    return filled.length ? pickAlternative(filled, pointNames) : [];
-}
-
-/**
- * Pairs each checked point with its own line of the scheme:
- *  - scheme numbers its points (P1, P2 …): by P#;
- *  - scheme marks steps instead: by position when the step count equals the point count,
- *    otherwise by matching words with the point's name;
- *  - no matching line: the checker's own name for the point (never a neighbouring step).
+ * Text for each checked point's "what you missed" line:
+ *  - the scheme numbers its points (P1, P2 …): that point's own scheme line, by P#;
+ *  - otherwise (maths schemes mark steps instead of numbering them): the checker's own
+ *    description of the step, which carries the expected answer ("(i) x = 10"). Guessing a scheme
+ *    line here picked sub-part headings such as "(iii) (A)" and lost the answers.
  */
 function alignModelPoints(schemeText, qNum, points) {
-    const names = points.map(p => p.name);
-    const model = getModelPoints(schemeText, qNum, names);
+    const model = getModelPoints(schemeText, qNum, points.map(p => p.name));
     if (model.explicit) {
         const byId = new Map(model.map(m => [m.id, m.text]));
         return points.map(p => byId.get(p.id) || p.name || '');
     }
-    const steps = getSchemeSteps(schemeText, qNum, names);
-    const out = points.map(() => null);
-    const used = new Set();
-    // 1. Clear word matches first (best pairs first), so a reordered point still finds its own step
-    const pairs = [];
-    points.forEach((p, i) => steps.forEach((st, j) => {
-        const sc = nameOverlap(p.name, st.text);
-        if (sc > 0.5) pairs.push({ i, j, sc });
-    }));
-    pairs.sort((a, b) => b.sc - a.sc || Math.abs(a.i - a.j) - Math.abs(b.i - b.j));
-    pairs.forEach(({ i, j }) => { if (out[i] === null && !used.has(j)) { out[i] = steps[j].text; used.add(j); } });
-    // 2. Same number of points and steps: an unmatched point takes the step in its own position, if free
-    if (steps.length === points.length) {
-        points.forEach((p, i) => { if (out[i] === null && !used.has(i)) { out[i] = steps[i].text; used.add(i); } });
-    }
-    // 3. Otherwise the checker's own name for the point (never a neighbouring step)
-    return points.map((p, i) => out[i] !== null ? out[i] : (p.name || ''));
+    return points.map(p => p.name || '');
 }
 
 /**
