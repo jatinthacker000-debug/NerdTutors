@@ -277,7 +277,10 @@ const SCHEME_NOISE = [
     /^\s*(?:Award|Deduct|Do\s+not|Don'?t|Give|Allot|Accept\s+any|Any\s+\w+\s+points?)\b/i,
     /^\s*(?:Chapter|NCERT)\b/i,
     /^\s*(?:\(|\[)?\s*\d+(?:\.\d+)?\s*marks?\s*(?:\)|\])?\s*$/i,
-    /^[=\-_*#~]{3,}$/
+    /^[=\-_*#~]{3,}$/,
+    /^\s*Marks?\s*(?:split|distribution|break\s*-?\s*up)\b/i,                 // "Marks split: 3 points × 1 mark"
+    /^\s*(?:Main|OR)\s+question\s*:?\s*$/i,                                     // "Main question:" / "OR question:"
+    /^[–—-]\s.*\(\s*Ch(?:apter)?\.?\s*\d+\b[^)]*\)\s*$/i                        // "– How MNCs interlink production (Ch 4 …)"
 ];
 
 const isNoiseLine = (l) => SCHEME_NOISE.some(re => re.test(l));
@@ -316,7 +319,9 @@ export function getSchemeBlock(schemeText, qNum) {
         const block = [head];
         for (let j = i + 1; j < lines.length; j++) {
             const nl = lines[j].trim();
-            if (qHead.test(nl) || stopHead.test(nl)) break;
+            const nm = nl.match(qHead);
+            // Sub-question headings of the same question ("Q18.1 [1]", "Q18(a)") stay inside the block
+            if ((nm && parseInt(nm[1], 10) !== target) || stopHead.test(nl)) break;
             block.push(nl);
         }
         return narrowToSubPart(block, qNum);
@@ -362,22 +367,63 @@ function narrowToSubPart(blockLines, qNum) {
  * Model points for one question as { id -> text }, in order.
  * Uses explicit "P1 ..." lines when the scheme has them; otherwise bullet / numbered lines.
  */
-export function getModelPoints(schemeText, qNum) {
+// A scheme point line. All of these give P1 + its text:
+//   "P1 – Anti-defection law: …", "P1: …", "1. P1 – …", "- (P1) …", "P1 (1 mark) Joint ventures: …", "P1 Joint ventures: …"
+const POINT_LINE_RE = /^[\s\-*•·>]*(?:\d+[.)]\s+)?[[(]?P(?:oint)?\s*(\d+)(?!\d)[\])]?\s*(?:[([]\s*(?:\d*½|\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[)\]]\s*)?(?:[:.)\-–—|]\s*|\s+)(\S.*)$/i;
+// A line that starts an alternative answer: "OR", "OR question:", "(OR)"
+const OR_LINE_RE = /^[\s*#>\-(]*OR\b/;   // capital "OR" only, so "Or any correct example" does not split
+
+const nameWords = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 2));
+function nameOverlap(a, b) {
+    const A = nameWords(a), B = nameWords(b);
+    if (!A.size || !B.size) return 0;
+    let n = 0;
+    A.forEach(w => { if (B.has(w)) n++; });
+    return n / Math.min(A.size, B.size);
+}
+
+/**
+ * Model points for one question as { id -> text }, in order.
+ * Uses explicit "P1 ..." lines when the scheme has them; otherwise bullet / numbered lines.
+ * pointNames (optional): the names the checker gave the points. When the question has
+ * alternatives ("Main question" / "OR question"), the alternative whose point names match
+ * best is returned; without names the first (main) one is.
+ */
+export function getModelPoints(schemeText, qNum, pointNames = []) {
     const block = getSchemeBlock(schemeText, qNum);
     const result = [];
     if (!block) return result;
     const lines = block.split('\n').slice(1); // drop the heading line
     const head = block.split('\n')[0];
-    const pRe = /^[\s\-*•]*\(?P\s*(\d+)\)?\s*[:.)\-–—|]\s*(.+)$/i;
-    const hasP = lines.some(l => pRe.test(stripMarkdown(l)));
+    const hasP = lines.some(l => POINT_LINE_RE.test(stripMarkdown(l)));
     if (hasP) {
+        // Split into alternatives at "OR" lines; each keeps its own P1, P2 …
+        const groups = [[]];
         lines.forEach(l => {
-            const m = stripMarkdown(l).match(pRe);
+            const raw = stripMarkdown(l);
+            if (OR_LINE_RE.test(raw) && groups[groups.length - 1].length) { groups.push([]); return; }
+            const m = raw.match(POINT_LINE_RE);
             if (!m) return;
             const text = cleanSchemeLine(m[2]);
-            if (text && !isNoiseLine(text)) result.push({ id: `P${parseInt(m[1], 10)}`, text });
+            if (text && !isNoiseLine(text)) groups[groups.length - 1].push({ id: `P${parseInt(m[1], 10)}`, text });
         });
-        return result;
+        const filled = groups.filter(g => g.length);
+        if (!filled.length) return result;
+        // Sub-parts that restart at P1 (Q18.1 P1, Q18.2 P1, Q18.3 P1 …) are numbered on: P1, P2, P3 …
+        filled.forEach(g => {
+            const ids = g.map(p => p.id);
+            if (new Set(ids).size !== ids.length) g.forEach((p, i) => { p.id = `P${i + 1}`; });
+        });
+        let best = filled[0];
+        const names = (pointNames || []).filter(Boolean);
+        if (filled.length > 1 && names.length) {
+            let bestScore = -1;
+            filled.forEach(g => {
+                const score = names.reduce((s, nm) => s + Math.max(0, ...g.map(p => nameOverlap(nm, p.text.split(':')[0]))), 0);
+                if (score > bestScore + 1e-9) { bestScore = score; best = g; }
+            });
+        }
+        return best;
     }
     const bulletRe = /^\s*(?:[-*•·]|\d+[.)]|\(?[ivx]+\)|\(?[a-h]\))\s+(.+)$/i;
     let n = 0;
@@ -411,7 +457,7 @@ export function getModelPoints(schemeText, qNum) {
  * Never returns raw scheme text with marks checks / rule notes.
  */
 export function cleanModelPoints(schemeText, qNum, points = []) {
-    const model = getModelPoints(schemeText, qNum);
+    const model = getModelPoints(schemeText, qNum, points.map(p => p.name));
     const byId = new Map(model.map(m => [m.id, m.text]));
     if (points.length) {
         return points

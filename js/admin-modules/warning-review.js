@@ -17,7 +17,7 @@
 // Firestore write is passed in by session-manager.js.
 // ============================================
 
-import { parseR14, validateReportDetailed, getModelPoints, normQ, fmtMarks, esc } from '../report-card/report-builder.js?v=5';
+import { parseR14, validateReportDetailed, getModelPoints, normQ, fmtMarks, esc } from '../report-card/report-builder.js?v=6';
 
 const STATUS_MARKS = { full: 1, half: 0.5, missing: 0 };
 const STATUS_LABEL = { full: 'Full', half: 'Half', missing: 'Missing' };
@@ -185,10 +185,10 @@ function preview() {
     return { next, ...warningsFor(next, ui.session) };
 }
 
-function schemePointText(qNum, pid) {
+function schemePointText(qNum, pid, pointNames = []) {
     const scheme = (ui.session && ui.session.markingScheme) || '';
     if (!scheme) return '';
-    const m = getModelPoints(scheme, qNum).find(x => x.id === pid);
+    const m = getModelPoints(scheme, qNum, pointNames).find(x => x.id === pid);
     return m ? m.text : '';
 }
 
@@ -212,7 +212,7 @@ function questionCard(q, idx, warnMsgs, nextQ, extrasForQ, resolved = false) {
                 const changed = st !== pointStatusOf(p);
                 return `<tr class="${changed ? 'wr-changed' : ''}">
                     <td><b>${esc(id)}</b></td>
-                    <td>${esc(p.name || schemePointText(qNum, id) || '—')}</td>
+                    <td>${esc(p.name || schemePointText(qNum, id, pts.map(x => x && x.name)) || '—')}</td>
                     <td class="wr-quote">${p.quote ? `"${esc(p.quote)}"` : '<span class="wr-muted">—</span>'}${p.reason ? `<div class="wr-muted">${esc(p.reason)}</div>` : ''}</td>
                     <td><select class="wr-status" data-idx="${idx}" data-pid="${esc(id)}">
                         ${['full', 'half', 'missing'].map(k => `<option value="${k}" ${st === k ? 'selected' : ''}>${k === 'full' ? '✓ Full' : k === 'half' ? '½ Half' : '✗ Missing'}</option>`).join('')}
