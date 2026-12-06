@@ -147,7 +147,7 @@ export async function extractWithAiVision(file, extractType, metadata = {}, onPr
 
     if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || errData.details || `AI OCR failed with status ${response.status}`);
+        throw new Error([errData.error, errData.details].filter(Boolean).join(': ') || `AI OCR failed with status ${response.status}`);
     }
 
     const data = await response.json();

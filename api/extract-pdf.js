@@ -7,6 +7,8 @@ import {
     verifyAuth,
     sendError
 } from './_security.js';
+import { getVertexAccessToken } from './vertex-auth.js';
+import { vertexHostForLocation } from './_model-json.js';
 
 const GATE_SECRET = process.env.GATE_SECRET || 'nt_gate_hmac_secret_2026_super_secure';
 
@@ -215,30 +217,58 @@ RULES:
         }
     };
 
-    // Primary model for Vision PDF Document understanding
-    const MODEL_NAME = process.env.DEFAULT_GEMINI_MODEL || process.env.GEMINI_MODEL || "gemini-4-argon";
-    if (MODEL_NAME.includes("argon") || MODEL_NAME.includes("gemini-4")) {
-        requestPayload.generationConfig.thinkingConfig = { thinkingLevel: "medium" };
-    }
-    let lastError = null;
+    // Same model choice, region and sign-in as the grader (api/ocr-evaluate.js), which works in production.
+    const PRIMARY_MODEL = process.env.GEMINI_MODEL && process.env.GEMINI_MODEL !== "gemini-3.8-flash" ? process.env.GEMINI_MODEL : "gemini-4-argon";
+    const BACKUP_MODEL = process.env.GEMINI_BACKUP_MODEL || (PRIMARY_MODEL !== "gemini-3.8-flash" ? "gemini-3.8-flash" : "gemini-2.5-flash");
     const projectId = process.env.GCP_PROJECT_ID || "975383880672";
-    const location = process.env.GCP_LOCATION || "us-central1";
+    const location = process.env.GCP_LOCATION || "global";
+    const host = vertexHostForLocation(location);
+    let authToken = null;
+    try { authToken = await getVertexAccessToken(); } catch (_) { }
 
-    for (let attempt = 0; attempt < apiKeys.length; attempt++) {
-        const apiKey = apiKeys[attempt];
-        const isVertex = apiKey.startsWith("AQ.") || Boolean(process.env.VERTEX_API_KEY);
-        const apiUrl = isVertex
-            ? `https://aiplatform.googleapis.com/v1/projects/${projectId}/locations/${location}/publishers/google/models/${MODEL_NAME}:generateContent?key=${apiKey}`
-            : `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
+    // Reading a paper is transcription, not reasoning: keep thinking low so an 11-page paper
+    // finishes inside the 60 s function limit.
+    function configFor(modelName) {
+        const cfg = { temperature: 0.1, mediaResolution: "MEDIA_RESOLUTION_HIGH" };
+        if (modelName.includes("argon") || modelName.includes("gemini-4")) {
+            cfg.thinkingConfig = { thinkingLevel: "low" };
+        } else {
+            cfg.thinkingConfig = { thinkingBudget: 256 };
+        }
+        return cfg;
+    }
+
+    const attempts = [];
+    [PRIMARY_MODEL, BACKUP_MODEL].forEach(m => {
+        if (authToken) attempts.push({ model: m, apiKey: null });
+        apiKeys.forEach(k => attempts.push({ model: m, apiKey: k }));
+    });
+    const startedAt = Date.now();
+    let lastError = null;
+
+    for (let attempt = 0; attempt < attempts.length; attempt++) {
+        const { model: MODEL_NAME, apiKey } = attempts[attempt];
+        const remainingMs = 57000 - (Date.now() - startedAt);
+        if (remainingMs < 8000) break;
+        requestPayload.generationConfig = configFor(MODEL_NAME);
+        const isVertex = !apiKey || apiKey.startsWith("AQ.") || Boolean(process.env.VERTEX_API_KEY);
+        const vertexUrl = `https://${host}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${MODEL_NAME}:generateContent`;
+        const apiUrl = !apiKey
+            ? vertexUrl
+            : isVertex
+                ? `${vertexUrl}?key=${apiKey}`
+                : `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
+        const fetchHeaders = { "Content-Type": "application/json" };
+        if (!apiKey) fetchHeaders["Authorization"] = `Bearer ${authToken}`;
 
         try {
-            console.log(`📡 [Extract-PDF] Calling ${MODEL_NAME} (${isVertex ? 'Vertex AI' : 'Gemini'}) with key ${attempt + 1}/${apiKeys.length}...`);
+            console.log(`📡 [Extract-PDF] Calling ${MODEL_NAME} (${isVertex ? 'Vertex AI' : 'Gemini'}) attempt ${attempt + 1}/${attempts.length}...`);
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 65000);
+            const timeoutId = setTimeout(() => controller.abort(), remainingMs);
 
             const response = await fetch(apiUrl, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: fetchHeaders,
                 body: JSON.stringify(requestPayload),
                 signal: controller.signal
             });
@@ -247,16 +277,19 @@ RULES:
             if (!response.ok) {
                 const errText = await response.text();
                 const sanitizedErr = errText.replace(/key=[^&\s]+/gi, 'key=REDACTED');
-                console.warn(`⚠️ [Extract-PDF] Key ${attempt + 1} failed (${response.status}):`, sanitizedErr.substring(0, 150));
-                lastError = new Error(`Gemini API error (${response.status}): ${sanitizedErr}`);
+                console.warn(`⚠️ [Extract-PDF] ${MODEL_NAME} attempt ${attempt + 1} failed (${response.status}):`, sanitizedErr.substring(0, 150));
+                lastError = new Error(`${MODEL_NAME} error (${response.status}): ${sanitizedErr.substring(0, 300)}`);
                 continue;
             }
 
             const data = await response.json();
-            const extractedText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+            const extractedText = (data?.candidates?.[0]?.content?.parts || [])
+                .filter(p => p && typeof p.text === "string" && !p.thought)
+                .map(p => p.text)
+                .join("");
 
             if (!extractedText || extractedText.trim().length === 0) {
-                throw new Error("Gemini returned empty text candidate for the provided PDF.");
+                throw new Error(`${MODEL_NAME} returned no text (finishReason: ${data?.candidates?.[0]?.finishReason || "none"}).`);
             }
 
             // Programmatic Quality Analysis of Extracted Content
@@ -287,9 +320,9 @@ RULES:
             });
 
         } catch (err) {
-            const sanitizedCatch = err.message ? err.message.replace(/key=[^&\s]+/gi, 'key=REDACTED') : 'Unknown error';
+            const sanitizedCatch = err.name === 'AbortError' ? `${MODEL_NAME} took too long and was stopped` : err.message ? err.message.replace(/key=[^&\s]+/gi, 'key=REDACTED') : 'Unknown error';
             console.error(`❌ [Extract-PDF] Attempt ${attempt + 1} threw error:`, sanitizedCatch);
-            lastError = new Error(sanitizedCatch);
+            lastError = new Error(`${MODEL_NAME}: ${sanitizedCatch}`);
         }
     }
 
@@ -298,6 +331,6 @@ RULES:
         .replace(/AQ\.[a-zA-Z0-9_\-]+/gi, '[REDACTED_API_KEY]')
         .replace(/AIza[a-zA-Z0-9_\-]+/gi, '[REDACTED_API_KEY]');
 
-    return sendError(res, 500, "Failed to extract PDF after attempting all available API keys", safeDetails);
+    return sendError(res, 500, "AI Vision could not read the PDF", safeDetails);
 }
 
