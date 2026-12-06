@@ -590,6 +590,7 @@ async function submitGoogleBatchJob() {
                 sessionId: selectedBundleSession.id,
                 examName: selectedBundleSession.name,
                 subject: selectedBundleSession.subject,
+                class: selectedBundleSession.class || '',
                 questions: selectedBundleSession.questions,
                 markingScheme: selectedBundleSession.markingScheme,
                 maxMarks: Number(selectedBundleSession.maxMarks) || 40,
@@ -841,6 +842,17 @@ async function submitGoogleBatchJob() {
                     maxMarks: job.maxMarks || meta.maxMarks || 30,
                     targetGroup: job.targetGroup || meta.targetGroup || 'Both',
                     studentsMetadata: (job.studentsMetadata && job.studentsMetadata.length) ? job.studentsMetadata : (meta.studentsMetadata || [])
+                };
+            }).map(job => {
+                // Name, class, subject and maximum marks always come from the job's own test session
+                const sess = job.sessionId && Array.isArray(bundleSessionsList) ? bundleSessionsList.find(s => s.id === job.sessionId) : null;
+                if (!sess) return job;
+                return {
+                    ...job,
+                    sessionName: sess.name || job.sessionName,
+                    class: sess.class || job.class,
+                    subject: sess.subject || job.subject,
+                    maxMarks: Number(sess.maxMarks) || job.maxMarks
                 };
             });
 
@@ -1233,32 +1245,25 @@ async function submitGoogleBatchJob() {
                     } catch (_) {}
                 }
 
-                // If STILL missing, fallback to current session dropdown selection
-                if (!batchJobData.sessionId && selectedBundleSession) {
-                    console.log("⚠️ Fallback: using currently selected bundle session:", selectedBundleSession.name);
-                    batchJobData.sessionId = selectedBundleSession.id;
-                    batchJobData.sessionName = selectedBundleSession.name;
-                    batchJobData.subject = selectedBundleSession.subject;
-                    batchJobData.class = selectedBundleSession.class;
-                    batchJobData.maxMarks = Number(selectedBundleSession.maxMarks) || 30;
-                }
-
-                // Or fallback to dropdown selection on page
+                // Never guess the test from whatever is selected on the page: that saved maths
+                // results into an Economics test. Only ask, naming the test, and refuse a subject mismatch.
                 if (!batchJobData.sessionId) {
-                    const bundleSelectVal = document.getElementById('bundleSessionSelect')?.value;
-                    const resultSelectVal = document.getElementById('resultSessionSelect')?.value;
-                    const fallbackId = bundleSelectVal || resultSelectVal;
-                    if (fallbackId && Array.isArray(bundleSessionsList)) {
-                        const matchedSession = bundleSessionsList.find(s => s.id === fallbackId);
-                        if (matchedSession) {
-                            console.log("⚠️ Fallback: matched session from dropdown list:", matchedSession.name);
-                            batchJobData.sessionId = matchedSession.id;
-                            batchJobData.sessionName = matchedSession.name;
-                            batchJobData.subject = matchedSession.subject;
-                            batchJobData.class = matchedSession.class;
-                            batchJobData.maxMarks = Number(matchedSession.maxMarks) || 30;
-                        }
+                    const chosen = selectedBundleSession;
+                    const jobSubject = (batchJobData.subject || '').trim().toLowerCase();
+                    const chosenSubject = (chosen?.subject || '').trim().toLowerCase();
+                    if (!chosen) {
+                        throw new Error("This batch job does not record which test it belongs to. Select the correct test in the Bundle Evaluation dropdown, then click Check Status & Sync again.");
                     }
+                    if (jobSubject && jobSubject !== 'general' && chosenSubject && jobSubject !== chosenSubject) {
+                        throw new Error(`This batch job is ${batchJobData.subject}, but the selected test "${chosen.name}" is ${chosen.subject}. Select the correct ${batchJobData.subject} test in the Bundle Evaluation dropdown, then sync again.`);
+                    }
+                    const ok = window.confirm(`This batch job does not record which test it belongs to.\n\nSave its results into "${chosen.name}" (${chosen.class || 'class not set'} - ${chosen.subject || 'subject not set'})?\n\nClick Cancel if this is not the test these papers were written for.`);
+                    if (!ok) {
+                        showToast("Sync cancelled. Nothing was saved.", "info");
+                        await loadBatchJobs(false);
+                        return;
+                    }
+                    batchJobData.sessionId = chosen.id;
                 }
 
                 // Class & subject ALWAYS come from the test session itself (never a hard-coded fallback)
@@ -1271,8 +1276,10 @@ async function submitGoogleBatchJob() {
                         } catch (_) {}
                     }
                     if (sessDoc) {
+                        if (sessDoc.name) batchJobData.sessionName = sessDoc.name;
                         if (sessDoc.class) batchJobData.class = sessDoc.class;
                         if (sessDoc.subject) batchJobData.subject = sessDoc.subject;
+                        if (Number(sessDoc.maxMarks)) batchJobData.maxMarks = Number(sessDoc.maxMarks);
                         if (sessDoc.targetGroup && !batchJobData.targetGroup) batchJobData.targetGroup = sessDoc.targetGroup;
                     }
                 }
@@ -1322,6 +1329,23 @@ async function submitGoogleBatchJob() {
                     const snap = await getDocs(qBatch);
                     snap.forEach(d => existingBatchDocs.push({ id: d.id, ...d.data() }));
                 } catch (_) {}
+
+                // Results from this batch that an earlier sync saved under a different test are
+                // misfiled (a batch is always one paper). Remove them so they are saved again here.
+                let movedCount = 0;
+                for (let k = existingBatchDocs.length - 1; k >= 0; k--) {
+                    const d = existingBatchDocs[k];
+                    if (batchJobData.sessionId && d.sessionId && d.sessionId !== batchJobData.sessionId) {
+                        try {
+                            await deleteDoc(doc(db, 'testResults', d.id));
+                            console.warn(`🧹 Removed ${d.studentName}'s result from "${d.sessionName}" (wrong test); saving it under "${batchJobData.sessionName}".`);
+                            existingBatchDocs.splice(k, 1);
+                            movedCount++;
+                        } catch (delErr) {
+                            throw new Error(`Could not remove ${d.studentName}'s misfiled result from "${d.sessionName}": ${delErr.message}`);
+                        }
+                    }
+                }
 
                 for (let i = 0; i < parsedResults.length; i++) {
                     const item = parsedResults[i];
@@ -1410,7 +1434,7 @@ async function submitGoogleBatchJob() {
                 }
 
                 await loadBatchJobs(false);
-                showToast(`🎉 Success! ${syncedCount} student papers successfully synced into testResults!`, "success");
+                showToast(`🎉 Success! ${syncedCount} student papers synced into "${batchJobData.sessionName || 'the test'}"${movedCount ? ` (${movedCount} moved from the wrong test)` : ''}.`, "success");
                 console.log(`%c🎉 BATCH SYNC COMPLETE: ${syncedCount} records written to testResults.`, "color: #10b981; font-weight: bold; font-size: 14px;");
             }
         } catch (err) {
