@@ -109,10 +109,96 @@ export async function extractDigitalTextFromPdf(file, onProgress) {
     };
 }
 
+const PAGES_PER_GROUP = 3;
+
+/** Render every page of a PDF to a JPEG (base64, no prefix) with PDF.js. */
+async function renderPdfPagesToJpeg(file, onProgress) {
+    initPdfJs();
+    if (!window.pdfjsLib) return null;
+    const pdf = await window.pdfjsLib.getDocument({ data: await fileToArrayBuffer(file) }).promise;
+    const images = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+        if (onProgress) onProgress({ stage: 'ai-ocr', progress: 10 + Math.round((n / pdf.numPages) * 20), message: `Preparing page ${n} of ${pdf.numPages} for AI Vision...` });
+        const page = await pdf.getPage(n);
+        const viewport = page.getViewport({ scale: 1.75 });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        images.push(canvas.toDataURL('image/jpeg', 0.85).split('base64,')[1]);
+        canvas.width = canvas.height = 0;
+    }
+    return images;
+}
+
+async function callExtractApi(payload) {
+    const authHeaders = await getNerdAuthHeaders();
+    const response = await fetch(apiUrl('/api/extract-pdf'), {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error([errData.error, errData.details].filter(Boolean).join(': ') || `AI OCR failed with status ${response.status}`);
+    }
+    return response.json();
+}
+
 /**
  * Engine 2: Backend Gemini Multimodal Vision Document OCR
+ * Papers longer than one page group are sent as page images in groups of
+ * PAGES_PER_GROUP, all at once, so each request finishes inside the 60 s server limit.
  */
 export async function extractWithAiVision(file, extractType, metadata = {}, onProgress) {
+    let pageImages = null;
+    try {
+        pageImages = await renderPdfPagesToJpeg(file, onProgress);
+    } catch (err) {
+        console.warn('Page rendering failed, sending the whole PDF instead:', err.message);
+    }
+
+    if (pageImages && pageImages.length > PAGES_PER_GROUP) {
+        const groups = [];
+        for (let i = 0; i < pageImages.length; i += PAGES_PER_GROUP) {
+            groups.push({ from: i + 1, to: Math.min(i + PAGES_PER_GROUP, pageImages.length), images: pageImages.slice(i, i + PAGES_PER_GROUP) });
+        }
+        let done = 0;
+        if (onProgress) onProgress({ stage: 'ai-ocr', progress: 40, message: `AI Vision is reading ${pageImages.length} pages in ${groups.length} groups...` });
+        const results = await Promise.all(groups.map(g => callExtractApi({
+            pageImages: g.images,
+            pageRange: { from: g.from, to: g.to, total: pageImages.length },
+            extractType: extractType || 'questions',
+            examName: metadata.examName || '',
+            examSet: metadata.examSet || '',
+            subject: metadata.subject || ''
+        }).catch(err => { throw new Error(`Pages ${g.from}-${g.to}: ${err.message}`); })
+          .then(r => {
+              done++;
+              if (onProgress) onProgress({ stage: 'ai-ocr', progress: 40 + Math.round((done / groups.length) * 55), message: `AI Vision finished ${done} of ${groups.length} page groups...` });
+              return r;
+          })));
+        const text = results.map(r => (r.extractedText || '').trim()).filter(Boolean).join('\n\n');
+        const analysis = analyzeExtractedText(text, extractType, pageImages.length);
+        return {
+            success: true,
+            extractedText: text,
+            questionCount: analysis.questionCount,
+            characterCount: text.length,
+            detectedSections: analysis.sections,
+            quality: analysis.quality,
+            engine: 'gemini-vision-ocr',
+            modelUsed: results[0]?.modelUsed
+        };
+    }
+
+    return await extractWholePdfWithAiVision(file, extractType, metadata, onProgress);
+}
+
+async function extractWholePdfWithAiVision(file, extractType, metadata = {}, onProgress) {
     if (onProgress) {
         onProgress({
             stage: 'ai-ocr',

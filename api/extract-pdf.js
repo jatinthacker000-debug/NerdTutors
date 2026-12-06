@@ -119,21 +119,34 @@ export default async function handler(req, res) {
 
     const {
         pdfBase64,
+        pageImages,      // optional: JPEG page images (base64) for one group of pages
+        pageRange,       // optional: { from, to, total } for that group
         extractType = 'questions', // 'questions' or 'markingScheme'
         examName = '',
         examSet = '',
         subject = ''
     } = body;
 
-    if (!pdfBase64) {
-        return res.status(400).json({ error: "Missing pdfBase64 data in payload." });
+    const stripPrefix = (b64) => (String(b64 || '').includes('base64,') ? String(b64).split('base64,')[1] : String(b64 || ''));
+    const usingPageImages = Array.isArray(pageImages) && pageImages.length > 0;
+    if (!pdfBase64 && !usingPageImages) {
+        return res.status(400).json({ error: "Missing pdfBase64 or pageImages in payload." });
+    }
+    if (usingPageImages && pageImages.length > 6) {
+        return res.status(400).json({ error: "Send at most 6 page images per request." });
     }
 
     // Clean base64 string if it contains data URI prefix
-    let cleanBase64 = pdfBase64;
-    if (cleanBase64.includes('base64,')) {
-        cleanBase64 = cleanBase64.split('base64,')[1];
-    }
+    const cleanBase64 = usingPageImages ? pageImages.map(stripPrefix).join('') : stripPrefix(pdfBase64);
+    const fileParts = usingPageImages
+        ? pageImages.map(img => ({ inlineData: { mimeType: "image/jpeg", data: stripPrefix(img) } }))
+        : [{ inlineData: { mimeType: "application/pdf", data: cleanBase64 } }];
+    const from = Number(pageRange?.from) || 1;
+    const to = Number(pageRange?.to) || from;
+    const total = Number(pageRange?.total) || to;
+    const partNote = usingPageImages
+        ? `\n\nPAGE GROUP: The attached images are pages ${from} to ${to} of a ${total}-page document, in order. Transcribe ONLY these pages; other pages are transcribed separately and the results are joined. If the first lines on page ${from} continue a question from an earlier page, write them first, without a question number. If the last question continues on a later page, stop where page ${to} ends. Do not add any note that the text is partial.`
+        : '';
 
     console.log(`📑 [Extract-PDF API] Processing PDF extraction: type=${extractType}, set=${examSet || 'standard'}, length=${cleanBase64.length} bytes`);
 
@@ -197,14 +210,9 @@ RULES:
             {
                 role: "user",
                 parts: [
+                    ...fileParts,
                     {
-                        inlineData: {
-                            mimeType: "application/pdf",
-                            data: cleanBase64
-                        }
-                    },
-                    {
-                        text: `${systemInstruction}\n\nExam Information:\nExam Name: ${examName || 'Unspecified'}\nExam Set: ${examSet || 'Standard'}\nSubject: ${subject || 'General'}\n\nPlease extract and structure the complete content from the attached PDF document now.`
+                        text: `${systemInstruction}\n\nExam Information:\nExam Name: ${examName || 'Unspecified'}\nExam Set: ${examSet || 'Standard'}\nSubject: ${subject || 'General'}${partNote}\n\nPlease extract and structure the content of the attached ${usingPageImages ? 'pages' : 'PDF document'} now.`
                     }
                 ]
             }
@@ -228,9 +236,8 @@ RULES:
     try { authToken = await getVertexAccessToken(); } catch (_) { }
 
     // Reading a paper is transcription, not reasoning: keep thinking low.
-    // A full 11-page paper takes longer than 60 s, so this function has its own
-    // 300 s limit in vercel.json; stay a little under it.
-    const TIME_BUDGET_MS = Number(process.env.EXTRACT_TIME_BUDGET_MS || 285000);
+    // The function limit is 60 s; long papers are sent in page groups by the browser.
+    const TIME_BUDGET_MS = Number(process.env.EXTRACT_TIME_BUDGET_MS || 56000);
     function configFor(modelName) {
         const cfg = { temperature: 0.1, mediaResolution: "MEDIA_RESOLUTION_MEDIUM" };
         if (modelName.includes("argon") || modelName.includes("gemini-4")) {
@@ -255,9 +262,9 @@ RULES:
     for (let attempt = 0; attempt < attempts.length; attempt++) {
         const { model: MODEL_NAME, apiKey } = attempts[attempt];
         const leftMs = TIME_BUDGET_MS - (Date.now() - startedAt);
-        if (leftMs < 15000) break;
-        // Keep 90 s for the backup model when the primary model is being tried.
-        const remainingMs = MODEL_NAME === PRIMARY_MODEL && leftMs > 150000 ? leftMs - 90000 : leftMs;
+        if (leftMs < 10000) break;
+        // Keep 20 s for the backup model when the primary model is being tried.
+        const remainingMs = MODEL_NAME === PRIMARY_MODEL && leftMs > 40000 ? leftMs - 20000 : leftMs;
         requestPayload.generationConfig = configFor(MODEL_NAME);
         const isVertex = !apiKey || apiKey.startsWith("AQ.") || Boolean(process.env.VERTEX_API_KEY);
         const vertexUrl = `https://${host}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${MODEL_NAME}:generateContent`;
