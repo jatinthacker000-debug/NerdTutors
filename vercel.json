@@ -3,6 +3,9 @@
   "functions": {
     "api/*.js": {
       "maxDuration": 60
+    },
+    "api/extract-pdf.js": {
+      "maxDuration": 300
     }
   },
   "headers": [

@@ -227,8 +227,10 @@ RULES:
     let authToken = null;
     try { authToken = await getVertexAccessToken(); } catch (_) { }
 
-    // Reading a paper is transcription, not reasoning: keep thinking low so an 11-page paper
-    // finishes inside the 60 s function limit.
+    // Reading a paper is transcription, not reasoning: keep thinking low.
+    // A full 11-page paper takes longer than 60 s, so this function has its own
+    // 300 s limit in vercel.json; stay a little under it.
+    const TIME_BUDGET_MS = Number(process.env.EXTRACT_TIME_BUDGET_MS || 285000);
     function configFor(modelName) {
         const cfg = { temperature: 0.1, mediaResolution: "MEDIA_RESOLUTION_MEDIUM" };
         if (modelName.includes("argon") || modelName.includes("gemini-4")) {
@@ -252,8 +254,10 @@ RULES:
 
     for (let attempt = 0; attempt < attempts.length; attempt++) {
         const { model: MODEL_NAME, apiKey } = attempts[attempt];
-        const remainingMs = 57000 - (Date.now() - startedAt);
-        if (remainingMs < 8000) break;
+        const leftMs = TIME_BUDGET_MS - (Date.now() - startedAt);
+        if (leftMs < 15000) break;
+        // Keep 90 s for the backup model when the primary model is being tried.
+        const remainingMs = MODEL_NAME === PRIMARY_MODEL && leftMs > 150000 ? leftMs - 90000 : leftMs;
         requestPayload.generationConfig = configFor(MODEL_NAME);
         const isVertex = !apiKey || apiKey.startsWith("AQ.") || Boolean(process.env.VERTEX_API_KEY);
         const vertexUrl = `https://${host}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${MODEL_NAME}:generateContent`;
