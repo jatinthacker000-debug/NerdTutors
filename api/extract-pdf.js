@@ -154,7 +154,10 @@ RULES:
    - Extract the specific mark distribution rubric (e.g., "1 Mark for Definition + 2 Marks for Diagram + 1 Mark for Explanation = 4 Marks Total").
 4. If there are distinct sections (Section A, Section B, etc.), include section headers clearly.
 5. If there are Case Studies or sub-questions (e.g., Q34.1, Q34.2), retain their hierarchical numbering.
-6. Do NOT add unnecessary conversational preamble. Return only the cleanly formatted, structured marking scheme markdown text.`;
+6. Keep the marks written beside each step or group of steps exactly where they are (e.g. "... = 22338 [½ mark]"), so step-wise marking is not lost.
+7. FIGURES AND DIAGRAMS: If the scheme contains a figure, graph or table drawn as a picture, describe it in one line starting "[Figure: ...]" with every label, length, angle and value it shows.
+8. Maths notation: write maths in plain Unicode text (√, ², ³, ×, ÷, π, θ, ∠, △, ≠, ≤, ≥, fractions as a/b). Never use LaTeX or $ signs.
+9. Do NOT add unnecessary conversational preamble. Return only the cleanly formatted, structured marking scheme markdown text.`;
     } else {
         // 'questions' extraction
         systemInstruction = `You are an expert academic board examiner extracting an Examination Question Paper from a PDF document.
@@ -182,7 +185,9 @@ RULES:
    - If tables exist, format them as clean Markdown tables.
 6. Marks Allocation: Always extract the marks weight for each question (e.g., [1 Mark], [3 Marks], [5 Marks], [6 Marks]).
 7. Do NOT omit any question. Extract all questions from the first to the last page.
-8. Do NOT add conversational pleasantries. Return only the complete, structured question paper text.`;
+8. FIGURES, DIAGRAMS AND GRAPHS (CRITICAL): The paper is read later as text only, so every figure must be turned into words. Directly below the question that uses a figure, add one line starting "[Figure: ...]" that states everything printed in it: the shape and its vertex labels, every length, angle and other value with its unit, which points lie on which lines or circles, right-angle marks, tangents, parallel marks, axes, scales and plotted points. Example: "[Figure: Right triangle ABC, right angle at C; AB = 25 cm, AC = 24 cm, BC = 7 cm; a circle with centre O touches AB at F, AC at E and BC at D; radius r.]" Never write "see figure" without the description.
+9. Maths notation: write maths in plain Unicode text (√, ², ³, ×, ÷, π, θ, ∠, △, ≠, ≤, ≥, fractions as a/b). Never use LaTeX or $ signs.
+10. Do NOT add conversational pleasantries. Return only the complete, structured question paper text.`;
     }
 
     const requestPayload = {

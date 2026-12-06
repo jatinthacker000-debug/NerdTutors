@@ -2333,7 +2333,7 @@ export function setupPdfExtractionHub() {
         showToast(`${isQuestions ? 'Question Paper' : 'Marking Scheme'} PDF removed.`, 'info');
     }
 
-    async function handlePdfExtraction(file, type, forceAi = false) {
+    async function handlePdfExtraction(file, type, forceAi = false, explicitFast = false) {
         const isQuestions = type === 'questions';
         const targetArea = document.getElementById(isQuestions ? 'sessionQuestions' : 'sessionMarkingScheme');
         const statusWrap = document.getElementById(isQuestions ? 'questionPdfStatus' : 'schemePdfStatus');
@@ -2354,6 +2354,13 @@ export function setupPdfExtractionHub() {
         const customSetInput = document.getElementById('sessionCustomSet');
         const examSet = setSelect?.value === 'custom' ? (customSetInput?.value || 'Custom') : (setSelect?.value || 'Standard');
         const subject = document.getElementById('sessionSubject')?.value || '';
+
+        // Maths papers carry figures (triangles, circles, graphs) that the fast text reader
+        // cannot see, so they always go through AI Vision, which describes each figure in words.
+        // The "Fast Text" button (explicitFast) still forces the quick reader.
+        if (!forceAi && !explicitFast && /math/i.test(subject)) {
+            forceAi = true;
+        }
 
         try {
             const result = await smartExtractPdf(file, type, { examName, examSet, subject }, (progress) => {
@@ -2464,7 +2471,7 @@ export function setupPdfExtractionHub() {
     document.getElementById('btnExtractQuestionsFast')?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (currentQuestionFile) {
-            handlePdfExtraction(currentQuestionFile, 'questions', false);
+            handlePdfExtraction(currentQuestionFile, 'questions', false, true);
         } else {
             questionInput?.click();
         }
@@ -2551,7 +2558,7 @@ export function setupPdfExtractionHub() {
     document.getElementById('btnExtractSchemeFast')?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (currentSchemeFile) {
-            handlePdfExtraction(currentSchemeFile, 'markingScheme', false);
+            handlePdfExtraction(currentSchemeFile, 'markingScheme', false, true);
         } else {
             schemeInput?.click();
         }
