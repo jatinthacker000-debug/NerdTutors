@@ -195,6 +195,7 @@ RULES:
     const requestPayload = {
         contents: [
             {
+                role: "user",
                 parts: [
                     {
                         inlineData: {
