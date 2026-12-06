@@ -352,7 +352,7 @@ export default async function handler(req, res) {
                 const shortId = gb.name.split('/').pop();
                 let existing = updatedJobs.find(j => j.batchId === gb.name || j.id === shortId);
                 let manifest = null;
-                if (!existing || !existing.studentsMetadata || existing.studentsMetadata.length === 0) {
+                if (!existing || !existing.sessionId || !existing.studentsMetadata || existing.studentsMetadata.length === 0) {
                     manifest = await readGcsManifest(shortId);
                 }
 
@@ -371,19 +371,27 @@ export default async function handler(req, res) {
                     updatedJobs.push({
                         id: shortId,
                         batchId: gb.name,
+                        // The test session this job was graded against. Without it a sync
+                        // cannot know where to save results, so always carry it over.
+                        sessionId: manifest?.sessionId || null,
                         sessionName: manifest?.sessionName || disp || 'Vertex AI Batch Job',
                         subject: inferredSubject,
-                        class: manifest?.class || 'Class 12th',
+                        class: manifest?.class || '',
+                        maxMarks: Number(manifest?.maxMarks) || undefined,
                         studentCount: manifest?.studentCount || 1,
                         studentsMetadata: manifest?.studentsMetadata || [],
                         status: gb.state || 'JOB_STATE_PENDING',
                         createdAt: gb.createTime || new Date().toISOString()
                     });
-                } else if (manifest && (!existing.studentsMetadata || existing.studentsMetadata.length === 0)) {
-                    existing.studentsMetadata = manifest.studentsMetadata || [];
-                    if (manifest.subject) existing.subject = manifest.subject;
-                    if (manifest.sessionName) existing.sessionName = manifest.sessionName;
-                    if (manifest.studentCount) existing.studentCount = manifest.studentCount;
+                } else if (manifest) {
+                    if (!existing.sessionId && manifest.sessionId) existing.sessionId = manifest.sessionId;
+                    if (!existing.maxMarks && manifest.maxMarks) existing.maxMarks = Number(manifest.maxMarks);
+                    if (!existing.studentsMetadata || existing.studentsMetadata.length === 0) {
+                        existing.studentsMetadata = manifest.studentsMetadata || [];
+                        if (manifest.subject) existing.subject = manifest.subject;
+                        if (manifest.sessionName) existing.sessionName = manifest.sessionName;
+                        if (manifest.studentCount) existing.studentCount = manifest.studentCount;
+                    }
                 }
             }
 
@@ -839,7 +847,7 @@ ${promptBase}`;
             sessionId: sessionId || null,
             sessionName: examName || 'Exam Assessment',
             subject: subject || 'General',
-            class: body.class || 'Class 12th',
+            class: body.class || '',
             studentCount: students.length,
             studentsMetadata: students.map((s, idx) => ({ 
                 studentName: s.studentName || `Student ${idx + 1}`, 
