@@ -229,7 +229,7 @@ RULES:
     // Reading a paper is transcription, not reasoning: keep thinking low so an 11-page paper
     // finishes inside the 60 s function limit.
     function configFor(modelName) {
-        const cfg = { temperature: 0.1, mediaResolution: "MEDIA_RESOLUTION_HIGH" };
+        const cfg = { temperature: 0.1, mediaResolution: "MEDIA_RESOLUTION_MEDIUM" };
         if (modelName.includes("argon") || modelName.includes("gemini-4")) {
             cfg.thinkingConfig = { thinkingLevel: "low" };
         } else {
@@ -240,11 +240,14 @@ RULES:
 
     const attempts = [];
     [PRIMARY_MODEL, BACKUP_MODEL].forEach(m => {
+        // Like the grader: with a service-account token, use only the token (the API keys
+        // can be blocked for Vertex); without one, fall back to the API keys.
         if (authToken) attempts.push({ model: m, apiKey: null });
-        apiKeys.forEach(k => attempts.push({ model: m, apiKey: k }));
+        else apiKeys.forEach(k => attempts.push({ model: m, apiKey: k }));
     });
     const startedAt = Date.now();
     let lastError = null;
+    const attemptErrors = [];
 
     for (let attempt = 0; attempt < attempts.length; attempt++) {
         const { model: MODEL_NAME, apiKey } = attempts[attempt];
@@ -278,7 +281,10 @@ RULES:
                 const errText = await response.text();
                 const sanitizedErr = errText.replace(/key=[^&\s]+/gi, 'key=REDACTED');
                 console.warn(`⚠️ [Extract-PDF] ${MODEL_NAME} attempt ${attempt + 1} failed (${response.status}):`, sanitizedErr.substring(0, 150));
-                lastError = new Error(`${MODEL_NAME} error (${response.status}): ${sanitizedErr.substring(0, 300)}`);
+                let shortMsg = sanitizedErr;
+                try { shortMsg = JSON.parse(sanitizedErr)?.error?.message || sanitizedErr; } catch (_) { }
+                lastError = new Error(`${MODEL_NAME} ${authToken && !apiKey ? '(token)' : '(API key)'} error ${response.status}: ${String(shortMsg).substring(0, 200)}`);
+                attemptErrors.push(lastError.message);
                 continue;
             }
 
@@ -322,11 +328,12 @@ RULES:
         } catch (err) {
             const sanitizedCatch = err.name === 'AbortError' ? `${MODEL_NAME} took too long and was stopped` : err.message ? err.message.replace(/key=[^&\s]+/gi, 'key=REDACTED') : 'Unknown error';
             console.error(`❌ [Extract-PDF] Attempt ${attempt + 1} threw error:`, sanitizedCatch);
-            lastError = new Error(`${MODEL_NAME}: ${sanitizedCatch}`);
+            lastError = new Error(`${MODEL_NAME} ${!apiKey ? '(token)' : '(API key)'}: ${sanitizedCatch}`);
+            attemptErrors.push(lastError.message);
         }
     }
 
-    const safeDetails = (lastError?.message || "Unknown error")
+    const safeDetails = (attemptErrors.length ? attemptErrors.join(" | ") : (lastError?.message || (authToken ? "Ran out of time before the AI answered" : "No Vertex service-account token and no API key could be used")))
         .replace(/key=[a-zA-Z0-9_\-\.]+/gi, 'key=[REDACTED]')
         .replace(/AQ\.[a-zA-Z0-9_\-]+/gi, '[REDACTED_API_KEY]')
         .replace(/AIza[a-zA-Z0-9_\-]+/gi, '[REDACTED_API_KEY]');
