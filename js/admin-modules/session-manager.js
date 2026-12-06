@@ -55,8 +55,8 @@ import {
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
 import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-extractor.js';
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
-import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument } from '../report-card/report-builder.js?v=6';
-import { openWarningReview, warningCount } from './warning-review.js?v=2';
+import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument } from '../report-card/report-builder.js?v=7';
+import { openWarningReview, warningCount } from './warning-review.js?v=3';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -80,7 +80,7 @@ export async function createTestSession() {
     const sessionOtherInstructions = document.getElementById('sessionOtherInstructions')?.value || "";
 
     try {
-        await addDoc(collection(db, 'testSessions'), {
+        const newSessionRef = await addDoc(collection(db, 'testSessions'), {
             class: sessionClass,
             subject: sessionSubject,
             targetGroup: sessionBatch,
@@ -97,6 +97,7 @@ export async function createTestSession() {
         });
 
         showToast(`Test Session (${examSet}) published successfully!`, 'success');
+        ensureChapterTags({ id: newSessionRef.id, class: sessionClass, subject: sessionSubject, questions: sessionQuestions, markingScheme: sessionMarkingScheme }, { quiet: true });
         document.getElementById('createSessionForm').reset();
         if (sessionCustomSet) sessionCustomSet.style.display = 'none';
         
@@ -118,6 +119,70 @@ export async function createTestSession() {
 
 let allTestSessions = [];
 let orphanedResultsList = [];
+
+// ---------- chapter tags ----------
+// Every question is tagged with its NCERT chapter (and topic) once per test, by the same AI topic
+// analysis the analysis page uses, and saved on the test. Report cards group marks by these tags.
+const chapterTagRuns = new Map(); // sessionId -> Promise
+
+function hasChapterTags(session) {
+    return Boolean(session && session.topicMap && typeof session.topicMap === 'object' && Object.keys(session.topicMap).length);
+}
+
+export function ensureChapterTags(session, { quiet = false } = {}) {
+    if (!session || !session.id || hasChapterTags(session)) return Promise.resolve(session);
+    if (!session.questions && !session.markingScheme) return Promise.resolve(session);
+    if (chapterTagRuns.has(session.id)) return chapterTagRuns.get(session.id);
+    const run = (async () => {
+        try {
+            if (!quiet) showToast('📚 Tagging every question with its chapter (one time for this test)...', 'info');
+            const authHeaders = await getNerdAuthHeaders();
+            const resp = await fetch(apiUrl('/api/analyze-topics'), {
+                method: 'POST',
+                headers: authHeaders,
+                body: JSON.stringify({
+                    sessionId: session.id,
+                    questions: session.questions || '',
+                    markingScheme: session.markingScheme || '',
+                    subject: session.subject || 'General',
+                    classLevel: session.class || ''
+                })
+            });
+            const data = await resp.json().catch(() => ({}));
+            const analysis = data && data.analysis;
+            if (!resp.ok || !analysis || !analysis.topicMap || !Object.keys(analysis.topicMap).length) {
+                throw new Error(data.error || `topic analysis returned status ${resp.status}`);
+            }
+            const update = {
+                topicMap: analysis.topicMap,
+                chaptersCovered: analysis.chaptersCovered || [],
+                curriculumSummary: analysis.curriculumSummary || ''
+            };
+            await updateDoc(doc(db, 'testSessions', session.id), update);
+            // Update every in-memory copy, so reports built now use the tags
+            [session, ...(allTestSessions || []), ...(window.currentSessions || [])]
+                .filter(s => s && s.id === session.id)
+                .forEach(s => Object.assign(s, update));
+            if (!quiet) showToast('✅ Questions tagged with chapters.', 'success');
+        } catch (err) {
+            console.warn('Chapter tagging failed:', err.message);
+            if (!quiet) showToast(`Could not tag chapters (${err.message}). Report cards will group marks without chapters.`, 'warning');
+        } finally {
+            chapterTagRuns.delete(session.id);
+        }
+        return session;
+    })();
+    chapterTagRuns.set(session.id, run);
+    return run;
+}
+
+/** Lets a report wait (at most 90 s) for chapter tagging that is still running. */
+async function waitForChapterTags() {
+    const runs = Array.from(chapterTagRuns.values());
+    if (!runs.length) return;
+    showToast('⏳ Finishing chapter tags before building the report...', 'info');
+    await Promise.race([Promise.allSettled(runs), new Promise(r => setTimeout(r, 90000))]);
+}
 
 export async function loadTestSessionsForDropdown() {
     const selectEl = document.getElementById('resultSessionSelect');
@@ -313,6 +378,9 @@ export async function loadResultsForSession(sessionId) {
 
         // Sort by date desc
         results.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+        // Tests created before chapter tagging existed are tagged now, once
+        if (!isOrphaned) loadSessionById(sessionId).then(sess => ensureChapterTags(sess)).catch(() => {});
 
         let html = '';
         if (isOrphaned) {
@@ -999,6 +1067,7 @@ window.printReportCard = async function(resultId) {
     }
 
     try {
+        await waitForChapterTags();
         // Fallback fetch from Firestore if result was not found in cache
         if (!res) {
             const snap = await getDoc(doc(db, 'testResults', resultId));
@@ -1149,6 +1218,7 @@ export async function downloadAllReportsForCurrentSession() {
     }
 
     bulkPdfDownloadRunning = true;
+    await waitForChapterTags();
     const dlBtn = document.getElementById('btnDownloadAllReports');
     const originalText = dlBtn ? dlBtn.innerHTML : '';
     if (dlBtn) dlBtn.disabled = true;
@@ -1217,6 +1287,7 @@ export async function printAllReportsForCurrentSession() {
         showToast("No student results loaded to download. Please select a session with evaluations.", "warning");
         return;
     }
+    await waitForChapterTags();
 
     const sessionId = window.currentSelectedSessionId || results[0]?.sessionId;
     let session = allTestSessions.find(s => s.id === sessionId);
@@ -1295,6 +1366,7 @@ export async function downloadZipReportsForCurrentSession() {
         showToast("ZIP library not available — saving separate PDF files instead.", "warning");
         return downloadAllReportsForCurrentSession();
     }
+    await waitForChapterTags();
 
     zipDownloadRunning = true;
     const zipBtn = document.getElementById('btnDownloadZipReports');
@@ -1444,6 +1516,7 @@ export async function downloadClassSummaryPdf() {
         return;
     }
     classSummaryRunning = true;
+    await waitForChapterTags();
     const btn = document.getElementById('btnClassSummaryPdf');
     const originalText = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Building class summary...'; }
@@ -2155,6 +2228,13 @@ document.getElementById('editSessionForm')?.addEventListener('submit', async (e)
     const editYear = document.getElementById('editSessionYear')?.value || '2023';
     const batch = document.getElementById('editSessionBatch')?.value || 'Both';
     try {
+        // Chapter tags belong to the paper: redo them when the questions or the scheme change
+        let paperChanged = false;
+        try {
+            const before = await getDoc(doc(db, 'testSessions', id));
+            const old = before.exists() ? before.data() : {};
+            paperChanged = (old.questions || '') !== questions || (old.markingScheme || '') !== markingScheme;
+        } catch (_) {}
         await updateDoc(doc(db, 'testSessions', id), {
             name,
             examGroup: name,
@@ -2168,8 +2248,13 @@ document.getElementById('editSessionForm')?.addEventListener('submit', async (e)
             markingScheme,
             otherInstructions,
             cachedContentId: null,
-            cacheExpiresAt: null
+            cacheExpiresAt: null,
+            ...(paperChanged ? { topicMap: null, chaptersCovered: [], curriculumSummary: '' } : {})
         });
+        if (paperChanged) {
+            [...(allTestSessions || []), ...(window.currentSessions || [])].filter(s => s && s.id === id).forEach(s => { s.topicMap = null; });
+            ensureChapterTags({ id, class: cls, subject, questions, markingScheme }, { quiet: true });
+        }
         showToast("Test Session updated successfully!", "success");
         document.getElementById('editSessionModal')?.classList.remove('show');
         loadTestSessionsForManagement();

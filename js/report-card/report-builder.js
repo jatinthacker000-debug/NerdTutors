@@ -303,7 +303,26 @@ export function cleanSchemeLine(line) {
     return t;
 }
 
-/** Cuts out one question's block from the marking scheme (Q-heading based). */
+// Board schemes add a version of some questions "for Visually Impaired candidates only, in lieu of Q…".
+// Its answer is not the key for the regular question. "VI" is matched in capitals only, so the
+// roman sub-part "(vi)" is never mistaken for it.
+const VI_WORDS_RE = /visually[\s-]*(?:impaired|challenged|handicapped)/i;
+const VI_ABBR_RE = /\bV\.?I\.?\s+(?:[Cc]andidates?|[Ss]tudents?|[Vv]ersion|[Qq]uestions?)\b|\b[Ff]or\s+V\.?I\.?(?![A-Za-z])/;
+export const isVisuallyImpairedLine = (l) => VI_WORDS_RE.test(String(l || '')) || VI_ABBR_RE.test(String(l || ''));
+// "Ans: (b) 12 [For VI candidates: (c) 5]" -> "Ans: (b) 12". Brackets may hold one level of "( )".
+const VI_INLINE = '(?:[Vv]isually[\\s-]*(?:[Ii]mpaired|[Cc]hallenged)|\\bV\\.?I\\.?\\s+[Cc]andidates?|\\b[Ff]or\\s+V\\.?I\\.?(?![A-Za-z]))';
+const VI_INLINE_RES = [
+    new RegExp(`\\s*\\[(?:[^\\[\\]])*?${VI_INLINE}[^\\[\\]]*\\]`, 'g'),
+    new RegExp(`\\s*\\{(?:[^{}])*?${VI_INLINE}[^{}]*\\}`, 'g'),
+    new RegExp(`\\s*\\((?:[^()]|\\([^()]*\\))*?${VI_INLINE}(?:[^()]|\\([^()]*\\))*\\)`, 'g')
+];
+const stripInlineVi = (l) => VI_INLINE_RES.reduce((t, re) => t.replace(re, ''), String(l || ''));
+
+/**
+ * Cuts out one question's block from the marking scheme (Q-heading based).
+ * The visually impaired (VI) version of the question is left out: from its first marker line
+ * to the end of the block.
+ */
 export function getSchemeBlock(schemeText, qNum) {
     if (!schemeText || typeof schemeText !== 'string') return '';
     const digits = String(qNum || '').match(/\d+/);
@@ -313,16 +332,21 @@ export function getSchemeBlock(schemeText, qNum) {
     const qHead = /^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*(\d+)(?!\d)/i;
     const stopHead = /^[#*\s>\-]*(?:SECTION\s+[A-Z0-9]\b|MARKS\s*SUMMARY|MARKS\s*CHECK|GRAND\s*TOTAL|TOTAL\s*MARKS|END\s*OF\s*(?:THE\s*)?MARKING|QUESTION[\s\-–]*(?:TO|WISE)?[\s\-–]*TOPIC)/i;
     for (let i = 0; i < lines.length; i++) {
-        const head = lines[i].trim();
-        const m = head.match(qHead);
+        const rawHead = lines[i].trim();
+        const m = rawHead.match(qHead);
         if (!m || parseInt(m[1], 10) !== target) continue;
+        const head = stripInlineVi(rawHead);
+        // A heading that is itself the VI version ("Q9 (For VI candidates in lieu of Q9)"): look for the regular one
+        if (isVisuallyImpairedLine(head)) continue;
         const block = [head];
         for (let j = i + 1; j < lines.length; j++) {
             const nl = lines[j].trim();
             const nm = nl.match(qHead);
             // Sub-question headings of the same question ("Q18.1 [1]", "Q18(a)") stay inside the block
             if ((nm && parseInt(nm[1], 10) !== target) || stopHead.test(nl)) break;
-            block.push(nl);
+            const clean = stripInlineVi(nl);
+            if (isVisuallyImpairedLine(clean)) break; // the rest of the block is the VI version
+            block.push(clean);
         }
         return narrowToSubPart(block, qNum);
     }
@@ -414,15 +438,8 @@ export function getModelPoints(schemeText, qNum, pointNames = []) {
             const ids = g.map(p => p.id);
             if (new Set(ids).size !== ids.length) g.forEach((p, i) => { p.id = `P${i + 1}`; });
         });
-        let best = filled[0];
-        const names = (pointNames || []).filter(Boolean);
-        if (filled.length > 1 && names.length) {
-            let bestScore = -1;
-            filled.forEach(g => {
-                const score = names.reduce((s, nm) => s + Math.max(0, ...g.map(p => nameOverlap(nm, p.text.split(':')[0]))), 0);
-                if (score > bestScore + 1e-9) { bestScore = score; best = g; }
-            });
-        }
+        const best = pickAlternative(filled, pointNames);
+        best.explicit = true; // the scheme numbers its own points: they line up by P#
         return best;
     }
     const bulletRe = /^\s*(?:[-*•·]|\d+[.)]|\(?[ivx]+\)|\(?[a-h]\))\s+(.+)$/i;
@@ -452,22 +469,90 @@ export function getModelPoints(schemeText, qNum, pointNames = []) {
     return result;
 }
 
+/** Of several alternatives ("Main" / "OR"), the one whose lines best match the checker's point names. */
+function pickAlternative(groups, pointNames = []) {
+    let best = groups[0];
+    const names = (pointNames || []).filter(Boolean);
+    if (groups.length > 1 && names.length) {
+        let bestScore = -1;
+        groups.forEach(g => {
+            const score = names.reduce((s, nm) => s + Math.max(0, ...g.map(p => nameOverlap(nm, p.text.split(':')[0]))), 0);
+            if (score > bestScore + 1e-9) { bestScore = score; best = g; }
+        });
+    }
+    return best;
+}
+
+// A step that carries its own marks in the scheme: "… = 98π (1)", "… (½ + ½)", "… [1 mark]", "… | ½ |"
+const STEP_MARK_RE = /(?:\(\s*(?:\d*½|\d+(?:\.\d+)?)(?:\s*[+×x*]\s*(?:\d*½|\d+(?:\.\d+)?))*\s*(?:marks?|m)?\s*\)|\[\s*(?:\d*½|\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*\]|\|\s*(?:\d*½|\d+(?:\.\d+)?)\s*\|?)\s*$/i;
+
+/**
+ * The mark-bearing steps of one question in scheme order (maths schemes put a mark tag at the end
+ * of each step instead of numbering points). With alternatives, the one matching the point names.
+ */
+export function getSchemeSteps(schemeText, qNum, pointNames = []) {
+    const block = getSchemeBlock(schemeText, qNum);
+    if (!block) return [];
+    const groups = [[]];
+    const blockLines = block.split('\n');
+    // The first step often sits on the heading line itself ("Q37. (i) Area = … (1)")
+    blockLines[0] = blockLines[0].replace(/^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\s*[.:)]?\s*/i, '');
+    blockLines.forEach(l => {
+        const raw = stripMarkdown(l);
+        if (OR_LINE_RE.test(raw) && groups[groups.length - 1].length) { groups.push([]); return; }
+        if (!STEP_MARK_RE.test(raw.trim())) return;
+        const text = cleanSchemeLine(raw.replace(/\|\s*(?:\d*½|\d+(?:\.\d+)?)\s*\|?\s*$/, '').replace(/^\|/, ''));
+        if (text && !isNoiseLine(text)) groups[groups.length - 1].push({ text });
+    });
+    const filled = groups.filter(g => g.length);
+    return filled.length ? pickAlternative(filled, pointNames) : [];
+}
+
+/**
+ * Pairs each checked point with its own line of the scheme:
+ *  - scheme numbers its points (P1, P2 …): by P#;
+ *  - scheme marks steps instead: by position when the step count equals the point count,
+ *    otherwise by matching words with the point's name;
+ *  - no matching line: the checker's own name for the point (never a neighbouring step).
+ */
+function alignModelPoints(schemeText, qNum, points) {
+    const names = points.map(p => p.name);
+    const model = getModelPoints(schemeText, qNum, names);
+    if (model.explicit) {
+        const byId = new Map(model.map(m => [m.id, m.text]));
+        return points.map(p => byId.get(p.id) || p.name || '');
+    }
+    const steps = getSchemeSteps(schemeText, qNum, names);
+    const out = points.map(() => null);
+    const used = new Set();
+    // 1. Clear word matches first (best pairs first), so a reordered point still finds its own step
+    const pairs = [];
+    points.forEach((p, i) => steps.forEach((st, j) => {
+        const sc = nameOverlap(p.name, st.text);
+        if (sc > 0.5) pairs.push({ i, j, sc });
+    }));
+    pairs.sort((a, b) => b.sc - a.sc || Math.abs(a.i - a.j) - Math.abs(b.i - b.j));
+    pairs.forEach(({ i, j }) => { if (out[i] === null && !used.has(j)) { out[i] = steps[j].text; used.add(j); } });
+    // 2. Same number of points and steps: an unmatched point takes the step in its own position, if free
+    if (steps.length === points.length) {
+        points.forEach((p, i) => { if (out[i] === null && !used.has(i)) { out[i] = steps[i].text; used.add(i); } });
+    }
+    // 3. Otherwise the checker's own name for the point (never a neighbouring step)
+    return points.map((p, i) => out[i] !== null ? out[i] : (p.name || ''));
+}
+
 /**
  * Only the model points the student MISSED or got HALF on, as short bullets.
  * Never returns raw scheme text with marks checks / rule notes.
  */
 export function cleanModelPoints(schemeText, qNum, points = []) {
-    const model = getModelPoints(schemeText, qNum, points.map(p => p.name));
-    const byId = new Map(model.map(m => [m.id, m.text]));
     if (points.length) {
+        const texts = alignModelPoints(schemeText, qNum, points);
         return points
-            .filter(p => p.status !== 'full')
-            .map(p => {
-                const text = byId.get(p.id) || p.name;
-                return text ? { id: p.id, status: p.status, text } : null;
-            })
+            .map((p, i) => (p.status !== 'full' && texts[i]) ? { id: p.id, status: p.status, text: texts[i] } : null)
             .filter(Boolean);
     }
+    const model = getModelPoints(schemeText, qNum, []);
     // No point-wise data (older results): show the cleaned model points
     return model.map(m => ({ id: m.id, status: 'missing', text: m.text }));
 }
@@ -694,8 +779,9 @@ export function resolveMeta(res = {}, session = null, schemeText = '') {
     const cls = (session && session.class) || res.class || 'N/A';
     const subject = (session && session.subject) || res.subject || 'N/A';
     let chapter = (session && (session.chapter || session.chapterName)) || res.chapter || '';
+    const firstThree = (list) => list.slice(0, 3).join(', ') + (list.length > 3 ? ` + ${list.length - 3} more` : '');
     if (!chapter && session && Array.isArray(session.chaptersCovered) && session.chaptersCovered.length) {
-        chapter = session.chaptersCovered.slice(0, 3).join(', ');
+        chapter = firstThree(session.chaptersCovered);
     }
     if (!chapter && schemeText) {
         const m = String(schemeText).match(/^\s*[#*]*\s*Chapter\s*(?:name)?\s*[:\-–]\s*(.+)$/im);
@@ -703,7 +789,7 @@ export function resolveMeta(res = {}, session = null, schemeText = '') {
     }
     if (!chapter && session && session.topicMap && typeof session.topicMap === 'object') {
         const chs = [...new Set(Object.values(session.topicMap).map(v => (v && v.chapter) || '').filter(Boolean))];
-        if (chs.length) chapter = chs.slice(0, 3).join(', ');
+        if (chs.length) chapter = firstThree(chs);
     }
     return {
         studentName: res.studentName || 'Student',
@@ -716,6 +802,19 @@ export function resolveMeta(res = {}, session = null, schemeText = '') {
 }
 
 // ---------- main parser ----------
+// Papers covering at least this many chapters are summarised chapter by chapter.
+export const CHAPTER_GROUPING_MIN = 4;
+
+const BLANK_RE = /\b(?:not\s+attempted|unattempted|did\s+not\s+attempt|left\s+blank|no\s+answer|not\s+answered|blank)\b/i;
+/** True when the student wrote nothing for a question (not just a wrong answer). */
+export function isLeftBlank(q) {
+    if (!q || q.score > 0) return false;
+    // The checker quotes the student's words wherever marks were lost ("" only when nothing was written)
+    const quoted = (t) => { const v = String(t || '').trim(); return Boolean(v) && !BLANK_RE.test(v); };
+    return !(quoted(q.studentAnswer) || quoted(q.studentOption)
+        || q.points.some(p => quoted(p.quote))
+        || q.incorrectPhrases.some(ph => quoted(ph && ph.wrongText)));
+}
 /**
  * Turns a saved testResults document into a normalised, point-wise structure.
  */
@@ -739,6 +838,7 @@ export function parseR14(res = {}, schemeText = '', session = null) {
 
         const sTopic = lookupSchemeTopic(schemeTopics, qNum);
         const sessTopic = topicFromSession(qNum, session);
+        const chapter = tidyTopicName((sessTopic && sessTopic.chapter) || q.chapter || '');
         let topic = (sTopic && sTopic.topic) || q.topic || (sessTopic && sessTopic.topic) || '';
         if (!topic && max <= 1) topic = 'MCQs';
         if (!topic) topic = 'General';
@@ -756,13 +856,25 @@ export function parseR14(res = {}, schemeText = '', session = null) {
             points,
             pointsSource,
             topic,
+            chapter,
+            topicFromScheme: Boolean(sTopic && sTopic.topic),
             ncertPage,
+            studentOption: q.studentOption || '',
+            viVersion: q.visuallyImpairedVersion === true || q.visuallyImpairedVersion === 'true',
             feedback: q.feedback || '',
             improvements: Array.isArray(q.improvements) ? q.improvements : [],
             studentAnswer: q.studentAnswerText || q.studentAnswer || q.extractedAnswer || '',
             incorrectPhrases: Array.isArray(q.incorrectPhrases) ? q.incorrectPhrases : []
         };
     });
+
+    // A paper spanning many chapters (a full board paper) is summarised by chapter: dozens of
+    // sub-topics would not show where the student is weak. The teacher's own scheme topics still win.
+    const chapterSet = new Set(questions.map(q => q.chapter).filter(Boolean));
+    if (chapterSet.size >= CHAPTER_GROUPING_MIN && !questions.some(q => q.topicFromScheme)) {
+        questions.forEach(q => { if (q.chapter) q.topic = q.chapter; });
+    }
+    questions.forEach(q => { q.blank = isLeftBlank(q); });
 
     let extraPoints = Array.isArray(res.extraPoints) ? res.extraPoints : [];
     if (!extraPoints.length && textParsed.extraPoints.length) extraPoints = textParsed.extraPoints;
@@ -798,6 +910,7 @@ export function validateReportDetailed(parsed) {
         if (q.score > q.max + 0.001) add(q.qNum, 'over-max', `${q.qNum}: marks ${fmtMarks(q.score)} are more than the maximum ${fmtMarks(q.max)}.`);
         if (q.score < 0) add(q.qNum, 'over-max', `${q.qNum}: negative marks (${fmtMarks(q.score)}).`);
         if (!isHalfStep(q.score)) add(q.qNum, 'step', `${q.qNum}: marks ${fmtMarks(q.score)} are not in steps of 1 or 0.5.`);
+        if (q.viVersion) add(q.qNum, 'vi', `${q.qNum}: the student answered the version for visually impaired candidates instead of the regular question. Check that this was allowed and confirm the marks.`);
 
         const extra = extraByQ.get(q.qNum) || extraByQ.get((q.qNum.match(/^Q\d+/) || [''])[0]) || 0;
         if (q.points.length) {
@@ -851,8 +964,30 @@ export function topicSummary(parsed) {
     });
     return Array.from(map.values()).map(t => {
         const pct = t.max > 0 ? t.got / t.max : 0;
-        return { topic: t.topic, got: t.got, max: t.max, pct, status: pct >= STRONG_THRESHOLD ? 'Strong' : 'Revise', pages: t.pages.size ? [formatPages(t.pages)] : [], questions: t.questions };
+        // A question left blank is a gap in that topic, however well the rest went
+        const hasBlank = parsed.questions.some(q => q.topic === t.topic && q.blank);
+        return { topic: t.topic, got: t.got, max: t.max, pct, status: pct >= STRONG_THRESHOLD && !hasBlank ? 'Strong' : 'Revise', pages: t.pages.size ? [formatPages(t.pages)] : [], questions: t.questions };
     });
+}
+
+/**
+ * "What to Revise": every topic where marks were lost, built from the questions themselves
+ * (not from a percentage cut-off), most marks lost first. Blank questions are named as such.
+ */
+export function revisionList(parsed) {
+    const map = new Map();
+    parsed.questions.forEach(q => {
+        const lost = q.max - q.score;
+        if (lost <= 0.001) return;
+        const t = map.get(q.topic) || { topic: q.topic, lost: 0, items: [], pages: new Set(), first: q.index };
+        t.lost += lost;
+        t.items.push({ qNum: q.qNum, lost, max: q.max, blank: Boolean(q.blank) });
+        if (q.ncertPage) t.pages.add(q.ncertPage);
+        map.set(q.topic, t);
+    });
+    return Array.from(map.values())
+        .sort((a, b) => (b.lost - a.lost) || (a.first - b.first))
+        .map(t => ({ topic: t.topic, lost: t.lost, items: t.items, pages: t.pages.size ? [formatPages(t.pages)] : [] }));
 }
 
 // ---------- grade ----------
@@ -1000,9 +1135,10 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
 
     const questionsHtml = parsed.questions.map(q => {
         const extras = extrasFor(q.qNum);
-        const tag = (mode === 'teacher' && q.teacherEdited)
+        let tag = (mode === 'teacher' && q.teacherEdited)
             ? ` <span class="edit-tag">✏️ Teacher edited${q.teacherEdited.originalScore !== undefined ? ` (AI gave ${fmtMarks(q.teacherEdited.originalScore)}/${fmtMarks(q.max)})` : ''}</span>`
             : '';
+        if (mode === 'teacher' && q.viVersion) tag += ' <span class="vi-tag">⚠️ Answered VI version</span>';
         return q.score >= q.max ? renderFullLine(q, extras, tag) : renderQuestionCard(q, extras, schemeText, tag);
     }).join('');
 
@@ -1017,11 +1153,14 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
                     </table>
                 </div>` : '';
 
-    const revise = topics.filter(t => t.status === 'Revise');
+    const revise = revisionList(parsed);
+    const lostItem = (it) => it.blank
+        ? `${esc(it.qNum)} <span class="blank-tag">left blank</span> (−${fmtMarks(it.lost)})`
+        : `${esc(it.qNum)} (−${fmtMarks(it.lost)})`;
     const reviseHtml = `
         <div class="report-block revise-box">
             <h3 class="section-title compact">📖 What to Revise</h3>
-            ${revise.length ? `<ul>${revise.map(t => `<li><strong>${esc(t.topic)}</strong> — ${fmtMarks(t.got)}/${fmtMarks(t.max)} (${esc(t.questions.join(', '))})${t.pages.length ? ` · NCERT page ${esc(t.pages.join(', '))}` : ''}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0.25rem 0 0;">All topics are strong. Keep practising full answers with every point.</p>'}
+            ${revise.length ? `<ul>${revise.map(t => `<li><strong>${esc(t.topic)}</strong> — lost ${fmtMarks(t.lost)} mark${near(t.lost, 1) ? '' : 's'}: ${t.items.map(lostItem).join(', ')}${t.pages.length ? ` · NCERT page ${esc(t.pages.join(', '))}` : ''}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0.25rem 0 0;">No marks lost. Keep practising full answers with every point.</p>'}
             ${res.improvements && res.improvements.length ? `<ul class="tips">${res.improvements.slice(0, 3).map(i => `<li>${escM(stripMarkdown(i))}</li>`).join('')}</ul>` : ''}
         </div>`;
 
@@ -1285,6 +1424,8 @@ export function getReportCss() {
         .chip.missing { background: #fff5f5; color: #c53030; border-color: #fed7d7; }
         .chip.mini { font-size: 0.64rem; padding: 0 0.25rem; }
         .extra-tag { display: inline-block; background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe; border-radius: 10px; font-size: 0.68rem; font-weight: 700; padding: 0 0.4rem; }
+        .blank-tag { display: inline-block; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 10px; font-size: 0.68rem; font-weight: 700; padding: 0 0.4rem; }
+        .vi-tag { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; border-radius: 10px; font-size: 0.68rem; font-weight: 700; padding: 0 0.4rem; margin-left: 0.3rem; }
 
         .q-list { display: block; }
         .q-line { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.22rem 0.6rem; margin-bottom: 0.25rem; border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 8px; font-size: 0.8rem; color: #166534; break-inside: avoid; page-break-inside: avoid; }

@@ -1,0 +1,15 @@
+// Grading rules shared by every grading path (batch, cached OCR, uncached OCR, cache builder),
+// so a rule change applies everywhere at once.
+
+// Board papers add a separate version of some questions for visually impaired candidates.
+// Its answer lines must never become the key for the regular question.
+export const VISUALLY_IMPAIRED_RULE = `VISUALLY IMPAIRED (VI) VERSIONS: Board papers and marking schemes often add a separate version of a question "for Visually Impaired candidates only, in lieu of Q…" (also written VI, V.I., "visually challenged"). That version and its answer lines are NOT part of the regular question.
+   (a) Grade every student against the REGULAR question and its regular answer. Never use VI answer lines as the key, as a model point, or as "correctOption" for the regular question.
+   (b) If a student clearly answered the VI version instead of the regular one, grade that answer against the VI version's scheme and set "visuallyImpairedVersion": true on that question. Otherwise set "visuallyImpairedVersion": false.`;
+
+// Each reported point must line up with its own step of the marking scheme, so the report card
+// can show "what the scheme asks" next to the right marks.
+export const POINT_ALIGNMENT_RULE = `POINT ALIGNMENT: Build each question's "points" from that question's marking scheme: one entry per mark-bearing step or value point, in the SAME ORDER as the scheme. P1 is the scheme's first step, P2 the second, and so on. Never merge, skip or reorder steps. If the scheme labels points P1, P2 …, use exactly those labels. "name" = that step as the scheme states it (short). "max" = the marks the scheme gives that step (use the subject's default split only where the scheme gives none). For an OR question, use the steps of the alternative the student attempted. Leave out visually impaired (VI) version lines unless the student answered the VI version.`;
+
+export const SHARED_GRADING_RULES = `${VISUALLY_IMPAIRED_RULE}
+${POINT_ALIGNMENT_RULE}`;

@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { getVertexAccessToken, getVertexCredentialsInfo } from './vertex-auth.js';
 import { parseModelJson, parseCacheResource, vertexHostForLocation, PLAIN_MATH_NOTATION_RULE } from './_model-json.js';
+import { SHARED_GRADING_RULES } from './_grading-rules.js';
 
 // Force load .env.local if present locally
 try {
@@ -684,7 +685,8 @@ export default async function handler(req, res) {
     // Otherwise, include full static prompt prefix to trigger Vertex AI automatic implicit caching!
     let promptBase = "";
     if (isExplicitCache) {
-        promptBase = `Evaluate this student's handwritten answer sheet against the pre-loaded Exam Questions, Marking Scheme, Subject Directives, and Output Schema in your active cache (${cachedContentId}). Return STRICT JSON only.`;
+        promptBase = `Evaluate this student's handwritten answer sheet against the pre-loaded Exam Questions, Marking Scheme, Subject Directives, and Output Schema in your active cache (${cachedContentId}). Return STRICT JSON only.
+${SHARED_GRADING_RULES}`;
     } else {
         const subjectDirectives = getSubjectDirectives(subject);
         promptBase = `You are evaluating student handwritten answer sheets against the official exam questions and marking scheme below.
@@ -709,6 +711,7 @@ CRITICAL CONSTRAINTS:
    - Never invent unlisted question numbers, and never alter question maxMarks weights.
 5. MATH NOTATION IN OUTPUT: ${PLAIN_MATH_NOTATION_RULE}
 6. MCQ FIELDS: For every MCQ / Assertion-Reason question, fill "studentOption" and "correctOption" with the option letters (A-D); use null for other questions.
+7. ${SHARED_GRADING_RULES}
 ${subjectDirectives}
 
 ${markingScheme ? `--- OFFICIAL MARKING SCHEME & QUESTION RUBRIC ---\n${markingScheme}\n` : (questions ? `--- EXAM QUESTIONS ---\n${questions}\n` : "")}
@@ -718,7 +721,7 @@ Return STRICT JSON:
 {
   "studentName": "<exact student name from prompt>",
   "results": [
-    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "studentOption": "<A-D or null>", "correctOption": "<A-D or null>", "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <marks given for this point, in steps of 0.5>, "max": <marks this point is worth in the scheme: usually 1; maths steps can be 0.5, 1.5, 2>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
+    { "questionNumber": "Q1", "score": <number>, "maxMarks": <number>, "studentOption": "<A-D or null>", "correctOption": "<A-D or null>", "visuallyImpairedVersion": false, "feedback": "<max 15 words or empty string if full marks>", "improvements": ["<max 15 words or empty array if full marks>"], "studentAnswerText": "<student's own words where marks were lost, or empty string if full marks>", "incorrectPhrases": [{ "wrongText": "<exact wrong words the student wrote>", "explanation": "<why it is wrong, max 12 words>" }], "points": [{ "id": "P1", "name": "<short scheme point name>", "status": "Full|Half|Missing", "marks": <marks given for this point, in steps of 0.5>, "max": <marks this point is worth in the scheme: usually 1; maths steps can be 0.5, 1.5, 2>, "quote": "<student's words for this point, or empty>", "reason": "<one line if not Full, else empty>" }] }
   ],
   "extraPoints": [{ "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 }],
   "totalScore": <number>,
