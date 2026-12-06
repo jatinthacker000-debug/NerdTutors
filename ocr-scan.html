@@ -558,6 +558,42 @@
         const evaluationTimer = document.getElementById('evaluationTimer');
         const evaluationTip = document.getElementById('evaluationTip');
         const inputCard = document.getElementById('inputCard');
+
+        // ---- Batch / class links ----
+        // ocr-scan.html?batch=nalanda&class=10 fixes the batch and class, so students of one batch
+        // see only their own tests (plus tests set for "Both"). Without these the page works as before.
+        const LINK_BATCHES = { osem: 'Nerd Tutors OSEM', nalanda: 'Nerd Tutors Nalanda', others: 'Others' };
+        const LINK_CLASSES = { '10': 'Class 10th', '12': 'Class 12th' };
+        const linkParams = new URLSearchParams(window.location.search);
+        const lockedBatch = LINK_BATCHES[(linkParams.get('batch') || '').toLowerCase().replace(/nerd\s*tutors/g, '').replace(/[^a-z]/g, '')] || null;
+        const lockedClass = LINK_CLASSES[(linkParams.get('class') || '').replace(/\D/g, '')] || null;
+
+        function markLocked(select, text) {
+            select.disabled = true;
+            select.title = 'Set by your batch link';
+            select.style.background = '#f1f5f9';
+            select.style.cursor = 'not-allowed';
+            select.style.color = '#1e3c72';
+            select.style.fontWeight = '600';
+            const label = document.querySelector(`label[for="${select.id}"]`);
+            if (label && !label.querySelector('.link-lock')) {
+                label.insertAdjacentHTML('beforeend', ` <span class="link-lock" style="font-size: 0.75rem; font-weight: 500; color: #64748b;">🔒 ${text}</span>`);
+            }
+        }
+
+        // Puts the link's batch / class back in place (also after a saved draft was restored).
+        function applyLinkLocks() {
+            if (lockedBatch && studentBatch) {
+                studentBatch.value = lockedBatch;
+                markLocked(studentBatch, 'set by your link');
+            }
+            if (lockedClass) {
+                studentClass.value = lockedClass;
+                markLocked(studentClass, 'set by your link');
+            }
+            if (lockedClass) syncStudentSubjectOptions();
+        }
+        applyLinkLocks();
         const reportCardContainer = document.getElementById('reportCardContainer');
         const printActions = document.getElementById('printActions');
         const btnReevaluate = document.getElementById('btnReevaluate');
@@ -767,6 +803,9 @@
             if (localStorage.getItem('ocr_scan_studentClass') !== null) {
                 studentClass.value = localStorage.getItem('ocr_scan_studentClass');
             }
+            // A batch / class link always wins over what was saved from an earlier visit
+            if (lockedBatch && studentBatch) studentBatch.value = lockedBatch;
+            if (lockedClass) studentClass.value = lockedClass;
             const savedSubject = localStorage.getItem('ocr_scan_studentSubject');
             syncStudentSubjectOptions(savedSubject);
 
@@ -2012,6 +2051,12 @@
             uploadedFiles = [];
             fileList.innerHTML = '';
             submitTestForm.reset();
+            if (lockedBatch || lockedClass) {
+                // reset() puts the selects back to their defaults: restore the link's batch / class
+                applyLinkLocks();
+                populateYearDropdown();
+                populateExaminationDropdown();
+            }
             reportCardContainer.style.display = 'none';
             printActions.style.display = 'none';
             inputCard.style.display = 'block';

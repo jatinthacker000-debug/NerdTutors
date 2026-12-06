@@ -93,6 +93,7 @@
                 <button class="tab-btn" data-tab="evaluate-answers">📝 Manual PDF Evaluation</button>
                 <button class="tab-btn" data-tab="bundle-eval">📦 Bundle Evaluation</button>
                 <button class="tab-btn" data-tab="gate-keys">🔑 Gate Access Keys</button>
+                <button class="tab-btn" data-tab="student-links">🔗 Student Links</button>
             </div>
 
             <!-- Create Test Session Tab -->
@@ -628,6 +629,31 @@
                         </div>
                     </div>
 
+                </div>
+            </div>
+
+            <!-- Student Links Tab Panel: one submit link per batch and class -->
+            <div class="tab-panel" id="student-linksTab">
+                <div class="question-form" style="padding: 2rem;">
+                    <h2 style="margin: 0 0 0.35rem; color: #0f172a; font-size: 1.6rem; font-family: 'Poppins', sans-serif;">🔗 Student Submit Links</h2>
+                    <p style="margin: 0 0 1.5rem; color: #64748b; font-size: 0.95rem;">
+                        Share the link for each batch and class. Students who open it see only their own batch's tests for that class
+                        (plus tests set for <strong>Both</strong>); they cannot change the batch or class.
+                    </p>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.92rem;">
+                        <thead>
+                            <tr style="background: #f1f5f9; text-align: left;">
+                                <th style="padding: 0.7rem;">Batch</th>
+                                <th style="padding: 0.7rem;">Class</th>
+                                <th style="padding: 0.7rem;">Link</th>
+                                <th style="padding: 0.7rem;"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="studentLinksBody"></tbody>
+                    </table>
+                    <p style="margin: 1rem 0 0; color: #64748b; font-size: 0.85rem;">
+                        The general link without a batch (<code>ocr-scan.html</code>) still works as before and lets students pick any batch.
+                    </p>
                 </div>
             </div>
 
@@ -1205,6 +1231,44 @@
 
 
     <script type="module" src="admin.js?v=270"></script>
+    <script>
+        // Student Links tab: one submit link per batch and class (batches as in "Batch / Target Group")
+        (function () {
+            const body = document.getElementById('studentLinksBody');
+            if (!body) return;
+            const batches = [['osem', 'Nerd Tutors OSEM'], ['nalanda', 'Nerd Tutors Nalanda'], ['others', 'Others']];
+            const classes = [['10', 'Class 10th'], ['12', 'Class 12th']];
+            const base = new URL('ocr-scan.html', window.location.href).href;
+            const rows = [];
+            batches.forEach(([b, bName]) => classes.forEach(([c, cName]) => {
+                const url = `${base}?batch=${b}&class=${c}`;
+                rows.push(`<tr style="border-bottom: 1px solid #e2e8f0;">
+                    <td style="padding: 0.7rem; font-weight: 600;">${bName}</td>
+                    <td style="padding: 0.7rem;">${cName}</td>
+                    <td style="padding: 0.7rem;"><code style="font-size: 0.82rem; word-break: break-all;">${url}</code></td>
+                    <td style="padding: 0.7rem; white-space: nowrap;">
+                        <button type="button" class="btn" data-copy-link="${url}" style="background: #2a5298; color: #fff; border: none; padding: 0.4rem 0.8rem; border-radius: 6px; font-weight: 600; cursor: pointer;">📋 Copy</button>
+                        <a href="${url}" target="_blank" rel="noopener" style="margin-left: 0.4rem; color: #2a5298; font-weight: 600;">Open ↗</a>
+                    </td>
+                </tr>`);
+            }));
+            body.innerHTML = rows.join('');
+            body.addEventListener('click', async (e) => {
+                const btn = e.target.closest('[data-copy-link]');
+                if (!btn) return;
+                const url = btn.getAttribute('data-copy-link');
+                try {
+                    await navigator.clipboard.writeText(url);
+                } catch (err) {
+                    window.prompt('Copy this link:', url);
+                    return;
+                }
+                const old = btn.textContent;
+                btn.textContent = '✅ Copied';
+                setTimeout(() => { btn.textContent = old; }, 1500);
+            });
+        })();
+    </script>
 </body>
 
-</html>
+</html>
