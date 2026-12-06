@@ -15,7 +15,7 @@
 // - Only the latest attempt per student per test is counted.
 // ============================================
 
-import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=5';
+import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=6';
 import { studentKey, resultPct, toTime } from './analytics-insights.js?v=5';
 
 
