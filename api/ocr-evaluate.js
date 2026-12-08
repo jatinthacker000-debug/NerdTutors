@@ -387,7 +387,7 @@ ${evolvedDirectivesPrompt}
      - For FULL-MARK answers (score === maxMarks, including correct MCQs):
        - Keep "feedback" ultra-concise (3-5 words, e.g. "Correct option selected" or "Accurately answered with key points").
        - Set "studentAnswerText": "" (do NOT re-transcribe answers that are already 100% correct).
-       - Set "improvements": [] and "incorrectPhrases": [].
+       - Set "improvements": [], "incorrectPhrases": [] and "points": [].
      - For PARTIAL OR ZERO MARKS (score < maxMarks):
        - "feedback": Keep strictly to 1 punchy direct sentence (MAX 15 WORDS) identifying the exact missed point or mistake.
        - "improvements": Provide at most 1 to 2 short actionable tips (MAX 2 ITEMS, under 15 words each). Never generate long essays or repeat the model answer.
@@ -432,7 +432,7 @@ Return STRICT JSON only (no markdown, no code blocks):
   ],
   "extraPoints": [ { "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 } ]
 }
-OUTPUT-ONLY NOTE: "points" (every scheme point, for every question including full-mark ones) and "extraPoints" ([] if none) only REPORT the marking already decided; they must NOT change any score.`;
+OUTPUT-ONLY NOTE: "points" (every scheme point, ONLY for questions where marks were lost; [] for full-mark questions) and "extraPoints" ([] if none) only REPORT the marking already decided; they must NOT change any score.`;
 
         textPrompt = isExplicitCache ? leanSessionPrompt : fullSessionPrompt;
     } else if (mode === "full-sheet" && Array.isArray(questions) && questions.length > 0) {
