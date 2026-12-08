@@ -883,8 +883,9 @@ export function validateReportDetailed(parsed) {
                 const extraTxt = extra ? ` + extra ${fmtMarks(extra)}` : '';
                 add(q.qNum, 'sum', `${q.qNum}: point marks add to ${fmtMarks(pSum)}${extraTxt}, but the question was given ${fmtMarks(q.score)}.`);
             }
-        } else if (q.score > 0 && q.max > 1 && !near(extra, q.score)) {
-            // MCQs (1 mark) are a single answer key, so they need no P# breakdown
+        } else if (q.score > 0 && q.max > 1 && q.score < q.max - 0.001 && !near(extra, q.score)) {
+            // MCQs (1 mark) are a single answer key, so they need no P# breakdown.
+            // Full-mark questions carry no points (the grader lists them only where marks were lost).
             const unlinked = q.score - extra;
             add(q.qNum, 'unlinked', `${q.qNum}: ${fmtMarks(unlinked)} mark(s) not linked to any point (P#) or extra point.`);
         }

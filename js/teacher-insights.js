@@ -17,8 +17,8 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=8';
-import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=5';
+import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=9';
+import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=8';
 
 const SUBJECTS_BY_GRADE = {
     'Class 10th': ['Social Science', 'Mathematics'],
@@ -88,6 +88,9 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
     const points = new Map();
     const tests = new Map();
     let hasPoints = false;
+    // Full-mark answers carry no point list (the grader writes points only where marks were lost).
+    // They still count as "got every point", so "missed by 3" stays out of the whole class.
+    const fullNoPoints = new Map(); // `${testId}|${qNum}` -> students with full marks and no points
     const schemePointCache = new Map();
     const schemePointName = (scheme, qNum, pid) => {
         if (!scheme) return '';
@@ -138,8 +141,12 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
 
             // per-question detail for the teaching notes
             const qk = `${testId}|${q.qNum}`;
-            const QR = T.qRefs.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, n: 0, got: 0, points: new Map(), mistakes: new Map() };
+            const QR = T.qRefs.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, n: 0, got: 0, points: new Map(), mistakes: new Map(), fullNoPoints: 0 };
             QR.n += 1; QR.got += q.score; QR.max = Math.max(QR.max, q.max);
+            if (!q.points.length && q.score >= q.max) {
+                QR.fullNoPoints += 1;
+                fullNoPoints.set(qk, (fullNoPoints.get(qk) || 0) + 1);
+            }
             q.points.forEach(p => {
                 const e = QR.points.get(p.id) || { id: p.id, name: p.name || '', full: 0, half: 0, missing: 0, reasons: new Map() };
                 if (!e.name && p.name) e.name = p.name;
@@ -192,6 +199,15 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
                 }
             });
         });
+    });
+
+    // Add the full-mark answers without points as "full" on every point of their question
+    topics.forEach(t => (t.qRefs || new Map()).forEach(QR => {
+        if (QR.fullNoPoints) QR.points.forEach(e => { e.full = (e.full || 0) + QR.fullNoPoints; });
+    }));
+    points.forEach((P, pk) => {
+        const extra = fullNoPoints.get(pk.slice(0, pk.lastIndexOf('|'))) || 0;
+        if (extra) P.n += extra;
     });
 
     // class percentages

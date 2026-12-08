@@ -1469,7 +1469,7 @@
         import { auth, db } from './firebase-config.js';
         import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js';
         import { collection, query, where, orderBy, getDocs, getDoc, doc } from 'https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js';
-        import { buildReportHtml, buildPrintableDocument } from './js/report-card/report-builder.js?v=8';
+        import { buildReportHtml, buildPrintableDocument } from './js/report-card/report-builder.js?v=9';
 
         const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
         function escapeHtml(str) {

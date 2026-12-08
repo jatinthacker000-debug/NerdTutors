@@ -699,6 +699,7 @@ CRITICAL CONSTRAINTS:
      * "feedback" MUST be exactly empty string: ""
      * "improvements" MUST be exactly empty array: []
      * "studentAnswerText" MUST be "" and "incorrectPhrases" MUST be []
+     * "points" MUST be exactly empty array: []
      * NEVER write affirmations, compliments, or explanations of why an answer is right.
    - ONLY IF score < maxMarks (student lost marks):
      * "feedback": State the exact factual error or missing point (strictly under 15 words).
@@ -728,7 +729,7 @@ Return STRICT JSON:
   "totalMaxMarks": ${maxMarks},
   "overallFeedback": "<comprehensive 2-3 sentence performance summary>"
 }
-OUTPUT-ONLY NOTE: "points" (one entry per scheme point, for every question including full-mark ones) and "extraPoints" ([] if none) only REPORT the marking already decided above; they must NOT change any score.`;
+OUTPUT-ONLY NOTE: "points" (one entry per scheme point, ONLY for questions where marks were lost; [] for full-mark questions) and "extraPoints" ([] if none) only REPORT the marking already decided above; they must NOT change any score.`;
     }
 
     // Package each student into an inline GenerateContentRequest

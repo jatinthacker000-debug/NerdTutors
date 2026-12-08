@@ -209,7 +209,7 @@ Return STRICT JSON in the following format:
   ],
   "extraPoints": [ { "questionNumber": "Q1", "quote": "<student's words>", "marks": 0.5 } ]
 }
-OUTPUT-ONLY NOTE: "points" (every scheme point, for every question including full-mark ones) and "extraPoints" ([] if none) only REPORT the marking already decided; they must NOT change any score.
+OUTPUT-ONLY NOTE: "points" (every scheme point, ONLY for questions where marks were lost; [] for full-mark questions) and "extraPoints" ([] if none) only REPORT the marking already decided; they must NOT change any score.
 ===================================================`;
 
     const isVertex = primaryKey.startsWith("AQ.") || Boolean(process.env.VERTEX_API_KEY);
