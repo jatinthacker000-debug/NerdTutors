@@ -55,7 +55,7 @@ import {
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
 import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-extractor.js';
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
-import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument } from '../report-card/report-builder.js?v=9';
+import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=9';
 import { openWarningReview, warningCount } from './warning-review.js?v=5';
 
 export async function createTestSession() {
@@ -489,275 +489,91 @@ export async function loadResultsForSession(sessionId) {
 }
 
 // Global hooks for dynamic actions
-window.viewReportCard = function(resultId) {
+// "View Card" shows exactly the report card that the PDF / Print buttons produce (same builder,
+// same Student / Teacher version), with a ✏️ on every question to change its marks.
+// It is drawn in an iframe so the report's styles cannot change the admin page.
+let viewCardRun = 0;
+window.viewReportCard = async function(resultId) {
     const res = window.currentResults?.find(r => r.id === resultId);
     if (!res) return;
 
     const modal = document.getElementById('resultPreviewModal');
     const content = document.getElementById('modalReportCardContent');
     const printBtn = document.getElementById('modalPrintBtn');
-    
     if (!modal || !content) return;
 
-    const pct = Math.round((res.score / res.maxMarks) * 100);
-    const dateObj = res.createdAt ? new Date(res.createdAt.seconds * 1000) : new Date();
-    const dateStr = dateObj.toLocaleDateString();
-    const timeStr = dateObj.toLocaleTimeString();
-
-    let grade = 'F';
-    let performance = 'Needs Work';
-    if (pct >= 90) { grade = 'A+'; performance = 'Excellent'; }
-    else if (pct >= 80) { grade = 'A'; performance = 'Very Good'; }
-    else if (pct >= 70) { grade = 'B'; performance = 'Good'; }
-    else if (pct >= 50) { grade = 'C'; performance = 'Average'; }
-    else if (pct >= 33) { grade = 'D'; performance = 'Below Average'; }
-
-    let correctCount = 0;
-    let partialCount = 0;
-    let incorrectCount = 0;
-
-    const questionsArr = res.results || res.breakdown || [];
-    questionsArr.forEach(q => {
-        const eM = Number(q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0));
-        const mM = Number(q.marks !== undefined ? q.marks : (q.maxMarks || 1));
-        if (eM === mM) {
-            correctCount++;
-        } else if (eM === 0) {
-            incorrectCount++;
-        } else {
-            partialCount++;
-        }
-    });
-
-    let appealHtml = '';
-    if (res.totalAppealPotential && res.totalAppealPotential !== 'Low') {
-        appealHtml = `
-            <div style="background: #fffaf0; border: 1px solid #feebc8; border-left: 4px solid #dd6b20; border-radius: 8px; padding: 1.25rem; margin-top: 1.5rem;">
-                <h4 style="color: #dd6b20; margin: 0 0 0.5rem 0; font-size: 1.1rem; font-weight: 700;">⚖️ Re-evaluation Appeal Advisor</h4>
-                <p style="color: #7b341e; font-weight: 700; margin: 0 0 0.25rem 0; font-size: 0.95rem;">Appeal Case: ${escapeHtml(res.totalAppealPotential)}</p>
-                <p style="color: #7b341e; margin: 0; font-size: 0.9rem; line-height: 1.5;">${escapeHtml(res.appealSummary)}</p>
-            </div>
-        `;
-    }
-
-    content.innerHTML = `
-        <div style="text-align: center; border-bottom: 4px solid #1e3c72; padding-bottom: 1rem; margin-bottom: 1.5rem;">
-            <h2 style="color: #1e3c72; margin: 0; font-size: 2rem; font-weight: 800; font-family: 'Poppins', sans-serif;">NERD TUTORS</h2>
-            <p style="margin: 4px 0 0 0; color: #718096; font-size: 0.85rem; text-transform: uppercase; font-weight: 600; letter-spacing: 1px;">Official Academic Report Card</p>
-            <div style="margin-top: 0.5rem; display: flex; justify-content: center; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-                <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.72rem; font-weight: 700; background: #e0e7ff; color: #3730a3; padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid #c7d2fe;">
-                    🤖 ${escapeHtml(res.modelUsed || 'gemini-4-argon')}
-                </span>
-                ${(res.tokenUsage?.cachedTokens > 0 || res.isBatchEvaluated) ? `
-                <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.72rem; font-weight: 700; background: #dcfce7; color: #166534; padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid #86efac;">
-                    ⚡ ${res.isBatchEvaluated ? 'Google Batch Predicted (50% Off)' : '75% Cached (Google Verified)'}
-                </span>
-                ` : `
-                <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.72rem; font-weight: 700; background: #f1f5f9; color: #475569; padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid #cbd5e1;">
-                    ⚡ Direct Single-Pass Vision
-                </span>
-                `}
-            </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 1rem; background: #f8fafc; border: 1px solid #e2e8f0; padding: 1rem; border-radius: 12px; margin-bottom: 1.5rem; font-size: 0.9rem;">
-            <div style="display: flex; flex-direction: column; gap: 0.15rem;">
-                <span style="font-weight: 500; color: #718096; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.5px;">Student Name</span>
-                <span style="font-weight: 700; color: #2d3748;">${escapeHtml(res.studentName)}</span>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 0.15rem;">
-                <span style="font-weight: 500; color: #718096; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.5px;">Batch / Group</span>
-                <span style="font-weight: 700; color: #1e3c72;">${escapeHtml(res.batch || res.targetGroup || 'Both')}</span>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 0.15rem;">
-                <span style="font-weight: 500; color: #718096; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.5px;">Date Evaluated</span>
-                <span style="font-weight: 700; color: #2d3748;">${dateStr}</span>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 0.15rem;">
-                <span style="font-weight: 500; color: #718096; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.5px;">Class</span>
-                <span style="font-weight: 700; color: #2d3748;">${escapeHtml(res.class || 'N/A')}</span>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 0.15rem;">
-                <span style="font-weight: 500; color: #718096; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.5px;">Subject</span>
-                <span style="font-weight: 700; color: #2d3748;">${escapeHtml(res.subject || 'N/A')}</span>
-            </div>
-        </div>
-
-        <!-- Split Dashboard Panel -->
-        <div style="display: flex; gap: 1.5rem; margin-bottom: 2rem; align-items: stretch; flex-wrap: wrap;">
-            
-            <!-- Left Score Card -->
-            <div style="flex: 1; min-width: 250px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; display: flex; flex-direction: column; align-items: center; justify-content: space-between; box-shadow: 0 4px 12px rgba(0,0,0,0.01);">
-                <div style="font-weight: 700; font-size: 0.8rem; color: #c53030; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem;">🏆 Final Score</div>
-                
-                <div style="font-size: 2.75rem; font-weight: 900; color: #c53030; font-family: 'Poppins', sans-serif; line-height: 1; margin: 0.25rem 0 0.5rem 0; text-align: center;">${res.score} / ${res.maxMarks}</div>
-                
-                <div style="width: 100%; border-top: 1px solid #edf2f7; padding-top: 0.5rem; margin-bottom: 0.75rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568;">
-                        <span>Grade:</span>
-                        <strong style="color: #2d3748;">${grade}</strong>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568;">
-                        <span>Performance:</span>
-                        <strong style="color: #dd6b20;">${performance}</strong>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568;">
-                        <span>Maximum Marks:</span>
-                        <strong style="color: #2d3748;">${res.maxMarks}</strong>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0; font-size: 0.85rem; color: #4a5568;">
-                        <span>Marks Lost:</span>
-                        <strong style="color: #c53030;">${res.maxMarks - res.score}</strong>
-                    </div>
-                </div>
-
-                <div style="display: flex; gap: 0.4rem; width: 100%; justify-content: space-between; margin-top: auto;">
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.4rem 0.2rem; border-radius: 8px; font-size: 0.7rem; font-weight: 600; text-align: center; background-color: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d;">
-                        <span style="font-size: 1rem; font-weight: 900; margin-bottom: 0.1rem;">${correctCount}</span>
-                        <span>Correct</span>
-                    </div>
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.4rem 0.2rem; border-radius: 8px; font-size: 0.7rem; font-weight: 600; text-align: center; background-color: #fffaf0; border: 1px solid #fef3c7; color: #b7791f;">
-                        <span style="font-size: 1rem; font-weight: 900; margin-bottom: 0.1rem;">${partialCount}</span>
-                        <span>Partial</span>
-                    </div>
-                    <div style="flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0.4rem 0.2rem; border-radius: 8px; font-size: 0.7rem; font-weight: 600; text-align: center; background-color: #fff5f5; border: 1px solid #fed7d7; color: #c53030;">
-                        <span style="font-size: 1rem; font-weight: 900; margin-bottom: 0.1rem;">${incorrectCount}</span>
-                        <span>Incorrect</span>
-                    </div>
-                </div>
-                
-                <div style="text-align: center; color: #718096; font-size: 0.72rem; margin-top: 1rem; border-top: 1px dashed #e2e8f0; padding-top: 0.5rem; width: 100%;">Time Evaluated: ${timeStr}</div>
-            </div>
-
-            <!-- Right Question Grid Card -->
-            <div style="flex: 1.5; min-width: 300px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; padding: 1rem; box-shadow: 0 4px 12px rgba(0,0,0,0.01); display: flex; flex-direction: column;">
-                <div style="font-weight: 700; font-size: 0.8rem; color: #1e3c72; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem;">📋 Question Performance</div>
-                
-                <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; margin-bottom: 0.75rem;">
-                    ${questionsArr.map((q, idx) => {
-                        const eM = Number(q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0));
-                        const mM = Number(q.marks !== undefined ? q.marks : (q.maxMarks || 1));
-                        const qLabel = q.questionNumber || `Q${idx + 1}`;
-                        
-                        let bg = '#f0fdf4';
-                        let border = '#bbf7d0';
-                        let color = '#15803d';
-                        let icon = '✓';
-                        if (eM === 0) {
-                            bg = '#fff5f5';
-                            border = '#fed7d7';
-                            color = '#c53030';
-                            icon = '✗';
-                        } else if (eM < mM) {
-                            bg = '#fffaf0';
-                            border = '#fef3c7';
-                            color = '#b7791f';
-                            icon = '!';
-                        }
-
-                        return `
-                            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid ${border}; background-color: ${bg}; color: ${color}; padding: 0.4rem 0.2rem; font-size: 0.7rem;">
-                                <span style="font-weight: 700; margin-bottom: 0.15rem;">${qLabel}</span>
-                                <span style="font-size: 0.95rem; margin-bottom: 0.15rem;">${icon}</span>
-                                <span style="font-weight: 500; opacity: 0.85;">${eM}/${mM}</span>
-                            </div>
-                        `;
-                    }).join('')}
-                </div>
-
-                <div style="display: flex; gap: 0.5rem; font-size: 0.68rem; font-weight: 600; color: #718096; margin-top: auto; border-top: 1px solid #edf2f7; padding-top: 0.5rem; flex-wrap: wrap;">
-                    <div style="display: flex; align-items: center; gap: 0.2rem;"><span style="color: #15803d;">✓</span> Correct (Full Marks)</div>
-                    <div style="display: flex; align-items: center; gap: 0.2rem;"><span style="color: #b7791f;">!</span> Partial (Partial Marks)</div>
-                    <div style="display: flex; align-items: center; gap: 0.2rem;"><span style="color: #c53030;">✗</span> Incorrect (No Marks)</div>
-                </div>
-
-                <div style="background-color: #f0f4f8; border: 1px solid #d0d7de; border-left: 4px solid #1e3c72; border-radius: 8px; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: #3182ce; line-height: 1.3; display: flex; align-items: flex-start; gap: 0.35rem; margin-top: 0.75rem; text-align: left;">
-                    <span>💡</span>
-                    <span><strong>Note:</strong> This sheet lists only the questions where marks were lost. Review your mistakes and the model answers below to prepare for corrections.</span>
-                </div>
-            </div>
-
-        </div>
-
-        <h4 style="color: #1e3c72; border-bottom: 1px solid #edf2f7; padding-bottom: 0.25rem; margin-top: 1.5rem; margin-bottom: 0.5rem; font-size: 1.1rem; font-weight: 700;">📋 Performance Summary</h4>
-        <p style="font-size: 0.95rem; color: #4a5568; line-height: 1.5; margin: 0;">${escapeHtml(res.overallFeedback)}</p>
-
-        <h4 style="color: #1e3c72; border-bottom: 1px solid #edf2f7; padding-bottom: 0.25rem; margin-top: 1.5rem; margin-bottom: 0.5rem; font-size: 1.1rem; font-weight: 700;">🚀 Recommended Areas to Improve</h4>
-        <ul style="padding-left: 1.25rem; margin: 0; line-height: 1.5; font-size: 0.95rem; color: #4a5568;">
-            ${res.improvements.map(imp => `<li>${escapeHtml(imp)}</li>`).join('')}
-        </ul>
-
-        ${(() => {
-            const resultsArr = res.results || res.breakdown;
-            if (resultsArr && resultsArr.length > 0) {
-                const wrongQuestions = resultsArr.filter(q => {
-                    const earned = q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0);
-                    const max = q.marks !== undefined ? q.marks : (q.maxMarks || 1);
-                    return earned < max;
-                });
-                
-                return `
-                <h4 style="color: #1e3c72; border-bottom: 1px solid #edf2f7; padding-bottom: 0.25rem; margin-top: 1.5rem; margin-bottom: 0.5rem; font-size: 1.1rem; font-weight: 700;">🔍 Detailed Question Breakdown (Mistakes Only)</h4>
-                <div style="display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem;">
-                    ${wrongQuestions.length > 0 ? wrongQuestions.map((q, idx) => {
-                        const originalIndex = resultsArr.findIndex(x => x.questionNumber === q.questionNumber || x.questionText === q.questionText);
-                        const earned = q.earnedMarks !== undefined ? q.earnedMarks : (q.score || 0);
-                        const max = q.marks !== undefined ? q.marks : (q.maxMarks || 1);
-                        const studentAns = q.studentAnswer || q.extractedAnswer || q.studentAnswerText || '';
-                        const qText = q.questionText || q.questionNumber || `Question ${originalIndex + 1}`;
-                        
-                        return `
-                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem;">
-                            <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem; border-bottom: 1px solid #edf2f7; padding-bottom: 0.5rem; gap: 1rem; align-items: flex-start;">
-                                <strong>${escapeHtml(qText)}</strong>
-                                <span style="background: #e2e8f0; padding: 0.25rem 0.75rem; border-radius: 12px; font-weight: bold; font-size: 0.9rem; white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; gap: 0.35rem;">
-                                    <span>${earned} / ${max}</span>
-                                    <span style="cursor: pointer; color: #1e3c72; font-size: 0.85rem;" title="Edit Question Marks" data-id="${escapeHtml(res.id)}" data-index="${Number(originalIndex) || 0}" onclick="window.editQuestionScore(this.dataset.id, Number(this.dataset.index))">✏️</span>
-                                </span>
-                            </div>
-                            ${studentAns ? `<div style="margin-bottom: 0.5rem; font-size: 0.9rem; color: #4a5568;"><strong>Student Answer:</strong> ${nerdHighlightMistakes(studentAns, q.incorrectPhrases)}</div>` : ''}
-                            ${q.incorrectPhrases && q.incorrectPhrases.length > 0 ? `
-                                <div style="margin-bottom: 0.5rem; background: #fff5f5; border: 1px solid #fed7d7; padding: 0.75rem; border-radius: 6px; font-size: 0.85rem;">
-                                    <strong style="color: #c53030; display: block; margin-bottom: 0.25rem;">❌ Identified Mistakes in Student Text:</strong>
-                                    <ul style="margin: 0; padding-left: 1rem; color: #9b2c2c;">
-                                        ${q.incorrectPhrases.map(phrase => `
-                                            <li>
-                                                <span style="background: #fecaca; color: #991b1b; font-weight: 700; padding: 0 3px; border-radius: 3px; border-bottom: 2px solid #dc2626;">"${nerdHighlightMistakes(phrase.wrongText, [])}"</span> 
-                                                &mdash; <span style="font-style: italic; color: #4a5568;">${escapeHtml(phrase.explanation)}</span>
-                                            </li>
-                                        `).join('')}
-                                    </ul>
-                                </div>
-                            ` : ''}
-                            ${q.feedback ? `<div style="font-size: 0.9rem; color: #2b6cb0; margin-bottom: 0.5rem;"><strong>AI Feedback:</strong> ${escapeHtml(q.feedback)}</div>` : ''}
-                            ${q.improvements && q.improvements.length > 0 ? `
-                                <div style="font-size: 0.85rem; color: #c05621;">
-                                    <strong>Required Answer / Corrective Steps:</strong>
-                                    <ul style="margin: 0; padding-left: 1rem;">
-                                        ${q.improvements.map(i => `<li>${escapeHtml(i)}</li>`).join('')}
-                                    </ul>
-                                </div>
-                            ` : ''}
-                        </div>`;
-                    }).join('') : `
-                        <div style="text-align: center; padding: 1.5rem; color: #2e7d32;">
-                            <strong>Perfect Score! No mistakes to report.</strong>
-                        </div>
-                    `}
-                </div>`;
-            }
-            return '';
-        })()}
-
-        ${appealHtml}
-    `;
-
-    if (printBtn) {
-        printBtn.onclick = () => window.printReportCard(res.id);
-    }
-
+    const run = ++viewCardRun;
+    const dialog = content.parentElement;
+    if (dialog) { dialog.style.maxWidth = '920px'; dialog.style.padding = '2.5rem 1rem 1.25rem'; }
+    content.innerHTML = '<div style="text-align: center; padding: 2rem;"><div class="spinner" style="margin: 0 auto;"></div></div>';
+    if (printBtn) printBtn.onclick = () => window.printReportCard(res.id);
     modal.style.display = 'flex';
+
+    try {
+        await waitForChapterTags();
+        const session = (await loadSessionById(res.sessionId)) || findSessionForResult(res);
+        if (run !== viewCardRun) return; // another card was opened meanwhile
+        const bodyHtml = buildReportCardContent(res, '', { session });
+
+        const iframe = document.createElement('iframe');
+        iframe.title = `Report card: ${res.studentName || 'Student'}`;
+        iframe.style.cssText = 'width: 100%; border: 0; display: block; min-height: 400px;';
+        iframe.addEventListener('load', () => {
+            addEditPencils(iframe.contentDocument, res);
+            fitIframeToContent(iframe);
+        });
+        iframe.srcdoc = buildPrintableDocument(bodyHtml, `Report Card - ${res.studentName || 'Student'}`, { toolbar: false });
+        content.innerHTML = '';
+        content.appendChild(iframe);
+    } catch (err) {
+        console.error('View card error:', err);
+        if (run === viewCardRun) content.innerHTML = `<p style="color: #c53030; text-align: center;">Could not build the report card: ${escapeHtml(err.message)}</p>`;
+    }
 };
+
+// Grows the iframe to the report's full height (again once fonts and late layout settle).
+function fitIframeToContent(iframe) {
+    const d = iframe.contentDocument;
+    if (!d) return;
+    const fit = () => { iframe.style.height = Math.max(400, d.documentElement.scrollHeight) + 'px'; };
+    fit();
+    if (d.fonts && d.fonts.ready) d.fonts.ready.then(fit).catch(() => {});
+    if (typeof ResizeObserver === 'function' && d.body) new ResizeObserver(fit).observe(d.body);
+}
+
+// Puts a ✏️ next to every question's marks in the report; it opens the usual "Edit Question Score" box.
+function addEditPencils(d, res) {
+    if (!d) return;
+    const breakdown = res.results || res.breakdown || [];
+    // Same labels the report builder gives each question
+    const indexByQ = new Map();
+    breakdown.forEach((q, i) => {
+        const label = normQ(q.questionNumber || q.qNum || q.number || `Q${i + 1}`) || `Q${i + 1}`;
+        if (!indexByQ.has(label)) indexByQ.set(label, i);
+    });
+    const pencil = (index) => {
+        const b = d.createElement('button');
+        b.type = 'button';
+        b.textContent = '✏️';
+        b.title = 'Edit Question Marks';
+        b.setAttribute('aria-label', 'Edit question marks');
+        b.style.cssText = 'margin-left: 0.35rem; border: 1px solid #cbd5e1; background: #f1f5f9; border-radius: 4px; cursor: pointer; font-size: 0.72rem; padding: 0 4px; line-height: 1.4; vertical-align: middle;';
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); editQuestionScore(res.id, index); });
+        return b;
+    };
+    // One-line questions (full marks, MCQs): pencil after the score
+    d.querySelectorAll('.q-line').forEach(line => {
+        const idx = indexByQ.get((line.querySelector('.q-line-num')?.textContent || '').trim());
+        const score = line.querySelector('.q-line-score');
+        if (idx !== undefined && score) score.after(pencil(idx));
+    });
+    // Question cards (marks lost): pencil inside the marks badge
+    d.querySelectorAll('.q-card-head').forEach(head => {
+        const idx = indexByQ.get((head.querySelector('strong')?.textContent || '').trim());
+        const badge = head.querySelector('.q-badge');
+        if (idx !== undefined && badge) badge.appendChild(pencil(idx));
+    });
+}
 
 function cleanModelAnswer(raw, isMcq = false) {
     if (!raw) return 'Refer to marking scheme guidelines.';
@@ -817,70 +633,6 @@ function formatDisplayText(raw) {
     safe = safe.replace(/(?:^|\n)\s*[-*]\s+/g, '<br>&bull; ');
     safe = safe.replace(/\n\n+/g, '<br><br>').replace(/\n/g, '<br>');
     return safe;
-}
-
-// Removes wrapping quote marks the AI sometimes adds ("..." / '...'), so they are not doubled on screen.
-function nerdStripQuotes(s) {
-    let t = String(s == null ? '' : s).trim();
-    while (t.length >= 2 && /^["“”'‘’]/.test(t) && /["“”'‘’]$/.test(t)) t = t.slice(1, -1).trim();
-    return t;
-}
-
-// Escapes the student's answer and highlights every part the AI flagged as wrong (incorrectPhrases[].wrongText).
-// Matching ignores case, spaces and punctuation so small OCR differences still highlight.
-function nerdHighlightMistakes(studentAns, phrases) {
-    const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    const text = nerdStripQuotes(studentAns);
-    const wrongs = (Array.isArray(phrases) ? phrases : []).map(p => nerdStripQuotes(p && p.wrongText)).filter(Boolean);
-    if (!text || wrongs.length === 0) return esc(text);
-
-    const isWordChar = c => /[0-9a-zÀ-ɏऀ-ॿ]/i.test(c);
-    const norm = [], map = [];
-    for (let i = 0; i < text.length; i++) {
-        if (isWordChar(text[i])) { norm.push(text[i].toLowerCase()); map.push(i); }
-    }
-    const normText = norm.join('');
-    const lowerText = text.toLowerCase();
-    const ranges = [];
-    wrongs.forEach(w => {
-        const nw = Array.from(w).filter(isWordChar).join('').toLowerCase();
-        const lead = (w.match(/^[^0-9a-z\u00C0-\u024F\u0900-\u097F\s]+/i) || [''])[0];
-        const trail = (w.match(/[^0-9a-z\u00C0-\u024F\u0900-\u097F\s]+$/i) || [''])[0];
-        let from = 0, i;
-        if (nw.length >= 3) {
-            while ((i = normText.indexOf(nw, from)) !== -1) {
-                let s = map[i], e = map[i + nw.length - 1] + 1;
-                // Include brackets/quotes that belong to the mistake, e.g. the "(" in "(C) Selling concept"
-                if (lead && text.slice(s - lead.length, s) === lead) s -= lead.length;
-                if (trail && text.slice(e, e + trail.length) === trail) e += trail.length;
-                ranges.push([s, e]);
-                from = i + nw.length;
-            }
-        } else if (w.length >= 2) {
-            // Short mistakes such as "(C)": only highlight an exact literal match.
-            const lw = w.toLowerCase();
-            while ((i = lowerText.indexOf(lw, from)) !== -1) {
-                ranges.push([i, i + lw.length]);
-                from = i + lw.length;
-            }
-        }
-    });
-    if (ranges.length === 0) return esc(text);
-
-    ranges.sort((a, b) => a[0] - b[0]);
-    const merged = [ranges[0].slice()];
-    for (const r of ranges.slice(1)) {
-        const last = merged[merged.length - 1];
-        if (r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
-        else merged.push(r.slice());
-    }
-    let out = '', pos = 0;
-    merged.forEach(([s, e]) => {
-        out += esc(text.slice(pos, s));
-        out += `<mark style="background: #fecaca; color: #991b1b; font-weight: 700; font-style: normal; padding: 0 3px; border-radius: 3px; border-bottom: 2px solid #dc2626; -webkit-print-color-adjust: exact; print-color-adjust: exact;">${esc(text.slice(s, e))}</mark>`;
-        pos = e;
-    });
-    return out + esc(text.slice(pos));
 }
 
 function getCorrectAnswer(markingSchemeText, index, questionNumber = '', questionsArr = []) {
