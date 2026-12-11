@@ -174,7 +174,7 @@ ${subjectDirectivesText}
    - 2-TIER SUB-PARTS (SUBPART OF A SUBPART): If a sub-part has its own sub-parts, format every level with parentheses: "Q17(a)(i)", "Q17(a)(ii)", "Q17(b)(i)", "Q17(b)(ii)", or "Q17(i)(a)". NEVER skip parentheses.
    - NEVER bundle multi-part questions into a single composite block.
 
---- VISUALLY IMPAIRED VERSIONS & POINT ALIGNMENT ---
+--- VISUALLY IMPAIRED VERSIONS, POINT ALIGNMENT & OR-CHOICE LABELS ---
 ${SHARED_GRADING_RULES}
 
 --- MANDATORY OUTPUT JSON SCHEMA ---

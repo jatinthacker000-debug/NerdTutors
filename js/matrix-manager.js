@@ -379,10 +379,94 @@ export function buildQuestionIndex(studentResults) {
                 maxMarks: Number(qItem.maxMarks) || qRecord.maxMarks,
                 feedback: qItem.feedback || 'No remarks provided.',
                 studentAnswerText: qItem.studentAnswerText || qItem.studentAnswer || '(No written text recorded)',
-                improvements: qItem.improvements || []
+                improvements: qItem.improvements || [],
+                questionText: qItem.questionText || qItem.text || ''
             });
         });
     });
+    mergeChoiceVariants(questionIndex);
+    return questionIndex;
+}
+
+/**
+ * Internal-choice (OR) questions: each student answers only one alternative, and the grader
+ * may label it Q6, Q6(i) or Q6(ii) from one script to the next. Left alone, each label becomes
+ * its own column, with "-" for every student whose answer sits under another label.
+ *
+ * Labels that share a parent (Q6 / Q6(i) / Q6(ii) -> Q6; Q17(a)(i) / Q17(a)(ii) -> Q17(a)) are
+ * folded into one question when:
+ *  - no student has an entry under more than one of them (compulsory sub-parts such as Q3(a)
+ *    and Q3(b) are answered together, so they are never folded), and
+ *  - they all carry the same marks (OR alternatives are always worth the same).
+ * Each response keeps the label it was graded under (originalQNum) and the alternative it
+ * shows, e.g. "(ii)" (option; empty when the grader wrote just the bare number).
+ */
+export function mergeChoiceVariants(questionIndex) {
+    const parentOf = (label) => {
+        const m = String(label).match(/^(Q\d+(?:\([^()]+\))*)\(([^()]+)\)$/);
+        return m ? m[1] : null;
+    };
+
+    // Repeat so nested choices (Q17(a)(i)/(ii)) fold first, then their parent can be checked.
+    for (let pass = 0; pass < 3; pass++) {
+        const groups = new Map();
+        questionIndex.forEach((rec, label) => {
+            const parent = parentOf(label);
+            if (!parent) return;
+            if (!groups.has(parent)) groups.set(parent, new Set());
+            groups.get(parent).add(label);
+        });
+        // A bare label (Q6) belongs with its suffixed variants (Q6(i), Q6(ii)).
+        groups.forEach((labels, parent) => {
+            if (questionIndex.has(parent)) labels.add(parent);
+        });
+
+        let changed = false;
+        groups.forEach((labelSet, parent) => {
+            const labels = Array.from(labelSet).sort(naturalQuestionSort);
+            if (labels.length < 2) return;
+            const recs = labels.map(l => questionIndex.get(l));
+
+            const marks = new Set(recs.map(r => Number(r.maxMarks) || 0));
+            if (marks.size !== 1) return;
+
+            const seen = new Set();
+            for (const rec of recs) {
+                for (const id of rec.responses.keys()) {
+                    if (seen.has(id)) return;
+                    seen.add(id);
+                }
+            }
+
+            const merged = {
+                qNum: parent,
+                maxMarks: recs[0].maxMarks,
+                text: (recs.find(r => r.text) || {}).text || '',
+                topic: recs.length && recs.every(r => r.topic && r.topic === recs[0].topic) ? recs[0].topic : undefined,
+                isChoice: true,
+                choiceLabels: labels,
+                responses: new Map()
+            };
+            if (!merged.topic) delete merged.topic;
+
+            labels.forEach((label, i) => {
+                const rec = recs[i];
+                const option = label === parent ? '' : label.slice(parent.length);
+                rec.responses.forEach((resp, id) => {
+                    merged.responses.set(id, {
+                        ...resp,
+                        originalQNum: resp.originalQNum || label,
+                        option: resp.option ? option + resp.option : option,
+                        questionText: resp.questionText || rec.text || ''
+                    });
+                });
+                questionIndex.delete(label);
+            });
+            questionIndex.set(parent, merged);
+            changed = true;
+        });
+        if (!changed) break;
+    }
     return questionIndex;
 }
 
@@ -570,14 +654,17 @@ export function renderQuestionMatrix(results) {
                 window._matrixDrawerCache[payloadKey] = {
                     ...resp,
                     qNum,
-                    questionText: qRecord.text
+                    questionText: resp.questionText || qRecord.text
                 };
+                const optTag = qRecord.isChoice && resp.option
+                    ? `<span class="cell-opt" style="font-size: 0.68rem; font-weight: 700; color: #64748b; margin-left: 2px;" title="Option attempted: ${escapeHtml(resp.originalQNum || '')}">${escapeHtml(resp.option)}</span>`
+                    : '';
 
                 rowCells += `
-                    <td class="matrix-cell ${tdClass}" onclick="window.openMatrixDrawerByKey('${payloadKey}')" title="Click to view details: ${score}/${max} (${qPct.toFixed(0)}%)">
+                    <td class="matrix-cell ${tdClass}" onclick="window.openMatrixDrawerByKey('${payloadKey}')" title="Click to view details: ${score}/${max} (${qPct.toFixed(0)}%)${resp.originalQNum ? ' · answered ' + escapeHtml(resp.originalQNum) : ''}">
                         <div class="matrix-cell-content">
                             <span class="cell-symbol">${symbol}</span>
-                            <span class="cell-score">${score}/${max}</span>
+                            <span class="cell-score">${score}/${max}</span>${optTag}
                         </div>
                     </td>
                 `;
@@ -609,6 +696,7 @@ export function renderQuestionMatrix(results) {
                 <td class="td-question">
                     <span style="font-weight: 800; color: #1e293b;">${escapeHtml(qNum)}</span>
                     <span style="background: #f1f5f9; color: #475569; padding: 2px 5px; border-radius: 4px; font-size: 0.72rem; font-weight: 700; margin-left: 4px;">${maxM}M</span>
+                    ${qRecord.isChoice ? `<span style="background: #ede9fe; color: #6d28d9; padding: 2px 5px; border-radius: 4px; font-size: 0.68rem; font-weight: 800; margin-left: 4px;" title="Internal choice: students answered one of ${escapeHtml(qRecord.choiceLabels.join(', '))}">OR</span>` : ''}
                 </td>
                 ${topicCellHtml}
                 ${rowCells}
@@ -1155,7 +1243,8 @@ if (typeof window !== 'undefined') {
 
         document.getElementById('drawerSessionLabel').textContent = data.sessionName || 'Exam Session';
         document.getElementById('drawerStudentName').textContent = data.studentName || 'Student Details';
-        document.getElementById('drawerQuestionNumber').textContent = `Question ${data.qNum} · Max Marks: ${data.maxMarks}`;
+        const answeredLabel = data.originalQNum && data.originalQNum !== data.qNum ? ` · Answered ${data.originalQNum}` : '';
+        document.getElementById('drawerQuestionNumber').textContent = `Question ${data.qNum}${answeredLabel} · Max Marks: ${data.maxMarks}`;
         document.getElementById('drawerScoreValue').textContent = `${data.score} / ${data.maxMarks}`;
 
         const badgeContainer = document.getElementById('drawerScoreBadge');
@@ -1507,7 +1596,7 @@ export function exportMatrixCsv() {
         const qRec = qIndex.get(qNum);
         const topicName = resolveQuestionTopic(qNum, qRec, activeSession, matrixState.sessions);
         const row = [
-            `"${qNum} (${qRec.maxMarks} Marks)"`,
+            `"${qNum} (${qRec.maxMarks} Marks)${qRec.isChoice ? ' - OR: ' + qRec.choiceLabels.join(' / ') : ''}"`,
             `"${topicName.replace(/"/g, '""')}"`
         ];
         let earned = 0;
@@ -1754,7 +1843,7 @@ function buildExamDetailHtml(exam, qTypeVal, { pageBreak }) {
     questions.forEach(q => {
         const rec = qIndex.get(q);
         const topic = resolveQuestionTopic(q, rec, exam.session, []);
-        thead += `<th class="qh"><div class="qn">${escapeHtml(q)} <span class="m">${pdfFmtNum(rec.maxMarks)}M</span></div>${topic && topic !== '-' ? `<div class="tp">${escapeHtml(topic)}</div>` : ''}</th>`;
+        thead += `<th class="qh"><div class="qn">${escapeHtml(q)} <span class="m">${pdfFmtNum(rec.maxMarks)}M${rec.isChoice ? ' · OR' : ''}</span></div>${topic && topic !== '-' ? `<div class="tp">${escapeHtml(topic)}</div>` : ''}</th>`;
     });
     thead += '<th class="sum">Total</th></tr>';
 
@@ -1771,7 +1860,8 @@ function buildExamDetailHtml(exam, qTypeVal, { pageBreak }) {
             const pct = max > 0 ? (resp.score / max) * 100 : 0;
             const cls = pdfCellClass(pct);
             const sym = cls === 'red' ? (resp.score <= 0 ? '✗' : '!') : (cls === 'light' ? '!' : '✓');
-            tds += `<td class="c ${cls}">${sym} ${pdfFmtNum(resp.score)}/${pdfFmtNum(max)}</td>`;
+            const opt = rec.isChoice && resp.option ? ` <span class="opt">${escapeHtml(resp.option)}</span>` : '';
+            tds += `<td class="c ${cls}">${sym} ${pdfFmtNum(resp.score)}/${pdfFmtNum(max)}${opt}</td>`;
         });
         const pct = st.max > 0 ? (st.total / st.max) * 100 : 0;
         tbody += `<tr><td class="rk">${rank}</td><td class="nm">${escapeHtml(st.r.studentName || 'Anonymous Student')}</td>${tds}
@@ -1871,6 +1961,7 @@ td.sum, th.sum { background: #f8fafc; font-weight: 800; white-space: nowrap; }
 .dettbl th.qh { vertical-align: top; padding: 3px 2px; }
 .dettbl .qn { font-weight: 800; white-space: nowrap; }
 .dettbl .qn .m { background: #e2e8f0; border-radius: 3px; padding: 0 2px; font-size: 0.85em; color: #475569; }
+.dettbl td.c .opt { font-size: 0.8em; font-weight: 600; color: #64748b; }
 .dettbl .tp { font-weight: 500; font-size: 0.82em; line-height: 1.15; color: #475569; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: normal; overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; }
 .rank table { width: auto; min-width: 260px; font-size: 10pt; }
 .rank th { text-align: left; padding: 4px 10px; }
@@ -2090,6 +2181,7 @@ export function printMatrixPdf() {
   <span><i style="background:#fef9c3;border-color:#fde047"></i>31–60%</span>
   <span><i style="background:#fee2e2;border-color:#fca5a5"></i>≤ 30%</span>
   <span><i style="background:#f1f5f9"></i>Absent / not in paper</span>
+  <span><b>OR</b> = internal choice; (i)/(ii) after a score = option the student answered</span>
   ${multi ? '<span><span class="up">▲</span>/<span class="down">▼</span> change in percentage points vs previous test</span>' : ''}
 </div>
 ${content}
