@@ -281,6 +281,7 @@ ${body.evolvedDirectives.map((d, i) => `${i + 1}. ${d}`).join('\n')}
 🔴 MANDATORY QUESTION PAPER LAYOUT & WEIGHT MATRIX (IMMUTABLE):
 ${body.questionLayout.map(ql => `- ${ql.questionNumber}: Max Marks = ${ql.maxMarks}${ql.type ? ` (${ql.type})` : ''}${ql.correctOption ? ` [Correct Option: ${ql.correctOption}]` : ''}`).join('\n')}
 You MUST follow this exact list of question numbers and weights. Do NOT alter maxMarks or skip listed questions.
+For an internal-choice (OR) question, label the entry with the alternative the student answered, as the INTERNAL CHOICE rule says (e.g. "Q6(ii)"), even if the list shows only "Q6".
 `;
         }
 

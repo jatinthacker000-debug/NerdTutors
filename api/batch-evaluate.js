@@ -710,6 +710,7 @@ CRITICAL CONSTRAINTS:
 4. UNIVERSAL QUESTION LABELS & WEIGHTS:
    - Match the question numbers and maxMarks exactly as written in the Marking Scheme headers (e.g. if the scheme has Q1, Q2, Q3... or sub-parts like Q3(a), Q3(b), use those exact labels).
    - Never invent unlisted question numbers, and never alter question maxMarks weights.
+   - Internal-choice (OR) questions are the one exception: always add the attempted alternative's label (see INTERNAL CHOICE rule below).
 5. MATH NOTATION IN OUTPUT: ${PLAIN_MATH_NOTATION_RULE}
 6. MCQ FIELDS: For every MCQ / Assertion-Reason question, fill "studentOption" and "correctOption" with the option letters (A-D); use null for other questions.
 7. ${SHARED_GRADING_RULES}
