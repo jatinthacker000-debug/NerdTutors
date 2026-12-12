@@ -914,6 +914,8 @@ export function validateReportDetailed(parsed) {
         if (q.viVersion) add(q.qNum, 'vi', `${q.qNum}: the student answered the version for visually impaired candidates instead of the regular question. Check that this was allowed and confirm the marks.`);
 
         const extra = extraByQ.get(q.qNum) || extraByQ.get((q.qNum.match(/^Q\d+/) || [''])[0]) || 0;
+        // A teacher who typed the question's marks in directly has the final word on them.
+        const teacherSetMarks = Boolean(q.teacherEdited && q.teacherEdited.manual);
         if (q.points.length) {
             q.points.forEach(p => {
                 if (!isHalfStep(p.marks)) add(q.qNum, 'step', `${q.qNum} ${p.id}: ${fmtMarks(p.marks)} marks is not a step of 1 or 0.5.`);
@@ -922,11 +924,11 @@ export function validateReportDetailed(parsed) {
             // Points beyond the maximum are capped ("any TWO points": a student who writes 3 still
             // gets 2), so the expected mark is the point total limited to the question maximum.
             const expected = Math.min(pSum + extra, q.max);
-            if (!near(expected, q.score)) {
+            if (!teacherSetMarks && !near(expected, q.score)) {
                 const extraTxt = extra ? ` + extra ${fmtMarks(extra)}` : '';
                 add(q.qNum, 'sum', `${q.qNum}: point marks add to ${fmtMarks(pSum)}${extraTxt}, but the question was given ${fmtMarks(q.score)}.`);
             }
-        } else if (q.score > 0 && q.max > 1 && q.score < q.max - 0.001 && !near(extra, q.score)) {
+        } else if (!teacherSetMarks && q.score > 0 && q.max > 1 && q.score < q.max - 0.001 && !near(extra, q.score)) {
             // MCQs (1 mark) are a single answer key, so they need no P# breakdown.
             // Full-mark questions carry no points (the grader lists them only where marks were lost).
             const unlinked = q.score - extra;
