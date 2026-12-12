@@ -17,8 +17,8 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=9';
-import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=9';
+import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=10';
+import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=10';
 
 const SUBJECTS_BY_GRADE = {
     'Class 10th': ['Social Science', 'Mathematics'],

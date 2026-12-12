@@ -515,6 +515,49 @@ export function cleanModelPoints(schemeText, qNum, points = []) {
     return model.map(m => ({ id: m.id, status: 'missing', text: m.text }));
 }
 
+/** Subjects whose report shows the scheme's whole worked solution instead of P1/P2 bullets. */
+export function isFullSolutionSubject(subject) {
+    return /\bmath(?:s|ematics)?\b/i.test(String(subject || ''));
+}
+
+/**
+ * The scheme's own worked solution for one question (or sub-part), line by line as the scheme
+ * writes it, for subjects where students need every step (maths). Only the "Q12." label,
+ * markdown, the VI version and examiner notes ("Award …", "Note …", "Topic: …") are left out;
+ * step mark tags such as "(1)" or "(½)" stay, so students see what each step is worth.
+ * With alternatives ("OR"), the one whose lines match the checker's point names best.
+ */
+export function getFullSolution(schemeText, qNum, pointNames = []) {
+    const block = getSchemeBlock(schemeText, qNum);
+    if (!block) return [];
+    const blockLines = block.split('\n');
+    // The first step often sits on the heading line itself ("Q37. (i) Area = … (1)")
+    blockLines[0] = blockLines[0].replace(/^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\s*(?:\([a-z]{1,4}\))*\s*[.:)\]]?\s*/i, '');
+    const groups = [[]];
+    blockLines.forEach(l => {
+        const line = stripMarkdown(l).replace(/^>\s*/, '').trim();
+        if (!line) return;
+        if (/^\s*\(?OR\)?\s*:?\s*$/.test(line) || (OR_LINE_RE.test(line) && /^\s*\(?OR\)?\s*(?:question|method|alternative)/i.test(line))) {
+            if (groups[groups.length - 1].length) groups.push([]);
+            return;
+        }
+        if (isNoiseLine(line)) return;
+        groups[groups.length - 1].push({ text: line });
+    });
+    const filled = groups.filter(g => g.length);
+    if (!filled.length) return [];
+    // Score each alternative on whole lines (words and numbers), not just the text before a ":"
+    const names = (pointNames || []).filter(Boolean);
+    const words = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9.\s]/g, ' ').split(/\s+/).filter(w => w.length > 2 || /\d/.test(w)));
+    const score = (g) => names.reduce((sum, nm) => {
+        const A = words(nm);
+        return sum + Math.max(0, ...g.map(x => { const B = words(x.text); let n = 0; A.forEach(w => { if (B.has(w)) n++; }); return A.size ? n / A.size : 0; }));
+    }, 0);
+    let best = filled[0], bestScore = names.length ? score(best) : 0;
+    if (names.length) filled.slice(1).forEach(g => { const sc = score(g); if (sc > bestScore + 1e-9) { best = g; bestScore = sc; } });
+    return best.map(x => x.text);
+}
+
 /**
  * Question -> { topic, ncertPage } from the marking scheme.
  * Supports per-question "Topic: X" lines and a "question-to-topic mapping" section
@@ -1017,10 +1060,12 @@ function renderMcqLine(q, schemeText, tag = '') {
         </div>`;
 }
 
-function renderQuestionCard(q, extras, schemeText, tag = '') {
+function renderQuestionCard(q, extras, schemeText, tag = '', fullSolution = false) {
     if (q.max <= 1 && q.points.length <= 1 && !extras.length) return renderMcqLine(q, schemeText, tag);
     const lost = q.score <= 0 ? 'zero' : 'partial';
-    const modelPts = cleanModelPoints(schemeText, q.qNum, q.points);
+    // Maths: the whole worked solution from the scheme, step by step (P1/P2 bullets don't teach the method)
+    const solution = fullSolution ? getFullSolution(schemeText, q.qNum, q.points.map(p => p.name)) : [];
+    const modelPts = solution.length ? [] : cleanModelPoints(schemeText, q.qNum, q.points);
     const isMcq = q.max <= 1 && !q.points.length;
 
     let body = '';
@@ -1042,7 +1087,13 @@ function renderQuestionCard(q, extras, schemeText, tag = '') {
         body += `<p class="q-extra">${extras.map(e => `<span class="extra-tag">+${fmtMarks(e.marks)} extra point</span> "${escM(e.quote)}"`).join('<br>')}</p>`;
     }
 
-    if (modelPts.length) {
+    if (solution.length) {
+        body += `
+            <div class="model-box solution-box">
+                <strong>🔑 Correct solution (from marking scheme):</strong>
+                <div class="sol-lines">${solution.map(l => `<div class="sol-line">${escM(l)}</div>`).join('')}</div>
+            </div>`;
+    } else if (modelPts.length) {
         body += `
             <div class="model-box">
                 <strong>🔑 ${q.points.length ? 'What you missed (model points)' : (isMcq ? 'Correct answer' : 'Model points')}:</strong>
@@ -1089,6 +1140,7 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
     const timeStr = d.toLocaleTimeString();
 
     const extrasFor = (qNum) => parsed.extraPoints.filter(e => e.questionNumber === qNum);
+    const fullSolution = isFullSolutionSubject(meta.subject);
     // Maths-style steps can be worth more than 1 mark; the legend then explains "given/worth".
     const hasWeightedPoints = parsed.questions.some(q => q.points.some(p => (p.max && !near(p.max, 1)) || p.marks > 1));
 
@@ -1098,7 +1150,7 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
             ? ` <span class="edit-tag">✏️ Teacher edited${q.teacherEdited.originalScore !== undefined ? ` (AI gave ${fmtMarks(q.teacherEdited.originalScore)}/${fmtMarks(q.max)})` : ''}</span>`
             : '';
         if (mode === 'teacher' && q.viVersion) tag += ' <span class="vi-tag">⚠️ Answered VI version</span>';
-        return q.score >= q.max ? renderFullLine(q, extras, tag) : renderQuestionCard(q, extras, schemeText, tag);
+        return q.score >= q.max ? renderFullLine(q, extras, tag) : renderQuestionCard(q, extras, schemeText, tag, fullSolution);
     }).join('');
 
     const topicTable = topics.length ? `
@@ -1426,6 +1478,8 @@ export function getReportCss() {
         .model-box { margin-top: 0.25rem; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 0.35rem 0.6rem; border-radius: 6px; font-size: 0.78rem; color: #15803d; }
         .model-box ul { margin: 0.15rem 0 0; }
         .model-box li { color: #166534; font-size: 0.78rem; margin-bottom: 0.1rem; }
+        .solution-box .sol-lines { margin-top: 0.2rem; }
+        .solution-box .sol-line { color: #166534; font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; break-inside: avoid; page-break-inside: avoid; }
 
         .qwise td:first-child { white-space: nowrap; }
         .class-summary-page .header p { color: #7c2d12; }

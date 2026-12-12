@@ -17,7 +17,7 @@
 // Firestore write is passed in by session-manager.js.
 // ============================================
 
-import { parseR14, validateReportDetailed, getModelPoints, normQ, fmtMarks, esc } from '../report-card/report-builder.js?v=9';
+import { parseR14, validateReportDetailed, getModelPoints, normQ, fmtMarks, esc } from '../report-card/report-builder.js?v=10';
 
 const STATUS_MARKS = { full: 1, half: 0.5, missing: 0 };
 const STATUS_LABEL = { full: 'Full', half: 'Half', missing: 'Missing' };
