@@ -27,7 +27,7 @@ erDiagram
         string examGroup "Exam Group Alias"
         string class "Class 10th | Class 12th"
         string subject "Economics | Accountancy | Business Studies | Social Science"
-        string targetGroup "Both | Morning | Evening"
+        string targetGroup "Both | any group name"
         string examYear "2023 | 2024 | 2026 | Standard"
         string examSet "Standard / All | Set 1 | Set 2 | Custom"
         number maxMarks "Total Paper Weight (e.g. 100, 80, 40, 30)"
@@ -158,7 +158,7 @@ A fundamental architectural constraint governs where data is written:
 | `examGroup` | `string` | Yes | `name` | Logical grouping alias; set equal to `name` during creation. |
 | `class` | `string` | Yes | `"Class 12th"` | Target academic grade. Strictly constrained to `"Class 10th"` or `"Class 12th"`. |
 | `subject` | `string` | Yes | `"Economics"` | Academic subject. Must conform to Class-Subject alignment rules. |
-| `targetGroup` | `string` | No | `"Both"` | Student batch audience: `"Both"`, `"Morning"`, or `"Evening"`. |
+| `targetGroup` | `string` | No | `"Both"` | Group the test is for: `"Both"` (every group) or any group name typed in when making the test. Group lists are built from the tests themselves (`js/group-utils.js`). |
 | `examYear` | `string` | No | `"2023"` | Academic examination year (e.g., `"2023"`, `"2024"`, `"2026"`, `"Standard"`). |
 | `examSet` | `string` | No | `"Standard / All"` | Examination paper set variant: `"Standard / All"`, `"Set 1"`, `"Set 2"`, or custom text. |
 | `maxMarks` | `number` | Yes | `100` | Paper total maximum marks (`parseInt(sessionMaxMarks) \|\| 100`). Invariant: `maxMarks > 0`. |
@@ -212,7 +212,7 @@ A fundamental architectural constraint governs where data is written:
 | `studentId` | `string` \| `null` | No | `null` | Firebase Auth UID (`auth.currentUser.uid`) if authenticated; `null` for anonymous or batch submissions. |
 | `class` | `string` | Yes | `"Class 12th"` | Academic grade: strictly `"Class 10th"` or `"Class 12th"`. |
 | `subject` | `string` | Yes | `"Economics"` | Aligned academic subject string. |
-| `batch` / `targetGroup` | `string` | No | `"Both"` | Student batch tag (`"Both"`, `"Morning"`, `"Evening"`). |
+| `batch` / `targetGroup` | `string` | No | `"Both"` | Student group. A test made for one group saves that group as `batch`; read through `groupOfResult()` in `js/group-utils.js`. |
 | `examYear` | `string` | No | `"Standard"` | Snapshot of exam academic year. |
 | `examSet` | `string` | No | `"Standard / All"` | Question paper set variant. |
 | `score` | `number` | Yes | `0` | Final awarded score. **Hard-clamped:** strictly `0 <= score <= maxMarks`. |

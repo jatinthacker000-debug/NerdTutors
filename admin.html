@@ -119,13 +119,15 @@
                                     </select>
                                 </div>
                                 <div class="form-group">
-                                    <label for="sessionBatch">Batch / Target Group *</label>
+                                    <label for="sessionBatch">Group (who takes this test) *</label>
                                     <select id="sessionBatch" required>
-                                        <option value="Both" selected>Both (OSEM & Nalanda)</option>
+                                        <option value="Both" selected>Both / all groups</option>
                                         <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
                                         <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
                                         <option value="Others">Others</option>
+                                        <option value="__new_group__">➕ Add a new group…</option>
                                     </select>
+                                    <input type="text" id="sessionNewGroup" maxlength="60" placeholder="Type the new group name, e.g. Sunday Batch 12" style="display: none; margin-top: 0.5rem;">
                                 </div>
                             </div>
 
@@ -950,13 +952,16 @@
                             </select>
                         </div>
                         <div class="form-group">
-                            <label for="editSessionBatch">Batch / Group *</label>
+                            <label for="editSessionBatch">Group (who takes this test) *</label>
                             <select id="editSessionBatch" required>
-                                <option value="Both">Both (OSEM & Nalanda)</option>
+                                <option value="Both">Both / all groups</option>
                                 <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
                                 <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
                                 <option value="Others">Others</option>
+                                <option value="__new_group__">➕ Add a new group…</option>
                             </select>
+                            <input type="text" id="editSessionNewGroup" maxlength="60" placeholder="Type the new group name" style="display: none; margin-top: 0.5rem;">
+                            <small style="display: block; margin-top: 0.35rem; color: #64748b;">Changing the group also moves this test's results to that group on the dashboard.</small>
                         </div>
                     </div>
 
@@ -1204,7 +1209,7 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=277"></script>
+    <script type="module" src="admin.js?v=278"></script>
 </body>
 
 </html>

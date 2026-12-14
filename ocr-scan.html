@@ -516,6 +516,7 @@
             serverTimestamp 
         } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
         import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
+        import { ALL_GROUPS, BUILT_IN_GROUPS, normalizeGroup, isSpecificGroup, collectGroups, fillGroupSelect, groupOfResult } from './js/group-utils.js?v=1';
 
         // State variables
         let uploadedFiles = [];
@@ -691,13 +692,21 @@
         }
 
         function isSessionForBatch(session, chosenBatch) {
-            if (!chosenBatch || chosenBatch === 'Both') return true;
-            const group = session.targetGroup || 'Both';
-            if (group === 'Both') return true;
-            if ((chosenBatch === 'Nerd Tutors Nalanda' || chosenBatch === 'Nalanda') && (group === 'Nerd Tutors Nalanda' || group === 'Nalanda')) {
-                return true;
-            }
-            return group === chosenBatch;
+            if (!isSpecificGroup(chosenBatch)) return true;
+            if (!isSpecificGroup(session.targetGroup)) return true;
+            return normalizeGroup(session.targetGroup).toLowerCase() === normalizeGroup(chosenBatch).toLowerCase();
+        }
+
+        /** Groups offered to students: the built-in ones plus every group an active test is for. */
+        function populateGroupDropdown() {
+            if (!studentBatch) return;
+            const active = allSessions.filter(s => s.status !== 'inactive');
+            const groups = collectGroups([...BUILT_IN_GROUPS.map(g => ({ targetGroup: g })), ...active]);
+            const saved = localStorage.getItem('ocr_scan_studentBatch');
+            fillGroupSelect(studentBatch, groups, {
+                bothLabel: 'Both (Show All Tests)',
+                value: saved !== null ? (normalizeGroup(saved) || ALL_GROUPS) : studentBatch.value
+            });
         }
 
         // Form persistence functions (Cache memory)
@@ -826,6 +835,7 @@
                 querySnapshot.forEach(docSnap => {
                     allSessions.push({ id: docSnap.id, ...docSnap.data() });
                 });
+                populateGroupDropdown();
                 populateYearDropdown();
                 populateExaminationDropdown();
                 
@@ -1484,7 +1494,8 @@
                 const docRef = await addDoc(collection(db, 'testResults'), {
                     studentName: studentNameInput.value.trim(),
                     studentId: auth.currentUser ? auth.currentUser.uid : null,
-                    batch: studentBatch ? studentBatch.value : 'Both',
+                    // A test made for one group always saves its results in that group
+                    batch: groupOfResult({ batch: studentBatch ? studentBatch.value : ALL_GROUPS }, selectedSession),
                     class: studentClass.value,
                     subject: studentSubject.value,
                     sessionId: selectedSession.id,

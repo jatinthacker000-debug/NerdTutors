@@ -15,12 +15,15 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown, resolveQuestionTopic } from './js/matrix-manager.js?v=277';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=10';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=14';
-import { renderWeaknessReport } from './js/weakness-report.js?v=9';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=278';
+import { parseR14 } from './js/report-card/report-builder.js?v=11';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=11';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=15';
+import { renderWeaknessReport } from './js/weakness-report.js?v=10';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
-import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
+import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';
+import { studentKey as nameKey, resultPct, resultMarks, overallPct as overallPct_, latestAttempts, bandOf, BAND_LABEL, BAND_COLOR, WEAK_BELOW, STRONG_FROM } from './js/analysis-rules.js?v=1';
+import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=264';
 
 // Robust HTML escaping
 const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -76,6 +79,7 @@ const elements = {
     studentsGrid: document.getElementById('studentsGrid'),
     studentSearchInput: document.getElementById('studentSearchInput'),
     studentClassFilter: document.getElementById('studentClassFilter'),
+    studentGroupFilter: document.getElementById('studentGroupFilter'),
     studentSubjectFilter: document.getElementById('studentSubjectFilter'),
     studentSortFilter: document.getElementById('studentSortFilter'),
 
@@ -177,8 +181,18 @@ async function loadTestResults() {
             });
         }
 
+        // Group of each result: a test made for one group puts all its results in that group.
+        // Kept in memory only (the stored value is kept as storedBatch); nothing is written back.
+        assignResultGroups();
+
         // Sort in memory by date descending
         appState.testResults.sort((a, b) => b.submittedAt - a.submittedAt);
+
+        // Only the latest attempt per student per test counts in the analysis (shared rule).
+        // Older attempts stay in the Results list, marked "Older attempt".
+        const { latest, superseded } = latestAttempts(appState.testResults);
+        appState.latestResults = latest;
+        appState.testResults.forEach(r => { r._olderAttempt = superseded.has(r); });
 
         appState.filteredResults = [...appState.testResults];
 
@@ -200,7 +214,7 @@ async function loadTestResults() {
         if (currentPage === 'weakness') renderWeaknessPage();
 
         // Update Student Progress Chart with real data
-        loadRealDataIntoProgressChart(appState.testResults);
+        loadRealDataIntoProgressChart(appState.latestResults);
 
     } catch (error) {
         console.error('❌ Error loading results:', error);
@@ -208,24 +222,48 @@ async function loadTestResults() {
     }
 }
 
+// ==================== GROUPS ====================
+/**
+ * Set result.batch to the result's group, spelled the same way everywhere
+ * (so every filter, table, chart and report that reads result.batch agrees).
+ */
+function assignResultGroups() {
+    const sessions = analyticsSessions || [];
+    const sessById = new Map(sessions.map(s => [s.id, s]));
+    const canon = groupCanonicalizer(collectGroups(sessions, appState.testResults));
+    appState.testResults.forEach(r => {
+        if (r.storedBatch === undefined) r.storedBatch = r.batch ?? null;
+        const sess = r.sessionId ? sessById.get(r.sessionId) : null;
+        r.batch = canon(groupOfResult({ batch: r.storedBatch, targetGroup: r.targetGroup }, sess)) || ALL_GROUPS;
+    });
+    refreshGroupFilters();
+}
+
+/** Fill every group filter on the dashboard with the groups found in the results. */
+function refreshGroupFilters() {
+    const groups = collectGroups([], appState.testResults);
+    const hasShared = appState.testResults.some(r => r.batch === ALL_GROUPS);
+    const opts = { allLabel: 'All Groups', bothLabel: hasShared ? 'Both / no group' : undefined };
+    ['batchFilter', 'analyticsBatchFilter', 'exportBatchFilter', 'matrixBatchFilter', 'studentGroupFilter']
+        .forEach(id => fillGroupSelect(document.getElementById(id), groups, opts));
+}
+
 // ==================== UPDATE STATISTICS ====================
 function updateStats() {
     // Total unique students - aggregate by normalized student name with fallback
-    const uniqueStudents = new Set(appState.testResults.map(r => {
-        const name = (r.studentName || r.name || r.student || '').trim().toLowerCase();
-        return name || (r.studentId ? 'id_' + r.studentId : 'res_' + r.id);
+    const latestResults = appState.latestResults || appState.testResults;
+    const uniqueStudents = new Set(latestResults.map(r => {
+        const name = (r.studentName || r.name || r.student || '').trim();
+        return name ? nameKey(name) : (r.studentId ? 'id_' + r.studentId : 'res_' + r.id);
     }));
     elements.totalStudents.textContent = uniqueStudents.size;
 
-    // Total tests
-    elements.totalTests.textContent = appState.testResults.length;
+    // Total tests (latest attempt per student per test)
+    elements.totalTests.textContent = latestResults.length;
 
-    // Average score
-    if (appState.testResults.length > 0) {
-        const avgPercentage = appState.testResults.reduce((sum, r) => {
-            const percent = parseFloat(r.percentage) || 0;
-            return sum + percent;
-        }, 0) / appState.testResults.length;
+    // Average score (latest attempts, exact % from the saved marks)
+    if (latestResults.length > 0) {
+        const avgPercentage = latestResults.reduce((sum, r) => sum + resultPct(r), 0) / latestResults.length;
 
         elements.avgScore.textContent = `${avgPercentage.toFixed(1)}%`;
     } else {
@@ -264,10 +302,8 @@ function renderTable() {
         const row = document.createElement('tr');
 
         // Parse percentage
-        const percentage = parseFloat(result.percentage) || 0;
-        let scoreClass = 'score-medium';
-        if (percentage >= 80) scoreClass = 'score-high';
-        if (percentage < 50) scoreClass = 'score-low';
+        const percentage = resultPct(result);
+        const scoreClass = { strong: 'score-high', average: 'score-medium', weak: 'score-low' }[bandOf(percentage)] || 'score-medium';
 
         // Format date
         const date = new Date(result.submittedAt);
@@ -275,7 +311,7 @@ function renderTable() {
         const timeStr = date.toLocaleTimeString();
 
         row.innerHTML = `
-                <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}</td>
+                <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}${result._olderAttempt ? ' <span title="This student has a newer result for the same test. Only the newest one counts in the analysis." style="display:inline-block;margin-left:0.35rem;padding:0.05rem 0.4rem;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:0.7rem;font-weight:700;">Older attempt</span>' : ''}</td>
                 <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(result.batch || result.targetGroup || 'Both')}</span></td>
                 <td>${escapeHtml(result.studentId?.substring(0, 8) || '-')}</td>
                 <td>${dateStr}<br><small style="color: #94a3b8;">${timeStr}</small></td>
@@ -309,7 +345,7 @@ function initCharts() {
     appState.charts.scoreDistribution = new Chart(scoreCtx, {
         type: 'doughnut',
         data: {
-            labels: ['Strong / Mastered (>90%)', 'Need Improvement (60%–90%)', 'Critical (<60%)'],
+            labels: [BAND_LABEL.strong, BAND_LABEL.average, BAND_LABEL.weak],
             datasets: [{
                 data: [0, 0, 0],
                 backgroundColor: [
@@ -341,14 +377,11 @@ function updateCharts() {
         return;
     }
 
-    // Update Score Distribution using standardized 3-tier quartiles:
-    // >90% (Strong), 60%-90% (Need Improvement), <60% (Critical)
-    const strong = appState.testResults.filter(r => parseFloat(r.percentage) > 90).length;
-    const improving = appState.testResults.filter(r => {
-        const p = parseFloat(r.percentage);
-        return p >= 60 && p <= 90;
-    }).length;
-    const critical = appState.testResults.filter(r => parseFloat(r.percentage) < 60).length;
+    // Score distribution in the shared bands, latest attempt per student per test
+    const latestResults = appState.latestResults || appState.testResults;
+    const strong = latestResults.filter(r => bandOf(resultPct(r)) === 'strong').length;
+    const improving = latestResults.filter(r => bandOf(resultPct(r)) === 'average').length;
+    const critical = latestResults.filter(r => bandOf(resultPct(r)) === 'weak').length;
 
     appState.charts.scoreDistribution.data.datasets[0].data = [strong, improving, critical];
     appState.charts.scoreDistribution.update();
@@ -383,10 +416,10 @@ function applyFilters() {
         if (typeFilter === 'text' && result.testType === 'mcq') return false;
 
         // Score filter
-        const percentage = parseFloat(result.percentage) || 0;
-        if (scoreFilter === 'high' && percentage < 80) return false;
-        if (scoreFilter === 'medium' && (percentage < 50 || percentage >= 80)) return false;
-        if (scoreFilter === 'low' && percentage >= 50) return false;
+        const scoreBand = bandOf(resultPct(result));
+        if (scoreFilter === 'high' && scoreBand !== 'strong') return false;
+        if (scoreFilter === 'medium' && scoreBand !== 'average') return false;
+        if (scoreFilter === 'low' && scoreBand !== 'weak') return false;
 
         // Date filter
         const testDate = new Date(result.submittedAt);
@@ -581,17 +614,15 @@ function renderFullTable() {
     appState.filteredResults.forEach(result => {
         const row = document.createElement('tr');
 
-        const percentage = parseFloat(result.percentage) || 0;
-        let scoreClass = 'score-medium';
-        if (percentage >= 80) scoreClass = 'score-high';
-        if (percentage < 50) scoreClass = 'score-low';
+        const percentage = resultPct(result);
+        const scoreClass = { strong: 'score-high', average: 'score-medium', weak: 'score-low' }[bandOf(percentage)] || 'score-medium';
 
         const date = new Date(result.submittedAt);
         const dateStr = date.toLocaleDateString();
         const timeStr = date.toLocaleTimeString();
 
         row.innerHTML = `
-                <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}</td>
+                <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}${result._olderAttempt ? ' <span title="This student has a newer result for the same test. Only the newest one counts in the analysis." style="display:inline-block;margin-left:0.35rem;padding:0.05rem 0.4rem;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:0.7rem;font-weight:700;">Older attempt</span>' : ''}</td>
                 <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(result.batch || result.targetGroup || 'Both')}</span></td>
                 <td>${escapeHtml(result.studentId?.substring(0, 8) || '-')}</td>
                 <td>${dateStr}<br><small style="color: #94a3b8;">${timeStr}</small></td>
@@ -728,13 +759,11 @@ function renderRecentResults() {
         const date = new Date(result.submittedAt);
         const testType = result.testType || 'text';
 
-        let scoreClass = 'score-medium';
-        const percentage = parseFloat(result.percentage) || 0;
-        if (percentage >= 80) scoreClass = 'score-high';
-        if (percentage < 50) scoreClass = 'score-low';
+        const percentage = resultPct(result);
+        const scoreClass = { strong: 'score-high', average: 'score-medium', weak: 'score-low' }[bandOf(percentage)] || 'score-medium';
 
         row.innerHTML = `
-            <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}</td>
+            <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}${result._olderAttempt ? ' <span title="This student has a newer result for the same test. Only the newest one counts in the analysis." style="display:inline-block;margin-left:0.35rem;padding:0.05rem 0.4rem;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:0.7rem;font-weight:700;">Older attempt</span>' : ''}</td>
             <td>${date.toLocaleDateString()}</td>
             <td><span class="score-badge ${scoreClass}">${escapeHtml(result.percentage || '0%')}</span></td>
             <td><span class="type-badge ${escapeHtml(testType)}">${escapeHtml(testType.toUpperCase())}</span></td>
@@ -760,66 +789,38 @@ function extractStudentCriticalGaps(student) {
 
     const topicStats = new Map();
 
-    student.tests.forEach(test => {
-        // Find the authoritative testSession document containing topicMap
-        const testSession = (appState.sessions || analyticsSessions || []).find(s => s.id === test.sessionId);
+    const allSessions = appState.sessions || analyticsSessions || [];
+    const newStat = (name) => ({
+        name,
+        totalEarned: 0,
+        totalPossible: 0,
+        failCount: 0,
+        testAttempts: new Set(),
+        questions: []
+    });
 
-        // Robust extraction across all test schema variants (breakdown, results, answers, evaluation)
-        const items = test.breakdown || test.results || test.answers || 
-            (test.evaluation && (test.evaluation.breakdown || test.evaluation.results)) || [];
+    student.tests.forEach(test => {
+        // The test session holds the marking scheme and topic map
+        const testSession = allSessions.find(s => s.id === test.sessionId) || null;
         const examName = formatExamName(test.sessionName || test.name || (testSession ? testSession.name : 'Test'));
         const testSubject = test.subject || (testSession ? testSession.subject : '') || student.subject || 'Curriculum';
 
-        if (Array.isArray(items) && items.length > 0) {
-            items.forEach((q, idx) => {
-                const earned = Number(q.earnedMarks ?? q.marksAwarded ?? q.score ?? q.earned ?? 0);
-                const maxM = Number(q.maxMarks ?? q.marks ?? q.max ?? 1);
+        // Same question topics as the report card and weakness report (no keyword guessing)
+        let parsed = null;
+        try {
+            parsed = parseR14(test, (testSession && testSession.markingScheme) || '', testSession);
+        } catch (e) {
+            console.warn('Could not read question topics for', examName, e);
+        }
+
+        if (parsed && parsed.questions.length > 0) {
+            parsed.questions.forEach(q => {
+                const earned = Number(q.score) || 0;
+                const maxM = Number(q.max) || 0;
                 if (maxM <= 0) return;
 
-                const rawQ = q.questionNumber || q.qNum || q.number || ('Q' + (idx + 1));
-                let topicName = q.topic || q.chapter;
-
-                if (!topicName && typeof resolveQuestionTopic === 'function') {
-                    topicName = resolveQuestionTopic(rawQ, q, testSession, appState.sessions || analyticsSessions || []);
-                }
-
-                if (!topicName || topicName === 'General Concept' || topicName === '-') {
-                    const txt = ((q.questionText || '') + ' ' + (q.feedback || '')).toLowerCase();
-                    if (txt.includes('fiscal') || txt.includes('budget') || txt.includes('deficit')) {
-                        topicName = 'Govt Budget: Fiscal Deficit';
-                    } else if (txt.includes('defend') || txt.includes('refute') || txt.includes('stance')) {
-                        topicName = 'Defend / Refute Evaluation';
-                    } else if (txt.includes('inflation') || txt.includes('deflation') || txt.includes('repo') || txt.includes('bank') || txt.includes('rbi') || txt.includes('money')) {
-                        topicName = 'Money & Banking Policies';
-                    } else if (txt.includes('national income') || txt.includes('gdp') || txt.includes('domestic income') || txt.includes('value added')) {
-                        topicName = 'National Income Accounting';
-                    } else if (txt.includes('bop') || txt.includes('balance of payment') || txt.includes('current account') || txt.includes('foreign exchange') || txt.includes('forex')) {
-                        topicName = 'Balance of Payments & Forex';
-                    } else if (txt.includes('goodwill') || txt.includes('partnership') || txt.includes('shares') || txt.includes('debenture') || txt.includes('reconstitution')) {
-                        topicName = 'Partnership & Company Accounts';
-                    } else if (txt.includes('cash flow') || txt.includes('ratio') || txt.includes('financial statement') || txt.includes('balance sheet')) {
-                        topicName = 'Financial Statement Analysis';
-                    } else if (txt.includes('principles') || txt.includes('management') || txt.includes('fayol') || txt.includes('taylor') || txt.includes('planning') || txt.includes('organising') || txt.includes('directing') || txt.includes('controlling') || txt.includes('staffing')) {
-                        topicName = 'Principles & Functions of Management';
-                    } else if (txt.includes('marketing') || txt.includes('branding') || txt.includes('packaging') || txt.includes('pricing') || txt.includes('promotion')) {
-                        topicName = 'Marketing Management';
-                    } else if (maxM === 1) {
-                        topicName = 'Objective MCQs';
-                    } else {
-                        topicName = `${testSubject}: Question ${rawQ}`;
-                    }
-                }
-
-                if (!topicStats.has(topicName)) {
-                    topicStats.set(topicName, {
-                        name: topicName,
-                        totalEarned: 0,
-                        totalPossible: 0,
-                        failCount: 0,
-                        testAttempts: new Set(),
-                        questions: []
-                    });
-                }
+                const topicName = q.topic || 'General';
+                if (!topicStats.has(topicName)) topicStats.set(topicName, newStat(topicName));
 
                 const stat = topicStats.get(topicName);
                 stat.totalEarned += earned;
@@ -827,10 +828,10 @@ function extractStudentCriticalGaps(student) {
                 stat.testAttempts.add(test.id || examName);
 
                 const pct = (earned / maxM) * 100;
-                if (pct < 60) {
+                if (pct < WEAK_BELOW) {
                     stat.failCount += 1;
                     stat.questions.push({
-                        qNum: rawQ,
+                        qNum: q.qNum,
                         earned,
                         maxM,
                         examName,
@@ -839,33 +840,25 @@ function extractStudentCriticalGaps(student) {
                 }
             });
         } else {
-            // Fallback for tests evaluated without question-level breakdown array
-            const testScore = Number(test.score) || 0;
-            const testMax = Number(test.maxMarks) || 30;
-            const testPct = testMax > 0 ? (testScore / testMax) * 100 : 0;
-            if (testPct < 60) {
+            // Tests saved without question-level marks: use the saved total
+            const marks = resultMarks(test);
+            const testPct = resultPct(test);
+            if (testPct !== null && testPct < WEAK_BELOW) {
                 const topicName = `${testSubject}: ${examName}`;
-                if (!topicStats.has(topicName)) {
-                    topicStats.set(topicName, {
-                        name: topicName,
-                        totalEarned: 0,
-                        totalPossible: 0,
-                        failCount: 0,
-                        testAttempts: new Set(),
-                        questions: []
-                    });
-                }
+                if (!topicStats.has(topicName)) topicStats.set(topicName, newStat(topicName));
                 const stat = topicStats.get(topicName);
-                stat.totalEarned += testScore;
-                stat.totalPossible += testMax;
+                const got = marks ? marks.score : testPct;
+                const max = marks ? marks.max : 100;
+                stat.totalEarned += got;
+                stat.totalPossible += max;
                 stat.failCount += 1;
                 stat.testAttempts.add(test.id || examName);
                 stat.questions.push({
                     qNum: 'Overall',
-                    earned: testScore,
-                    maxM: testMax,
+                    earned: got,
+                    maxM: max,
                     examName,
-                    feedback: test.overallFeedback || (Array.isArray(test.improvements) ? test.improvements.join('; ') : 'Evaluation score below 60% board threshold.')
+                    feedback: test.overallFeedback || (Array.isArray(test.improvements) ? test.improvements.join('; ') : `Score below ${WEAK_BELOW}%.`)
                 });
             }
         }
@@ -874,7 +867,7 @@ function extractStudentCriticalGaps(student) {
     const allGaps = [];
     topicStats.forEach(stat => {
         const accuracy = stat.totalPossible > 0 ? Math.round((stat.totalEarned / stat.totalPossible) * 100) : 0;
-        if (accuracy < 60 || stat.failCount > 0) {
+        if (accuracy < WEAK_BELOW || stat.failCount > 0) {
             allGaps.push({
                 name: stat.name,
                 accuracy,
@@ -897,8 +890,8 @@ function aggregateStudentsData(results) {
     const studentMap = new Map();
 
     results.forEach(res => {
-        const rawName = (res.studentName || 'Anonymous Student').trim();
-        const key = rawName.toLowerCase();
+        const rawName = (res.studentName || 'Anonymous Student').trim().replace(/\s+/g, ' ');
+        const key = nameKey(rawName);
 
         // Extract roll number from dedicated fields or parse from studentName
         let detectedRoll = res.rollNumber || res.studentRoll || '';
@@ -932,8 +925,9 @@ function aggregateStudentsData(results) {
         const student = studentMap.get(key);
         student.tests.push(res);
 
-        const earned = Number(res.score) || 0;
-        const maxM = Number(res.maxMarks) || (earned > 0 ? earned : 100);
+        const mk = resultMarks(res);
+        const earned = mk ? mk.score : (resultPct(res) || 0);
+        const maxM = mk ? mk.max : 100;
         student.totalPointsEarned += earned;
         student.totalPointsPossible += maxM;
 
@@ -948,26 +942,27 @@ function aggregateStudentsData(results) {
     });
 
     const students = Array.from(studentMap.values()).map(s => {
-        const overallPct = s.totalPointsPossible > 0
-            ? Math.round((s.totalPointsEarned / s.totalPointsPossible) * 100)
-            : 0;
+        // Shared rule: all saved marks ÷ all marks available (quiz results saved as "7/10" count too)
+        const overallPct = Math.round(overallPct_(s.tests) ?? 0);
 
+        // Shared bands. Internal tier names are kept: critical = Weak, improving = Average, strong = Strong.
         let tier = 'critical';
-        let badgeLabel = 'Critical (<60%)';
-        let badgeColor = '#ef4444';
+        let badgeLabel = BAND_LABEL.weak;
+        let badgeColor = BAND_COLOR.weak;
         let badgeBg = '#fee2e2';
         let badgeBorder = '#fca5a5';
 
-        if (overallPct >= 60 && overallPct <= 90) {
+        const studentBand = bandOf(overallPct);
+        if (studentBand === 'average') {
             tier = 'improving';
-            badgeLabel = 'Need Improvement (60-90%)';
-            badgeColor = '#f59e0b';
+            badgeLabel = BAND_LABEL.average;
+            badgeColor = BAND_COLOR.average;
             badgeBg = '#fef3c7';
             badgeBorder = '#fde68a';
-        } else if (overallPct > 90) {
+        } else if (studentBand === 'strong') {
             tier = 'strong';
-            badgeLabel = 'Mastered (>90%)';
-            badgeColor = '#10b981';
+            badgeLabel = BAND_LABEL.strong;
+            badgeColor = BAND_COLOR.strong;
             badgeBg = '#dcfce7';
             badgeBorder = '#a7f3d0';
         }
@@ -976,17 +971,13 @@ function aggregateStudentsData(results) {
         s.tests.sort((a, b) => new Date(a.submittedAt || a.createdAt || 0) - new Date(b.submittedAt || b.createdAt || 0));
 
         const peakScore = s.tests.length > 0
-            ? Math.max(...s.tests.map(t => {
-                const sc = Number(t.score) || 0;
-                const mm = Number(t.maxMarks) || 40;
-                return mm > 0 ? Math.round((sc / mm) * 100) : 0;
-            }))
+            ? Math.max(...s.tests.map(t => Math.round(resultPct(t))))
             : 0;
 
         const firstTest = s.tests[0];
         const latestTest = s.tests[s.tests.length - 1];
-        const firstScorePct = firstTest && Number(firstTest.maxMarks) > 0 ? Math.round(((Number(firstTest.score) || 0) / Number(firstTest.maxMarks)) * 100) : 0;
-        const latestScorePct = latestTest && Number(latestTest.maxMarks) > 0 ? Math.round(((Number(latestTest.score) || 0) / Number(latestTest.maxMarks)) * 100) : 0;
+        const firstScorePct = firstTest ? Math.round(resultPct(firstTest)) : 0;
+        const latestScorePct = latestTest ? Math.round(resultPct(latestTest)) : 0;
         const trajectoryDelta = latestScorePct - firstScorePct;
 
         const { weakTopics, allGaps } = extractStudentCriticalGaps(s);
@@ -1056,7 +1047,7 @@ function renderStudentsPage() {
     const grid = elements.studentsGrid;
     if (!grid) return;
 
-    const allStudents = aggregateStudentsData(appState.testResults);
+    const allStudents = aggregateStudentsData(appState.latestResults || appState.testResults);
 
     // Update Quick Tier Counter Pills
     const countCritical = allStudents.filter(s => s.tier === 'critical').length;
@@ -1076,6 +1067,7 @@ function renderStudentsPage() {
     // Filter by Search, Class, Subject, Tier, and Sort
     const searchVal = (elements.studentSearchInput?.value || '').toLowerCase().trim();
     const classVal = elements.studentClassFilter?.value || 'all';
+    const groupVal = elements.studentGroupFilter?.value || 'all';
     const subjectVal = elements.studentSubjectFilter?.value || 'all';
     const sortBy = elements.studentSortFilter?.value || 'name';
     const activeTier = appState.studentTierFilter || 'all';
@@ -1090,6 +1082,10 @@ function renderStudentsPage() {
             (s.class && s.class.toLowerCase() === classVal.toLowerCase()) || 
             (s.tests && s.tests.some(t => t.class && t.class.toLowerCase() === classVal.toLowerCase()))
         );
+    }
+    if (groupVal !== 'all') {
+        // A student is in a group when any of their tests is for that group
+        filtered = filtered.filter(s => s.batch === groupVal || (s.tests && s.tests.some(t => t.batch === groupVal)));
     }
     if (subjectVal !== 'all') {
         filtered = filtered.filter(s => 
@@ -1160,8 +1156,8 @@ function renderStudentsPage() {
             : 'Roll: —';
 
         const tierShortLabel = student.tier === 'strong' 
-            ? '🟢 Mastered' 
-            : (student.tier === 'improving' ? '🟡 Improving' : '🔴 Critical');
+            ? '🟢 Strong' 
+            : (student.tier === 'improving' ? '🟡 Average' : '🔴 Weak');
 
         // Focus areas markup
         let focusAreasHtml = '';
@@ -1320,9 +1316,10 @@ export function openStudentProfileDrawer(studentKey) {
     const reportsEl = document.getElementById('drawerReportsList');
     if (reportsEl) {
         reportsEl.innerHTML = student.tests.map(t => {
-            const sc = Number(t.score) || 0;
-            const mm = Number(t.maxMarks) || 40;
-            const pct = mm > 0 ? Math.round((sc / mm) * 100) : 0;
+            const marks = resultMarks(t);
+            const sc = marks ? marks.score : 0;
+            const mm = marks ? marks.max : 0;
+            const pct = Math.round(resultPct(t) ?? 0);
             const examTitle = formatExamName(t.sessionName || t.name || 'Exam');
             const dateStr = t.submittedAt || t.createdAt
                 ? (new Date(t.submittedAt || t.createdAt)).toLocaleDateString()
@@ -1330,10 +1327,10 @@ export function openStudentProfileDrawer(studentKey) {
 
             let pillBg = '#fee2e2';
             let pillCol = '#991b1b';
-            if (pct >= 60 && pct <= 90) {
+            if (bandOf(pct) === 'average') {
                 pillBg = '#fef3c7';
                 pillCol = '#92400e';
-            } else if (pct > 90) {
+            } else if (bandOf(pct) === 'strong') {
                 pillBg = '#dcfce7';
                 pillCol = '#166534';
             }
@@ -1353,7 +1350,7 @@ export function openStudentProfileDrawer(studentKey) {
                             ${pct}%
                         </span>
                         <div style="font-weight: 800; color: #1e293b; font-size: 0.92rem; min-width: 48px; text-align: right;">
-                            ${sc} / ${mm}
+                            ${mm ? `${sc} / ${mm}` : `${pct}%`}
                         </div>
                         ${t.id ? `
                             <button type="button" class="btn-view-report" onclick="window.viewTestResultFromDrawer('${escapeHtml(t.id)}')" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 6px; padding: 4px 8px; font-size: 0.75rem; font-weight: 700; cursor: pointer;">
@@ -1380,7 +1377,7 @@ export function openStudentProfileDrawer(studentKey) {
                 <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 0.85rem; color: #166534; font-size: 0.85rem; display: flex; align-items: center; gap: 0.5rem;">
                     <span style="font-size: 1.2rem;">✨</span>
                     <div>
-                        <strong>Exceptional Concept Mastery:</strong> This student has scored >= 60% across all evaluated curriculum questions.
+                        <strong>Exceptional Concept Mastery:</strong> This student has scored ${WEAK_BELOW}% or more on every evaluated question.
                     </div>
                 </div>
             `;
@@ -1740,13 +1737,27 @@ function showLoading(show) {
 }
 
 // ==================== REALTIME UPDATES ====================
-function setupRealtimeUpdates() {
-    const resultsRef = collection(db, 'testResults');
-    const q = query(resultsRef, orderBy('submittedAt', 'desc'), limit(50));
-
-    onSnapshot(q, (snapshot) => {
+// Bundle and scan results save `createdAt`; quiz results save `submittedAt`.
+// One small listener per field watches only the newest result, so any new
+// result of either kind triggers a reload. The first snapshot of each listener
+// is the data already loaded at start, so it is skipped (no double load).
+let realtimeReloadTimer = null;
+function scheduleRealtimeReload() {
+    clearTimeout(realtimeReloadTimer);
+    realtimeReloadTimer = setTimeout(() => {
         console.log('📊 Real-time update received');
         loadTestResults();
+    }, 1500);
+}
+
+function setupRealtimeUpdates() {
+    const resultsRef = collection(db, 'testResults');
+    ['createdAt', 'submittedAt'].forEach(field => {
+        let first = true;
+        onSnapshot(query(resultsRef, orderBy(field, 'desc'), limit(1)), () => {
+            if (first) { first = false; return; }
+            scheduleRealtimeReload();
+        }, (err) => console.warn(`Live updates (${field}) stopped:`, err));
     });
 }
 
@@ -1819,6 +1830,9 @@ function setupEventListeners() {
     }
     if (elements.studentSubjectFilter) {
         elements.studentSubjectFilter.addEventListener('change', renderStudentsPage);
+    }
+    if (elements.studentGroupFilter) {
+        elements.studentGroupFilter.addEventListener('change', renderStudentsPage);
     }
     if (elements.studentSortFilter) {
         elements.studentSortFilter.addEventListener('change', renderStudentsPage);
@@ -2020,7 +2034,7 @@ async function init() {
         initQuestionMatrix(appState, analyticsSessions, db, { updateDoc, doc });
 
         // Initialize Student Multi-Exam Progress Chart with real data
-        initStudentProgressChart(appState.testResults);
+        initStudentProgressChart(appState.latestResults || appState.testResults);
 
         // Setup event listeners
         setupEventListeners();

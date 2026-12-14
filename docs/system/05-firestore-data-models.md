@@ -24,7 +24,7 @@ erDiagram
         string examGroup "Exam Group Alias"
         string class "Class 10th | Class 12th"
         string subject "Social Science | Economics | Business Studies | Accountancy"
-        string targetGroup "Both | Morning | Evening"
+        string targetGroup "Both | any group name"
         string examYear "2023 | 2024 | 2026 | Standard"
         string examSet "Standard / All | Set 1 | Set 2 | Custom"
         number maxMarks "Total Paper Weight (e.g. 100, 80, 40, 30)"
@@ -112,7 +112,7 @@ erDiagram
 | `examGroup` | `string` | Yes | Exam grouping alias; defaults to `name`. |
 | `class` | `string` | Yes | Academic grade: strictly `'Class 10th'` or `'Class 12th'`. |
 | `subject` | `string` | Yes | Aligned subject: `'Social Science'` for 10th; `'Economics'`, `'Business Studies'`, or `'Accountancy'` for 12th. |
-| `targetGroup` | `string` | No | Batch filter: `'Both'`, `'Morning'`, or `'Evening'` (defaults to `'Both'`). |
+| `targetGroup` | `string` | No | Group the test is for: `'Both'` (every group) or any group name. Built-in: `'Nerd Tutors OSEM'`, `'Nerd Tutors Nalanda'`, `'Others'`; new groups are typed in when making a test (no separate group collection). Defaults to `'Both'`. See `js/group-utils.js`. |
 | `examYear` | `string` | No | Exam academic year: `'2023'`, `'2024'`, `'2026'`, or `'Standard'`. |
 | `examSet` | `string` | No | Question set variant: `'Standard / All'`, `'Set 1'`, `'Set 2'`, or custom name. |
 | `maxMarks` | `number` | Yes | Total maximum paper marks (e.g. `100`, `80`, `40`, `30`). Invariant: `maxMarks > 0`. |
@@ -150,7 +150,7 @@ erDiagram
 | `studentId` | `string` \| `null` | No | Authenticated Firebase UID if logged in; `null` for anonymous/direct OCR. |
 | `class` | `string` | Yes | Academic grade: `'Class 10th'` or `'Class 12th'`. |
 | `subject` | `string` | Yes | Exam subject. |
-| `batch` / `targetGroup` | `string` | No | Batch enrollment (`'Both'`, `'Morning'`, `'Evening'`). |
+| `batch` / `targetGroup` | `string` | No | Student's group. `targetGroup` copies the test's group; `batch` is the group the result belongs to (the test's group when the test is for one group, else what the student picked). Readers use `groupOfResult()` in `js/group-utils.js`, which also lets a test's current group override old stored values. |
 | `examYear` | `string` | No | Snapshot of session exam year. |
 | `examSet` | `string` | No | Snapshot of question paper set. |
 | `score` | `number` | Yes | Final awarded score. **Hard-clamped:** `0 <= score <= maxMarks`. |

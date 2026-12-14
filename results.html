@@ -1466,6 +1466,7 @@
     </div>
 
     <script type="module">
+        import { groupOfResult } from './js/group-utils.js?v=1';
         import { auth, db } from './firebase-config.js';
         import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js';
         import { collection, query, where, orderBy, getDocs, getDoc, doc } from 'https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js';
@@ -2334,8 +2335,8 @@
                         <span style="font-weight: 700; color: #2d3748; font-size: 0.95rem;">${escapeHtml(result.studentName || (currentUser && currentUser.displayName) || 'Student')}</span>
                     </div>
                     <div style="display: flex; flex-direction: column; gap: 0.25rem;">
-                        <span style="font-weight: 500; color: #718096; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px;">Batch / Group</span>
-                        <span style="font-weight: 700; color: #1e3c72; font-size: 0.95rem;">${escapeHtml(result.batch || result.targetGroup || 'Both')}</span>
+                        <span style="font-weight: 500; color: #718096; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px;">Group</span>
+                        <span style="font-weight: 700; color: #1e3c72; font-size: 0.95rem;">${escapeHtml(groupOfResult(result))}</span>
                     </div>
                     <div style="display: flex; flex-direction: column; gap: 0.25rem;">
                         <span style="font-weight: 500; color: #718096; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px;">Date Evaluated</span>

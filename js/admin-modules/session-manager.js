@@ -57,6 +57,7 @@ import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-e
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
 import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=11';
 import { openWarningReview, warningCount } from './warning-review.js?v=7';
+import { ALL_GROUPS, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult } from '../group-utils.js?v=1';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -74,7 +75,13 @@ export async function createTestSession() {
     }
 
     const sessionMaxMarks = document.getElementById('sessionMaxMarks').value;
-    const sessionBatch = document.getElementById('sessionBatch')?.value || 'Both';
+    const sessionBatch = readGroupChoice(document.getElementById('sessionBatch'), document.getElementById('sessionNewGroup'), knownTestGroups());
+    if (!sessionBatch) {
+        showToast('Type a name for the new group.', 'error');
+        document.getElementById('sessionNewGroup')?.focus();
+        if (btn) btn.disabled = false;
+        return;
+    }
     const sessionQuestions = document.getElementById('sessionQuestions').value;
     const sessionMarkingScheme = document.getElementById('sessionMarkingScheme').value;
     const sessionOtherInstructions = document.getElementById('sessionOtherInstructions')?.value || "";
@@ -100,6 +107,9 @@ export async function createTestSession() {
         ensureChapterTags({ id: newSessionRef.id, class: sessionClass, subject: sessionSubject, questions: sessionQuestions, markingScheme: sessionMarkingScheme }, { quiet: true });
         document.getElementById('createSessionForm').reset();
         if (sessionCustomSet) sessionCustomSet.style.display = 'none';
+        // Remember the group just used so it is offered straight away
+        if (!allTestSessions.some(s => s.id === newSessionRef.id)) allTestSessions.unshift({ id: newSessionRef.id, targetGroup: sessionBatch });
+        refreshGroupPickers();
         
         // Reset PDF dropzone banners
         const qStatus = document.getElementById('questionPdfStatus');
@@ -118,6 +128,25 @@ export async function createTestSession() {
 }
 
 let allTestSessions = [];
+
+/** Every group used by a test so far (no separate group list is stored). */
+function knownTestGroups() {
+    return collectGroups([...(allTestSessions || []), ...(window.currentSessions || [])]);
+}
+
+/** Fill the Group dropdowns of the "make a test" and "edit test" forms. */
+export function refreshGroupPickers() {
+    const groups = knownTestGroups();
+    [['sessionBatch', 'sessionNewGroup'], ['editSessionBatch', 'editSessionNewGroup']].forEach(([selId, inputId]) => {
+        const sel = document.getElementById(selId);
+        const input = document.getElementById(inputId);
+        if (!sel) return;
+        const keep = sel.value === '__new_group__' ? undefined : (sel.value || ALL_GROUPS);
+        fillGroupSelect(sel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...groups])], { bothLabel: 'Both / all groups', newOption: true, value: keep });
+        wireNewGroupInput(sel, input);
+        sel.dispatchEvent(new Event('change'));
+    });
+}
 let orphanedResultsList = [];
 
 // ---------- chapter tags ----------
@@ -236,6 +265,7 @@ export async function loadTestSessionsForDropdown() {
         }
 
         selectEl.innerHTML = optionsHtml;
+        refreshGroupPickers();
     } catch (error) {
         console.error('Error loading sessions:', error);
         showToast('Failed to load test sessions', 'error');
@@ -410,7 +440,7 @@ export async function loadResultsForSession(sessionId) {
                         ${testLabel}
                     </td>
                     <td style="padding: 1rem;">
-                        <span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(res.batch || res.targetGroup || 'Both')}</span>
+                        <span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(groupOfResult(res, (allTestSessions || []).find(x => x.id === res.sessionId)))}</span>
                     </td>
                     <td style="padding: 1rem; color: #4a5568;">${escapeHtml(findSessionForResult(res)?.class || res.class || 'N/A')}</td>
                     <td style="padding: 1rem; color: #4a5568;">${escapeHtml(findSessionForResult(res)?.subject || res.subject || 'General')}</td>
@@ -1239,7 +1269,7 @@ export function exportCurrentSessionCSV() {
         const dateStr = dateObj.toLocaleDateString();
 
         const cleanName = `"${(res.studentName || 'Student').replace(/"/g, '""')}"`;
-        const cleanBatch = `"${(res.batch || res.targetGroup || 'Both').replace(/"/g, '""')}"`;
+        const cleanBatch = `"${groupOfResult(res, session).replace(/"/g, '""')}"`;
         const cleanClass = `"${(res.class || session.class || '').replace(/"/g, '""')}"`;
         const cleanSubject = `"${(res.subject || session.subject || '').replace(/"/g, '""')}"`;
         const cleanFeedback = `"${(res.overallFeedback || '').replace(/"/g, '""').replace(/\n/g, ' ')}"`;
@@ -1931,8 +1961,15 @@ async function editSession(id) {
             editCls.value = data.class || 'Class 12th';
             syncClassSubjects(editCls, editSub, data.subject || 'Economics');
         }
-        if (document.getElementById('editSessionBatch')) {
-            document.getElementById('editSessionBatch').value = data.targetGroup || 'Both';
+        const editBatchSel = document.getElementById('editSessionBatch');
+        if (editBatchSel) {
+            const editNewGroup = document.getElementById('editSessionNewGroup');
+            if (editNewGroup) editNewGroup.value = '';
+            fillGroupSelect(editBatchSel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...knownTestGroups()])], {
+                bothLabel: 'Both / all groups', newOption: true, value: groupOfResult({}, data)
+            });
+            wireNewGroupInput(editBatchSel, editNewGroup);
+            editBatchSel.dispatchEvent(new Event('change'));
         }
         document.getElementById('editSessionMaxMarks').value = data.maxMarks || 100;
         document.getElementById('editSessionQuestions').value = data.questions || '';
@@ -1978,7 +2015,12 @@ document.getElementById('editSessionForm')?.addEventListener('submit', async (e)
     }
 
     const editYear = document.getElementById('editSessionYear')?.value || '2023';
-    const batch = document.getElementById('editSessionBatch')?.value || 'Both';
+    const batch = readGroupChoice(document.getElementById('editSessionBatch'), document.getElementById('editSessionNewGroup'), knownTestGroups());
+    if (!batch) {
+        showToast('Type a name for the new group.', 'error');
+        document.getElementById('editSessionNewGroup')?.focus();
+        return;
+    }
     try {
         // Chapter tags belong to the paper: redo them when the questions or the scheme change
         let paperChanged = false;

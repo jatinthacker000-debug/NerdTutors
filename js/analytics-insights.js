@@ -8,11 +8,12 @@
 // - A student is identified by name, ignoring case and extra spaces
 //   ("mansi" = "Mansi"); the most common spelling is displayed.
 // - Only the latest attempt per student per test is counted.
-// - Colour bands match the Question Matrix: > 60% good, 31–60% average, ≤ 30% weak.
+// - Colour bands (same on every page): Strong 75%+, Average 50–74%, Weak below 50%.
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=277';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=278';
+import { toTime, studentKey, resultPct, resultMarks, resultTime, testTypeOf, testKeyOf, latestAttempts, bandOf, isWeak, WEAK_BELOW, BAND_LABEL } from './analysis-rules.js?v=1';
 
 const ui = {
     charts: {},
@@ -32,60 +33,16 @@ const COLORS = {
 
 // ---------- small helpers ----------
 
-export function toTime(v) {
-    if (!v) return 0;
-    if (v instanceof Date) return v.getTime() || 0;
-    if (typeof v.toDate === 'function') return v.toDate().getTime();
-    if (typeof v.seconds === 'number') return v.seconds * 1000;
-    const t = new Date(v).getTime();
-    return Number.isFinite(t) ? t : 0;
-}
-
-export function studentKey(name) {
-    return String(name || 'Anonymous').trim().toLowerCase().replace(/\s+/g, ' ');
-}
-
-function num(v) {
-    const n = parseFloat(v);
-    return Number.isFinite(n) ? n : null;
-}
-
-/** Marks for a result: { score, max } or null when unknown */
-function resultMarks(r) {
-    const s = num(r.score), m = num(r.maxMarks);
-    if (s !== null && m) return { score: s, max: m };
-    if (typeof r.totalScore === 'string' && r.totalScore.includes('/')) {
-        const [a, b] = r.totalScore.split('/').map(x => num(x));
-        if (a !== null && b) return { score: a, max: b };
-    }
-    if (num(r.totalScore) !== null && m) return { score: num(r.totalScore), max: m };
-    return null;
-}
-
-export function resultPct(r) {
-    const mk = resultMarks(r);
-    if (mk) return Math.max(0, Math.min(100, (mk.score / mk.max) * 100));
-    return num(r.percentage) ?? 0;
-}
-
-function resultTime(r) {
-    return r._noDate ? 0 : toTime(r.submittedAt || r.createdAt);
-}
-
-export function testTypeOf(r) {
-    if (r.testType === 'mcq') return 'mcq';
-    if (r.testType === 'ocr' || r.sessionId || Array.isArray(r.breakdown) || r.isBatchEvaluated) return 'ocr';
-    return 'text';
-}
+// Shared rules (one place for every dashboard page): see js/analysis-rules.js
+export { toTime, studentKey, resultPct, testTypeOf };
 
 function batchOf(r) {
     return r.batch || r.targetGroup || 'Both';
 }
 
 export function band(pct) {
-    if (pct <= 30) return 'weak';
-    if (pct <= 60) return 'avg';
-    return 'good';
+    const b = bandOf(pct);
+    return b === 'strong' ? 'good' : b === 'average' ? 'avg' : 'weak';
 }
 
 export function bandColor(pct) {
@@ -114,10 +71,6 @@ function dateLabel(t) {
 
 function mostCommon(map) {
     return [...map.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-}
-
-function testKeyOf(r) {
-    return r.sessionId ? `s:${r.sessionId}` : `x:${testTypeOf(r)}:${r.sessionName || r.testName || ''}`;
 }
 
 function destroyChart(id) {
@@ -153,16 +106,7 @@ function applyFilters(results, f) {
 }
 
 /** Keep only the latest attempt per student per test; marks the others as superseded */
-function dedupeLatest(results) {
-    const latest = new Map();
-    results.forEach(r => {
-        const key = `${studentKey(r.studentName)}|${testKeyOf(r)}`;
-        const prev = latest.get(key);
-        if (!prev || resultTime(r) > resultTime(prev)) latest.set(key, r);
-    });
-    const kept = new Set(latest.values());
-    return { latest: [...kept], superseded: new Set(results.filter(r => !kept.has(r))) };
-}
+const dedupeLatest = latestAttempts;
 
 /** Scheduled tests (results with a sessionId), oldest first */
 function buildTests(results, sessions) {
@@ -459,13 +403,13 @@ function computeAttention() {
                     reasons.push(`Dropped <b>${Math.round(prev - last)} pts</b> (${pctText(prev)} → ${pctText(last)}) in ${escapeHtml(taken[taken.length - 1].t.name)}`);
                     severity += 2;
                 }
-                if (last < 40 && prev < 40) {
-                    reasons.push(`Below 40% in the last 2 tests (${pctText(prev)}, ${pctText(last)})`);
+                if (isWeak(last) && isWeak(prev)) {
+                    reasons.push(`Weak (below ${WEAK_BELOW}%) in the last 2 tests (${pctText(prev)}, ${pctText(last)})`);
                     severity += 3;
                 }
             }
-            if (last <= 30 && !(pcts.length >= 2 && last < 40 && pcts[pcts.length - 2] < 40)) {
-                reasons.push(`Scored ${pctText(last)} in the latest test`);
+            if (isWeak(last) && !(pcts.length >= 2 && isWeak(pcts[pcts.length - 2]))) {
+                reasons.push(`Weak in the latest test: ${pctText(last)}`);
                 severity += 2;
             }
             const missed = subTests.filter(t => !taken.some(x => x.t === t));
@@ -623,7 +567,7 @@ function renderDistributionChart() {
     ui.charts.dist = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
         data: {
-            labels: ['Good (> 60%)', 'Average (31–60%)', 'Weak (≤ 30%)'],
+            labels: [BAND_LABEL.strong, BAND_LABEL.average, BAND_LABEL.weak],
             datasets: [{ data: [counts.good, counts.avg, counts.weak], backgroundColor: [COLORS.good, COLORS.avg, COLORS.weak], borderWidth: 0 }]
         },
         options: {

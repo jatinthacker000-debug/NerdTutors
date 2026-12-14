@@ -84,7 +84,7 @@ The NerdTutors Dashboard is an institutional-grade evaluation, cross-sectional i
 4. **Sub-Module Initialization**:
    - `initQuestionMatrix(appState, analyticsSessions, db, firestoreUtils)` binds matrix DOM listeners and renders the 2D grid.
    - `initStudentProgressChart(appState.testResults)` populates the student picker, computes subject tabs, and draws the SVG trendline.
-5. **Real-Time Synchronous Updates**: `setupRealtimeUpdates()` establishes an `onSnapshot` listener on the 50 most recent submissions in `testResults`. Incoming evaluations trigger automated re-renders of stats, tables, charts, and matrix rows.
+5. **Real-Time Synchronous Updates**: `setupRealtimeUpdates()` sets two `onSnapshot` listeners on `testResults` that watch only the newest result by `createdAt` (bundle/scan) and by `submittedAt` (quiz). Any new result triggers one debounced reload.
 
 ---
 
@@ -168,7 +168,7 @@ When a user clicks a nav link:
   - Text search (`#searchInput` matching student name).
   - Batch select (`#batchFilter`: `all`, `Both`, `Nerd Tutors OSEM`, `Nerd Tutors Nalanda`, `Others`).
   - Test type select (`#testTypeFilter`: `all`, `mcq`, `text`).
-  - Score threshold select (`#scoreFilter`: `high` $\ge 80\%$, `medium` $50\text{--}79\%$, `low` $< 50\%$).
+  - Score threshold select (`#scoreFilter`: `high` $\ge 75\%$, `medium` $50\text{--}74\%$, `low` $< 50\%$).
   - Date window select (`#dateFilter`: `all`, `today`, `week`, `month`).
 - Interactive column sorting: clicking headers with `.sortable` triggers `sortTable(field)` for name, submission date, or score percentage.
 - Action buttons: `window.viewDetails(resultId)` opens `#detailModal`; `window.exportResult(resultId)` triggers a single-student CSV download.
@@ -376,9 +376,9 @@ The matrix applies strict board-level performance thresholds to color-code each 
 
 | Performance Tier | Score Percentage | CSS Class | Visual Styling | Symbol | Criteria |
 |---|---|---|---|---|---|
-| **Critical Deficit** | $\le 30\%$ | `.td-score-red` | Background `#fee2e2`, Border `#fca5a5`, Text `#991b1b` | `✗` (if 0) or `!` | Concept failure; major misconceptions |
-| **Developing** | $31\%\text{ to }60\%$ | `.td-score-light` | Background `#fef9c3`, Border `#fde047`, Text `#854d0e` | `!` | Partial understanding; lost step marks |
-| **Mastered** | $> 60\%$ | `.td-score-white` | Background `#ffffff`, Border `#e2e8f0`, Text `#1e293b` | `✓` | Sound subject competency |
+| **Critical Deficit** | below $50\%$ | `.td-score-red` | Background `#fee2e2`, Border `#fca5a5`, Text `#991b1b` | `✗` (if 0) or `!` | Concept failure; major misconceptions |
+| **Developing** | $50\%\text{ to }74\%$ | `.td-score-light` | Background `#fef9c3`, Border `#fde047`, Text `#854d0e` | `!` | Partial understanding; lost step marks |
+| **Mastered** | $75\%$ and above | `.td-score-white` | Background `#ffffff`, Border `#e2e8f0`, Text `#1e293b` | `✓` | Sound subject competency |
 | **Unattempted** | N/A | `.td-score-empty` | Background `#f8fafc`, Border `#f1f5f9`, Text `#94a3b8` | `-` | Question omitted by candidate |
 
 ### 3.6 Toughest and Easiest Question Detection Algorithm
@@ -419,9 +419,9 @@ When an exam session is selected, `renderTopicAnalysis()` initializes the AI cur
 - If `session.topicMap` does not exist, renders a callout with button `#btnTriggerTopicAnalysis` that invokes `/api/analyze-topics`.
 - **Leaf-Level Independence**: Evaluates each question as an independent card rather than averaging dissimilar questions under broad chapter headers.
 - **Segmented Filter Tabs**:
-  - `🔴 Critical (< 60%)`: High priority for classroom remedial intervention.
-  - `🟡 Need Improvement (60%–90%)`: Moderate priority; concept refinement needed.
-  - `🟢 Strong Topics (> 90%)`: Mastery demonstrated.
+  - `🔴 Weak (below 50%)`: High priority for classroom remedial intervention.
+  - `🟡 Average (50%–74%)`: Moderate priority; concept refinement needed.
+  - `🟢 Strong (75%+)`: Mastery demonstrated.
   - `📋 All Questions`: Complete syllabus view.
 - **Layout Switcher**: Supports instant toggle between 1-column list view (`window.setTopicGridLayout(1)`) and 2-column grid view (`window.setTopicGridLayout(2)`).
 
@@ -777,7 +777,7 @@ Per system requirement R3, application code must remain untouched in Phase 1. Th
 | **View Architecture** | `dashboard.html`, `dashboard.js` | `showPage()`, `#sidebar`, `.page-section` | Clean state transitions across all 6 views without DOM collisions | ✅ Verified |
 | **Matrix Normalizer** | `js/matrix-manager.js` | `normalizeQuestionNumber()` | Resolves MCQs, letters, Roman numerals, and subparts into canonical keys | ✅ Verified |
 | **Natural Question Sorter** | `js/matrix-manager.js` | `naturalQuestionSort()`, `ROMAN_MAP` | Numerical ordering with Roman numeral subparts ((iv) before (v), (ix) before (x)) | ✅ Verified |
-| **Academic Badge Logic** | `js/matrix-manager.js`, `dashboard.css` | `.td-score-red`, `.td-score-light`, `.td-score-white` | Strict board color-coding ($\le 30\%$ Red, $31\text{--}60\%$ Amber, $> 60\%$ White) | ✅ Verified |
+| **Academic Badge Logic** | `js/matrix-manager.js`, `dashboard.css` | `.td-score-red`, `.td-score-light`, `.td-score-white` | Strict board color-coding (below $50\%$ Red, $31\text{--}60\%$ Amber, $> 60\%$ White) | ✅ Verified |
 | **Matrix Drilldown Flyout** | `js/matrix-manager.js` | `openMatrixDrawerByKey()`, `#matrixCellDrawerBackdrop` | Displays student written text, examiner marks, feedback, and improvement advice | ✅ Verified |
 | **Matrix CSV Exporter** | `js/matrix-manager.js` | `exportMatrixCsv()` | Generates 2D cross-sectional CSV with RFC-4180 escaping and totals | ✅ Verified |
 | **SVG Trendline Vector** | `js/student-progress-chart.js` | `drawTrend()`, `<polyline>`, `<marker>`, `<circle>` | Renders vector trendline with gradient stroke, arrowhead, and glowing nodes | ✅ Verified |
