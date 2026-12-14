@@ -1,3 +1,5 @@
+import { studentKey } from './analysis-rules.js?v=1';
+
 // ============================================
 // STUDENT PROGRESS CHART MODULE (V2 - Subject & Multi-Exam Comparison)
 // Sleek, Longitudinal Performance Engine across Exams of the Same Subject
@@ -191,8 +193,9 @@ function drawTrend(plot) {
 function getStudentExams(studentName) {
     if (!cachedResults || cachedResults.length === 0 || !studentName) return [];
 
+    const wanted = studentKey(studentName);
     const studentRecords = cachedResults.filter(r =>
-        r.studentName && r.studentName.trim().toLowerCase() === studentName.trim().toLowerCase()
+        r.studentName && studentKey(r.studentName) === wanted
     );
 
     if (studentRecords.length === 0) return [];

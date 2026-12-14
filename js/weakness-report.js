@@ -13,10 +13,12 @@
 // dashboard. No AI calls. Same rules as Teacher Insights:
 // - A student is identified by name, ignoring case and extra spaces.
 // - Only the latest attempt per student per test is counted.
+// - Shared rules (js/analysis-rules.js): overall % = saved marks ÷ marks available;
+//   Strong 75%+, Average 50–74%, Weak below 50%.
 // ============================================
 
 import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=11';
-import { studentKey, resultPct, toTime } from './analytics-insights.js?v=10';
+import { studentKey, resultPct, toTime, resultTime, resultMarks, latestAttempts, overallPct, bandOf, isWeak, isStrong, pointMarksLost } from './analysis-rules.js?v=1';
 
 
 const state = {
@@ -36,10 +38,9 @@ const state = {
 const pct = (got, max) => (max > 0 ? (got / max) * 100 : null);
 const pctText = (p) => (p === null || p === undefined ? '—' : `${Math.round(p)}%`);
 const batchOf = (r) => r.batch || r.targetGroup || 'Both';
-const resultTime = (r) => toTime(r.submittedAt || r.createdAt);
 const sessionTime = (s) => toTime(s && (s.examDate || s.createdAt)) || 0;
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
-const band = (p) => (p === null ? 'none' : p > 60 ? 'good' : p > 30 ? 'avg' : 'weak');
+const band = (p) => ({ strong: 'good', average: 'avg', weak: 'weak' }[bandOf(p)] || 'none');
 
 function sessById() { return new Map(state.sessions.map(s => [s.id, s])); }
 function classOf(r, map) { return (map.get(r.sessionId)?.class) || r.class || ''; }
@@ -77,18 +78,14 @@ function subjectsForGrade() {
 /** Latest attempt per student per selected test. */
 function selectedRows() {
     const map = sessById();
-    const latest = new Map();
-    state.results.forEach(r => {
-        if (!state.tests.has(r.sessionId)) return;
-        if (classOf(r, map) !== state.grade) return;
-        if (state.batch !== 'all' && batchOf(r) !== state.batch) return;
+    const rows = state.results.filter(r => {
+        if (!state.tests.has(r.sessionId)) return false;
+        if (classOf(r, map) !== state.grade) return false;
+        if (state.batch !== 'all' && batchOf(r) !== state.batch) return false;
         const items = r.breakdown || r.results;
-        if (!Array.isArray(items) || !items.length) return;
-        const k = `${studentKey(r.studentName)}|${r.sessionId}`;
-        const prev = latest.get(k);
-        if (!prev || resultTime(r) > resultTime(prev)) latest.set(k, r);
+        return Array.isArray(items) && items.length > 0;
     });
-    return [...latest.values()];
+    return latestAttempts(rows).latest;
 }
 
 // ---------- data model ----------
@@ -101,7 +98,6 @@ export function buildWeaknessModel(rows, sessions) {
     const students = new Map();
     const classTopic = new Map();   // topic -> {got,max}
     const classTest = new Map();    // testId -> {got,max}
-    let classGot = 0, classMax = 0;
     const schemeCache = new Map();
     const schemeText = (scheme, qNum, pid) => {
         if (!scheme) return '';
@@ -122,17 +118,18 @@ export function buildWeaknessModel(rows, sessions) {
 
         const key = studentKey(r.studentName);
         if (!students.has(key)) {
-            students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], topics: new Map(), mcq: { got: 0, max: 0 }, long: { got: 0, max: 0 }, halfLost: 0, missingLost: 0 });
+            students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), mcq: { got: 0, max: 0 }, long: { got: 0, max: 0 }, halfLost: 0, missingLost: 0 });
         }
         const st = students.get(key);
         st.tests.push({ id: r.sessionId, name: testName, time: testTime, pct: resultPct(r), score: parsed.total, max: parsed.maxTotal });
+        st.results.push(r);
 
-        const cT = classTest.get(r.sessionId) || { got: 0, max: 0 };
+        // Class figures per test use the saved totals, like the student's own %
+        const cT = classTest.get(r.sessionId) || { got: 0, max: 0, results: [] };
+        cT.results.push(r);
 
         parsed.questions.forEach(q => {
             st.got += q.score; st.max += q.max;
-            classGot += q.score; classMax += q.max;
-            cT.got += q.score; cT.max += q.max;
             if (q.max <= 1) { st.mcq.got += q.score; st.mcq.max += q.max; }
             else if (q.max >= 3) { st.long.got += q.score; st.long.max += q.max; }
 
@@ -149,8 +146,9 @@ export function buildWeaknessModel(rows, sessions) {
             const qLost = Math.max(0, q.max - q.score);
             const missedPoints = [];
             q.points.forEach(p => {
-                if (p.status === 'half') st.halfLost += 0.5;
-                if (p.status === 'missing') st.missingLost += 1;
+                // Marks lost on this point, using the point's real value (½, 1, 2 …)
+                if (p.status === 'half') st.halfLost += pointMarksLost(p);
+                if (p.status === 'missing') st.missingLost += pointMarksLost(p);
                 if (p.status === 'full') return;
                 const name = p.name || schemeText(scheme, q.qNum, p.id) || p.id;
                 missedPoints.push({ id: p.id, name: clip(name, 120), status: p.status, reason: clip(p.reason, 110) });
@@ -186,16 +184,21 @@ export function buildWeaknessModel(rows, sessions) {
         const wrong = topics.filter(t => t.lost.some(q => q.zero))
             .map(t => ({ ...t, zeroQs: t.lost.filter(q => q.zero), partQs: t.lost.filter(q => !q.zero) }))
             .sort((a, b) => b.zeroQs.reduce((x, q) => x + q.lost, 0) - a.zeroQs.reduce((x, q) => x + q.lost, 0) || a.pct - b.pct);
-        const partial = topics.filter(t => t.lost.length && !t.lost.some(q => q.zero)).sort((a, b) => b.lostMarks - a.lostMarks || a.pct - b.pct);
-        const strong = topics.filter(t => t.lostMarks <= 0 && t.max >= 1).sort((a, b) => b.max - a.max).slice(0, 6);
+        // Partly correct topics to revise: same rule as the report card's "Revise" (below 75%)
+        const partial = topics.filter(t => t.lost.length && !t.lost.some(q => q.zero) && !isStrong(t.pct)).sort((a, b) => b.lostMarks - a.lostMarks || a.pct - b.pct);
+        const strong = topics.filter(t => isStrong(t.pct) && t.max >= 1).sort((a, b) => b.pct - a.pct || b.max - a.max).slice(0, 6);
         const lostWrong = wrong.reduce((x, t) => x + t.zeroQs.reduce((y, q) => y + q.lost, 0), 0);
         const testIds = new Set(st.tests.map(t => t.id));
-        let cg = 0, cm = 0;
-        testIds.forEach(id => { const c = classTest.get(id); if (c) { cg += c.got; cm += c.max; } });
+        const classResults = [];
+        testIds.forEach(id => { const c = classTest.get(id); if (c) classResults.push(...c.results); });
+        const saved = st.results.map(resultMarks).filter(Boolean);
         return {
             ...st,
-            pct: pct(st.got, st.max),
-            classPct: pct(cg, cm),
+            // Same overall % as the report card and Students page (saved totals)
+            pct: overallPct(st.results),
+            savedGot: saved.reduce((a, m) => a + m.score, 0),
+            savedMax: saved.reduce((a, m) => a + m.max, 0),
+            classPct: overallPct(classResults),
             tests: st.tests.sort((a, b) => a.time - b.time),
             topics,
             wrong,
@@ -206,7 +209,7 @@ export function buildWeaknessModel(rows, sessions) {
         };
     }).sort((a, b) => a.name.localeCompare(b.name));
 
-    return { students: list, byKey: new Map(list.map(s => [s.key, s])), classPct: pct(classGot, classMax) };
+    return { students: list, byKey: new Map(list.map(s => [s.key, s])), classPct: overallPct(rows) };
 }
 
 /** At most two answer-writing habits, most important first. */
@@ -220,10 +223,10 @@ function habitsFor(st) {
     } else if (st.missingLost >= 2) {
         out.push({ title: 'You leave out points the marking scheme expects.', fix: 'Look at the marks first: a 3-mark answer needs 3 separate points. Number them in your answer.', practice: 'Practise: before writing, count the marks and list that many points in the margin.' });
     }
-    if (mcqPct !== null && st.mcq.max >= 2 && mcqPct < 70) {
+    if (mcqPct !== null && st.mcq.max >= 2 && isWeak(mcqPct)) {
         out.push({ title: `MCQs: ${fmtMarks(st.mcq.got)} of ${fmtMarks(st.mcq.max)} correct.`, fix: 'Read every option before choosing. Revise key terms and dates from the chapters above.', practice: 'Practise: 10 MCQs from these chapters; write why each wrong option is wrong.' });
     }
-    if (out.length < 2 && longPct !== null && longPct < 50 && st.long.max >= 3) {
+    if (out.length < 2 && longPct !== null && isWeak(longPct) && st.long.max >= 3) {
         out.push({ title: `Long answers: ${pctText(longPct)} of the marks.`, fix: 'Plan before writing: list the points in the margin, then write one short paragraph per point.', practice: 'Practise: one long answer, planned in the margin first.' });
     }
     return out.slice(0, 2);
@@ -328,7 +331,7 @@ export function buildStudentReportHtml(st, info = {}) {
                 <div class="wr-meta">Test${multiTest ? 's' : ''}: <b>${testLine}</b></div>
             </div>
             <div class="wr-score">
-                <div class="wr-score-v wr-t-${band(st.pct)}">${fmtMarks(st.got)}<span>/${fmtMarks(st.max)}</span></div>
+                <div class="wr-score-v wr-t-${band(st.pct)}">${fmtMarks(st.savedMax ? st.savedGot : st.got)}<span>/${fmtMarks(st.savedMax || st.max)}</span></div>
                 <div class="wr-score-s">${pctText(st.pct)} · class avg ${pctText(st.classPct)}${diff !== null ? ` <b class="${diff < 0 ? 'wr-neg' : 'wr-pos'}">(${diff > 0 ? '+' : diff < 0 ? '−' : ''}${Math.abs(diff)})</b>` : ''}</div>
             </div>
         </div>
@@ -611,7 +614,7 @@ function bindListeners() {
             const visible = state.model.students.filter(s => !q || s.name.toLowerCase().includes(q));
             if (sel.dataset.wrSel === 'none') state.students.clear();
             if (sel.dataset.wrSel === 'all') visible.forEach(s => state.students.add(s.key));
-            if (sel.dataset.wrSel === 'below50') { state.students.clear(); visible.filter(s => s.pct !== null && s.pct < 50).forEach(s => state.students.add(s.key)); }
+            if (sel.dataset.wrSel === 'below50') { state.students.clear(); visible.filter(s => s.pct !== null && isWeak(s.pct)).forEach(s => state.students.add(s.key)); }
             render();
             return;
         }

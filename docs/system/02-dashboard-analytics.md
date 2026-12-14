@@ -35,14 +35,14 @@ The NerdTutors Dashboard provides an institutional-grade, cross-sectional evalua
 |  3. Question-Wise Student Performance Matrix (js/matrix-manager.js)                              |
 |     - 2D Sticky Cross-Sectional Grid (Questions x Students x Class Average)                      |
 |     - Canonical Question Number Normalization (Q1, Q2(a), Q5(i), Q17(a)(i))                     |
-|     - Strict Board Threshold Color Coding (<=30% Red, 31%-60% Amber, >60% White)                 |
+|     - Band Color Coding (<50% Red, 50%-74% Amber, 75%+ White)                     |
 |     - Interactive Flyout Drawer displaying student handwriting transcription & AI audit feedback |
 |     - Matrix CSV Export with formula-ready totals and class averages                             |
 |                                                                                                  |
 |  4. AI Topic Mastery & Weakness Analysis (api/analyze-topics.js / js/matrix-manager.js)          |
 |     - Gemini 3.8 Flash deep-reasoning curriculum audit against official NCERT chapters           |
 |     - Non-distorted leaf-level question accuracy tracking (eliminates averaging anomalies)      |
-|     - Segmented Performance Tiers: Critical (<60%), Needs Improvement (60-90%), Strong (>90%)   |
+|     - Performance Tiers: Weak (<50%), Average (50-74%), Strong (75%+)                         |
 |     - 1-Column vs 2-Column Responsive Layout Switcher with Collapsible Blueprints                |
 |                                                                                                  |
 +--------------------------------------------------------------------------------------------------+
@@ -286,9 +286,9 @@ Every matrix cell is scored against strict board thresholds:
 
 | Performance Tier | Score Percentage | CSS Class | Visual Styling | Symbol |
 |---|---|---|---|---|
-| **Critical / Deficit** | $\le 30\%$ | `.td-score-red` | Background `#fee2e2`, Border `#fca5a5`, Text `#991b1b` | `✗` (if 0) or `!` |
-| **Developing / Partial** | $31\% \text{ to } 60\%$ | `.td-score-light` | Background `#fef9c3`, Border `#fde047`, Text `#854d0e` | `!` |
-| **Mastered / Strong** | $> 60\%$ | `.td-score-white` | Background `#ffffff`, Border `#e2e8f0`, Text `#1e293b` | `✓` |
+| **Critical / Deficit** | below $50\%$ | `.td-score-red` | Background `#fee2e2`, Border `#fca5a5`, Text `#991b1b` | `✗` (if 0) or `!` |
+| **Developing / Partial** | $50\% \text{ to } 74\%$ | `.td-score-light` | Background `#fef9c3`, Border `#fde047`, Text `#854d0e` | `!` |
+| **Mastered / Strong** | $75\%$ and above | `.td-score-white` | Background `#ffffff`, Border `#e2e8f0`, Text `#1e293b` | `✓` |
 | **Unattempted / Absent** | N/A | `.td-score-empty` | Background `#f8fafc`, Border `#f1f5f9`, Text `#94a3b8` | `-` |
 
 ### 4.4 Sticky Two-Dimensional Coordinates
@@ -333,9 +333,9 @@ To avoid misleading teachers by averaging high-performing and low-performing que
 
 ### 5.3 Segmented Performance Filter Tabs & Layout Controls
 - **Performance Tiers**:
-  1. `🔴 Critical (< 60%)`: High priority for revision.
-  2. `🟡 Need Improvement (60%–90%)`: Partial understanding.
-  3. `🟢 Strong Topics (> 90%)`: Concept fully mastered.
+  1. `🔴 Weak (below 50%)`: High priority for revision.
+  2. `🟡 Average (50%–74%)`: Partial understanding.
+  3. `🟢 Strong (75%+)`: Concept fully mastered.
   4. `📋 All Questions`: Complete curriculum view.
 - **Dynamic Tier Counts**: Badges on filter buttons display real-time counts.
 - **1-Col vs 2-Col Layout Switcher**:
@@ -431,7 +431,7 @@ let mode = "pct";                // "pct" | "marks"
 ```
 
 ### 7.2 Event Architecture & Cross-Module Communication
-- **Real-Time Data Ingestion**: `setupRealtimeUpdates()` establishes an `onSnapshot()` listener on `collection(db, 'testResults')` limited to the 50 most recent submissions. When triggered, it reloads results and synchronizes both the matrix and progress charts.
+- **Real-Time Data Ingestion**: `setupRealtimeUpdates()` sets two `onSnapshot()` listeners on `testResults`, each watching only the newest result (one by `createdAt` for bundle/scan results, one by `submittedAt` for quiz results). The first snapshot is skipped and reloads are debounced, so any new result reloads the dashboard once.
 - **Cross-Module Student Navigation**:
   - Clicking any student's header in the Matrix table triggers:
     ```javascript
@@ -459,3 +459,19 @@ let mode = "pct";                // "pct" | "marks"
 | Class <-> Subject Cascading Filters | `dashboard.js` lines 784–844, `js/matrix-manager.js` | ✅ Documented |
 | Firestore Realtime Synchronization | `dashboard.js` lines 1263–1271 | ✅ Documented |
 
+## Shared analysis rules (`js/analysis-rules.js`)
+
+Every dashboard page (Overview, Students, student drawer, Results, Analytics, Matrix,
+Teacher Insights, Weakness Report) uses the same rules from `js/analysis-rules.js`:
+
+- **Bands**: Weak below 50%, Average 50–74%, Strong 75% and above (`WEAK_BELOW`, `STRONG_FROM`).
+- **Same student**: names are matched ignoring capitals and extra spaces (`studentKey`).
+- **Retakes**: only the newest result per student per test counts in the analysis
+  (`latestAttempts`). Older results stay in the Results list, tagged "Older attempt".
+- **Test %**: saved total ÷ max marks (`resultPct`). Quiz results saved as `totalScore: "7/10"` are read too.
+- **Overall %** for a student or class: total marks ÷ total max marks across tests (`overallPct`).
+- **Topic names**: the student drawer, Teacher Insights and the Weakness Report all take question
+  topics from `parseR14` (report card rules). Questions with no topic show as "MCQs" (1 mark) or "General".
+- **Marks lost** on a point use that point's real marks, not an assumed 1 mark (`pointMarksLost`).
+- **Live updates**: two small listeners watch the newest result by `createdAt` (bundle/scan) and by
+  `submittedAt` (quiz). Their first snapshot is skipped and reloads are debounced (1.5 s).

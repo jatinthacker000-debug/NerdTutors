@@ -1,6 +1,7 @@
 import { formatExamName } from './student-progress-chart.js';
 import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
 import { getQuestionTopic } from './report-card/report-builder.js?v=11';
+import { studentKey, latestAttempts, bandOf, WEAK_BELOW, STRONG_FROM } from './analysis-rules.js?v=1';
 // ============================================
 // QUESTION PERFORMANCE MATRIX MODULE
 // Generates and manages the Question-by-Student Marks Grid
@@ -321,22 +322,8 @@ export function getFilteredMatrixResults() {
  * Keep only the latest attempt per student per session
  */
 export function dedupeLatestAttempts(results) {
-    const studentMap = new Map();
-    results.forEach(res => {
-        const studentName = res.studentName || 'Anonymous Student';
-        const key = `${studentName}_${res.sessionId || 'nosess'}`;
-        if (!studentMap.has(key)) {
-            studentMap.set(key, res);
-        } else {
-            const existing = studentMap.get(key);
-            const dateExisting = new Date(existing.submittedAt || 0).getTime();
-            const dateNew = new Date(res.submittedAt || 0).getTime();
-            if (dateNew > dateExisting) {
-                studentMap.set(key, res);
-            }
-        }
-    });
-    return Array.from(studentMap.values());
+    // Shared rule: name ignores capitals and extra spaces; latest attempt per test wins
+    return latestAttempts(results).latest;
 }
 
 /**
@@ -486,8 +473,8 @@ export function applyQuestionTypeFilter(sortedQuestions, questionIndex, mode) {
         return possible > 0 && (earned / possible) < threshold;
     };
 
-    if (mode === 'weak') return sortedQuestions.filter(classAvgBelow(0.60));
-    if (mode === 'critical') return sortedQuestions.filter(classAvgBelow(0.40));
+    if (mode === 'weak') return sortedQuestions.filter(classAvgBelow(WEAK_BELOW / 100));
+    if (mode === 'critical') return sortedQuestions.filter(classAvgBelow(STRONG_FROM / 100));
     if (mode === 'mcq') return sortedQuestions.filter(qNum => questionIndex.get(qNum)?.maxMarks === 1);
     if (mode === 'subjective') return sortedQuestions.filter(qNum => questionIndex.get(qNum)?.maxMarks > 1);
     if (mode === 'mistakes') {
@@ -634,16 +621,17 @@ export function renderQuestionMatrix(results) {
                 let tdClass = 'td-score-white';
                 let symbol = '✓';
 
-                if (qPct <= 30) {
-                    // <= 30% marks: ENTIRE BOX IS RED
+                const cellBand = bandOf(qPct);
+                if (cellBand === 'weak') {
+                    // Weak (below 50%): ENTIRE BOX IS RED
                     tdClass = 'td-score-red';
                     symbol = score <= 0 ? '✗' : '!';
-                } else if (qPct <= 60) {
-                    // 31% to 60% marks: ENTIRE BOX IS LIGHT (soft pastel amber/yellow)
+                } else if (cellBand === 'average') {
+                    // Average (50–74%): ENTIRE BOX IS LIGHT (soft pastel amber/yellow)
                     tdClass = 'td-score-light';
                     symbol = '!';
                 } else {
-                    // > 60% marks: ENTIRE BOX IS WHITE
+                    // Strong (75%+): ENTIRE BOX IS WHITE
                     tdClass = 'td-score-white';
                     symbol = '✓';
                 }
@@ -682,8 +670,8 @@ export function renderQuestionMatrix(results) {
         let avgColor = '#64748b';
         if (questionTotalPossible > 0) {
             avgPct = Math.round((questionTotalEarned / questionTotalPossible) * 100);
-            if (avgPct >= 75) avgColor = '#15803d';
-            else if (avgPct >= 45) avgColor = '#b45309';
+            if (avgPct >= STRONG_FROM) avgColor = '#15803d';
+            else if (avgPct >= WEAK_BELOW) avgColor = '#b45309';
             else avgColor = '#b91c1c';
         }
 
@@ -728,8 +716,8 @@ export function renderQuestionMatrix(results) {
         totalClassPossible += max;
 
         let pctColor = '#b45309';
-        if (pct >= 80) pctColor = '#15803d';
-        else if (pct < 50) pctColor = '#b91c1c';
+        if (pct >= STRONG_FROM) pctColor = '#15803d';
+        else if (pct < WEAK_BELOW) pctColor = '#b91c1c';
 
         tfootHtml += `
             <td>
@@ -740,7 +728,7 @@ export function renderQuestionMatrix(results) {
     });
 
     const classOverallPct = totalClassPossible > 0 ? Math.round((totalClassScored / totalClassPossible) * 100) : 0;
-    let classPctColor = classOverallPct >= 75 ? '#15803d' : (classOverallPct >= 45 ? '#b45309' : '#b91c1c');
+    let classPctColor = classOverallPct >= STRONG_FROM ? '#15803d' : (classOverallPct >= WEAK_BELOW ? '#b45309' : '#b91c1c');
 
     tfootHtml += `
             <td class="td-avg">
@@ -938,9 +926,9 @@ function renderTopicAnalysis(activeSession, questionIndex, sortedQuestions) {
         });
     });
 
-    const criticalWeak = questionItems.filter(q => q.accuracy < 60).sort((a, b) => a.accuracy - b.accuracy);
-    const developing = questionItems.filter(q => q.accuracy >= 60 && q.accuracy <= 90).sort((a, b) => a.accuracy - b.accuracy);
-    const mastered = questionItems.filter(q => q.accuracy > 90).sort((a, b) => b.accuracy - a.accuracy);
+    const criticalWeak = questionItems.filter(q => bandOf(q.accuracy) === 'weak').sort((a, b) => a.accuracy - b.accuracy);
+    const developing = questionItems.filter(q => bandOf(q.accuracy) === 'average').sort((a, b) => a.accuracy - b.accuracy);
+    const mastered = questionItems.filter(q => bandOf(q.accuracy) === 'strong').sort((a, b) => b.accuracy - a.accuracy);
 
     // Determine default filter: focus on critical weaknesses first, or fallback if 0
     let defaultFilter = 'critical';
@@ -1053,15 +1041,15 @@ function renderTopicAnalysis(activeSession, questionIndex, sortedQuestions) {
                 <!-- Filter Pills -->
                 <div id="topicFilterPillsWrap" style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
                     <button type="button" class="topic-filter-btn ${defaultFilter === 'critical' ? 'active' : ''}" data-filter="critical" onclick="window.setTopicAnalysisFilter('critical')" style="padding: 0.45rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; transition: all 0.2s ease; ${defaultFilter === 'critical' ? 'background: #fef2f2; color: #991b1b; border: 1.5px solid #fecaca; box-shadow: 0 2px 6px rgba(239, 68, 68, 0.15);' : 'background: #ffffff; color: #64748b; border: 1.5px solid #e2e8f0;'}">
-                        <span>🔴 Critical (&lt; 60%)</span>
+                        <span>🔴 Weak (below 50%)</span>
                         <span style="background: ${defaultFilter === 'critical' ? '#ef4444' : '#f1f5f9'}; color: ${defaultFilter === 'critical' ? '#ffffff' : '#64748b'}; padding: 1px 7px; border-radius: 12px; font-size: 0.74rem; font-weight: 800;">${criticalWeak.length}</span>
                     </button>
                     <button type="button" class="topic-filter-btn ${defaultFilter === 'developing' ? 'active' : ''}" data-filter="developing" onclick="window.setTopicAnalysisFilter('developing')" style="padding: 0.45rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; transition: all 0.2s ease; ${defaultFilter === 'developing' ? 'background: #fffbeb; color: #92400e; border: 1.5px solid #fde68a; box-shadow: 0 2px 6px rgba(245, 158, 11, 0.15);' : 'background: #ffffff; color: #64748b; border: 1.5px solid #e2e8f0;'}">
-                        <span>🟡 Need Improvement (60%–90%)</span>
+                        <span>🟡 Average (50–74%)</span>
                         <span style="background: ${defaultFilter === 'developing' ? '#f59e0b' : '#f1f5f9'}; color: ${defaultFilter === 'developing' ? '#ffffff' : '#64748b'}; padding: 1px 7px; border-radius: 12px; font-size: 0.74rem; font-weight: 800;">${developing.length}</span>
                     </button>
                     <button type="button" class="topic-filter-btn ${defaultFilter === 'mastered' ? 'active' : ''}" data-filter="mastered" onclick="window.setTopicAnalysisFilter('mastered')" style="padding: 0.45rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; transition: all 0.2s ease; ${defaultFilter === 'mastered' ? 'background: #f0fdf4; color: #166534; border: 1.5px solid #bbf7d0; box-shadow: 0 2px 6px rgba(16, 185, 129, 0.15);' : 'background: #ffffff; color: #64748b; border: 1.5px solid #e2e8f0;'}">
-                        <span>🟢 Strong Topics (&gt; 90%)</span>
+                        <span>🟢 Strong (75%+)</span>
                         <span style="background: ${defaultFilter === 'mastered' ? '#10b981' : '#f1f5f9'}; color: ${defaultFilter === 'mastered' ? '#ffffff' : '#64748b'}; padding: 1px 7px; border-radius: 12px; font-size: 0.74rem; font-weight: 800;">${mastered.length}</span>
                     </button>
                     <button type="button" class="topic-filter-btn ${defaultFilter === 'all' ? 'active' : ''}" data-filter="all" onclick="window.setTopicAnalysisFilter('all')" style="padding: 0.45rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; transition: all 0.2s ease; ${defaultFilter === 'all' ? 'background: #eff6ff; color: #1d4ed8; border: 1.5px solid #bfdbfe; box-shadow: 0 2px 6px rgba(59, 130, 246, 0.15);' : 'background: #ffffff; color: #64748b; border: 1.5px solid #e2e8f0;'}">
@@ -1086,7 +1074,7 @@ function renderTopicAnalysis(activeSession, questionIndex, sortedQuestions) {
                 ${questionItems.length === 0
                     ? `<div style="grid-column: 1/-1; text-align: center; color: #64748b; padding: 2rem; font-style: italic;">No question items evaluated for this session.</div>`
                     : questionItems.map(q => {
-                        const tier = q.accuracy < 60 ? 'critical' : (q.accuracy <= 90 ? 'developing' : 'mastered');
+                        const tier = { weak: 'critical', average: 'developing', strong: 'mastered' }[bandOf(q.accuracy)] || 'critical';
                         return generateQuestionCard(q, tier);
                     }).join('')
                 }
@@ -1131,7 +1119,8 @@ function updateMatrixKpis(students, questions, questionIndex) {
     const easiestQEl = document.getElementById('matrixEasiestQ');
     const easiestQSub = document.getElementById('matrixEasiestQSub');
 
-    if (studentsEl) studentsEl.textContent = students.length;
+    // Rows are one per result; count each student once
+    if (studentsEl) studentsEl.textContent = new Set(students.map(s => studentKey(s.studentName))).size;
     if (questionsEl) questionsEl.textContent = questions.length;
 
     const toughestCard = toughestQEl ? (toughestQEl.closest('.kpi-card') || toughestQEl.parentElement) : null;
@@ -1670,17 +1659,16 @@ function pdfResultTotals(r) {
 }
 
 function pdfCellClass(pct) {
-    if (pct <= 30) return 'red';
-    if (pct <= 60) return 'light';
-    return 'white';
+    const b = bandOf(pct);
+    return b === 'weak' ? 'red' : b === 'average' ? 'light' : 'white';
 }
 
 function pdfAvgColor(pct) {
-    return pct >= 75 ? '#15803d' : (pct >= 45 ? '#b45309' : '#b91c1c');
+    return pct >= STRONG_FROM ? '#15803d' : (pct >= WEAK_BELOW ? '#b45309' : '#b91c1c');
 }
 
 function pdfStudentKey(name) {
-    return String(name || 'Anonymous Student').trim().toLowerCase().replace(/\s+/g, ' ');
+    return studentKey(name || 'Anonymous Student');
 }
 
 function pdfDelta(d) {
@@ -2177,9 +2165,9 @@ export function printMatrixPdf() {
   <div class="meta">${studentCount} students · ${exams.length} test${multi ? 's' : ''}<br>Generated ${escapeHtml(dateStr)}</div>
 </div>
 <div class="legend"><b>Legend:</b>
-  <span><i style="background:#fff"></i>&gt; 60%</span>
-  <span><i style="background:#fef9c3;border-color:#fde047"></i>31–60%</span>
-  <span><i style="background:#fee2e2;border-color:#fca5a5"></i>≤ 30%</span>
+  <span><i style="background:#fff"></i>75%+</span>
+  <span><i style="background:#fef9c3;border-color:#fde047"></i>50–74%</span>
+  <span><i style="background:#fee2e2;border-color:#fca5a5"></i>below 50%</span>
   <span><i style="background:#f1f5f9"></i>Absent / not in paper</span>
   <span><b>OR</b> = internal choice; (i)/(ii) after a score = option the student answered</span>
   ${multi ? '<span><span class="up">▲</span>/<span class="down">▼</span> change in percentage points vs previous test</span>' : ''}

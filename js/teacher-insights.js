@@ -12,20 +12,22 @@
 // Rules (same as Analytics / Question Matrix):
 // - A student is identified by name, ignoring case and extra spaces.
 // - Only the latest attempt per student per test is counted.
-// - Colour bands: > 60% good, 31–60% average, ≤ 30% weak.
+// - Colour bands (js/analysis-rules.js): Strong 75%+, Average 50–74%, Weak below 50%.
+// - A student's overall % = saved marks ÷ marks available (as on the report card).
 // - Topic of each question comes from the marking scheme mapping, then the
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
 import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=11';
-import { studentKey, resultPct, toTime, band, bandColor } from './analytics-insights.js?v=10';
+import { band, bandColor } from './analytics-insights.js?v=11';
+import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
 
 const SUBJECTS_BY_GRADE = {
     'Class 10th': ['Social Science', 'Mathematics'],
     'Class 12th': ['Economics', 'Business Studies', 'Accountancy']
 };
-const WEAK_PCT = 60;          // a topic below this is "weak" for a student
-const HELP_PCT = 50;          // overall below this = needs help
+const WEAK_PCT = WEAK_BELOW;  // a topic below this is "weak" for a student (shared band)
+const HELP_PCT = WEAK_BELOW;  // overall below this = needs help
 
 const state = {
     results: [],
@@ -48,7 +50,6 @@ const state = {
 const pct = (got, max) => (max > 0 ? (got / max) * 100 : null);
 const pctText = (p) => (p === null || p === undefined ? '—' : `${Math.round(p)}%`);
 const batchOf = (r) => r.batch || r.targetGroup || 'Both';
-const resultTime = (r) => toTime(r.submittedAt || r.createdAt);
 const qTypeOf = (max) => (max <= 1 ? 'MCQ' : `${fmtMarks(max)}-mark`);
 const typeOrder = (t) => (t === 'MCQ' ? 0 : parseFloat(t) || 99);
 
@@ -73,14 +74,8 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
     if (filters.session && filters.session !== 'all') rows = rows.filter(r => r.sessionId === filters.session);
     if (filters.batch && filters.batch !== 'all') rows = rows.filter(r => batchOf(r) === filters.batch);
 
-    // Latest attempt per student per test
-    const latest = new Map();
-    rows.forEach(r => {
-        const k = `${studentKey(r.studentName)}|${r.sessionId || r.sessionName || 'none'}`;
-        const prev = latest.get(k);
-        if (!prev || resultTime(r) > resultTime(prev)) latest.set(k, r);
-    });
-    rows = [...latest.values()];
+    // Latest attempt per student per test (shared rule)
+    rows = latestAttempts(rows).latest;
 
     const students = new Map();
     const topics = new Map();
@@ -112,10 +107,11 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         const tAgg = tests.get(testId);
 
         const key = studentKey(r.studentName);
-        if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], topics: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0 });
+        if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0 });
         const st = students.get(key);
 
         const testPct = resultPct(r);
+        st.results.push(r);
         st.tests.push({ testId, name: testName, subject: subjectOf(r), time: tAgg.time || resultTime(r), pct: testPct, score: parsed.total, max: parsed.maxTotal, resultId: r.id });
         tAgg.n += 1;
 
@@ -176,9 +172,10 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             // points
             q.points.forEach(p => {
                 hasPoints = true;
-                const lost = p.status === 'half' ? 0.5 : (p.status === 'missing' ? 1 : 0);
-                if (p.status === 'half') { Ty.halfLost += 0.5; st.halfLost += 0.5; }
-                if (p.status === 'missing') { Ty.missingLost += 1; st.missingLost += 1; }
+                // Marks lost on this point, using the point's real value (½, 1, 2 …)
+                const lost = p.status === 'full' ? 0 : pointMarksLost(p);
+                if (p.status === 'half') { Ty.halfLost += lost; st.halfLost += lost; }
+                if (p.status === 'missing') { Ty.missingLost += lost; st.missingLost += lost; }
 
                 const pName = p.name || schemePointName(scheme, q.qNum, p.id);
                 const label = `${p.id}${pName ? ' · ' + pName : ''}`;
@@ -229,7 +226,8 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             .filter(t => t.pct !== null).sort((a, b) => a.pct - b.pct);
         return {
             ...s,
-            pct: pct(s.got, s.max),
+            // Overall % from the saved totals, the same figure as the report card and Students page
+            pct: overallPct(s.results),
             tests: sorted,
             trend: last && prev ? last.pct - prev.pct : null,
             weakTopics,
@@ -247,8 +245,6 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         lossScore: p.n ? (p.missing + 0.5 * p.half) / p.n : 0
     })).filter(p => p.missing + p.half > 0).sort((a, b) => b.lossScore - a.lossScore || naturalQSort(a.qNum, b.qNum));
 
-    const classGot = studentList.reduce((s, x) => s + x.got, 0);
-    const classMax = studentList.reduce((s, x) => s + x.max, 0);
 
     return {
         grade,
@@ -259,7 +255,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         points: pointList,
         tests: [...tests.values()].sort((a, b) => a.time - b.time),
         hasPoints,
-        classPct: pct(classGot, classMax),
+        classPct: overallPct(rows),
         needHelp: studentList.filter(s => (s.pct !== null && s.pct < HELP_PCT) || s.weakCount >= 2)
     };
 }
@@ -282,16 +278,16 @@ export function nextStepsFor(st, model) {
     const longGot = longs.reduce((s, t) => s + (st.types.get(t.type).got), 0);
     const longMax = longs.reduce((s, t) => s + (st.types.get(t.type).max), 0);
     const longPct = pct(longGot, longMax);
-    if (longPct !== null && longPct < 60 && (!mcq || longPct + 15 < mcq.pct)) {
+    if (longPct !== null && isWeak(longPct) && (!mcq || longPct + 15 < mcq.pct)) {
         steps.push(`Practise long answers (${longs.map(t => t.type).join(', ')}): write one clear point per mark — long answers ${pctText(longPct)} vs MCQs ${pctText(mcq ? mcq.pct : null)}.`);
     }
     const lost = st.halfLost + st.missingLost;
     if (lost >= 1 && st.halfLost / lost >= 0.4) {
         steps.push(`Explain each point, don't just name it — lost ${fmtMarks(st.halfLost)} mark(s) on half-credit points.`);
     } else if (st.missingLost >= 2) {
-        steps.push(`Cover every scheme point — ${fmtMarks(st.missingLost)} point(s) were left out completely. Count points against the marks before writing.`);
+        steps.push(`Cover every scheme point — lost ${fmtMarks(st.missingLost)} mark(s) on points left out completely. Count points against the marks before writing.`);
     }
-    if (mcq && mcq.pct !== null && mcq.pct < 70) {
+    if (mcq && mcq.pct !== null && isWeak(mcq.pct)) {
         const cls = classType.get('MCQ');
         steps.push(`Revise key terms and re-check MCQ options — MCQ accuracy ${pctText(mcq.pct)}${cls !== undefined && cls !== null ? ` (class ${pctText(cls)})` : ''}.`);
     }
@@ -398,7 +394,7 @@ function renderHeatmap(m, sortOverride = null) {
                 <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${m.topics.map(t => cell(t.pct)).join('')}</tr></tfoot>
             </table>
         </div>
-        <div class="ti-legend"><span class="ti-cell ti-good">&gt; 60%</span><span class="ti-cell ti-avg">31–60%</span><span class="ti-cell ti-weak">≤ 30%</span><span class="ti-cell ti-none">— not tested</span> · Topics sorted weakest first<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
+        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Topics sorted weakest first<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
 }
 
 function groupText(t) {
@@ -408,14 +404,14 @@ function groupText(t) {
     return lines.join('\n');
 }
 
-/** Topics that need a remedial class: someone below 60%, and the class is weak or 2+ students are. */
+/** Topics that need a remedial class: someone weak (below 50%), and the class is not strong or 2+ students are weak. */
 export function remedialGroups(m) {
     return m.topics.filter(t => t.weakStudents.length && (t.pct < STRONG_THRESHOLD * 100 || t.weakStudents.length >= 2));
 }
 
 function renderGroups(m) {
     const groups = remedialGroups(m);
-    if (!groups.length) return '<div class="ti-empty ti-ok">✅ No remedial groups needed — every student is at or above 60% in every topic.</div>';
+    if (!groups.length) return `<div class="ti-empty ti-ok">✅ No remedial groups needed — every student is at or above ${WEAK_PCT}% in every topic.</div>`;
     return `<div class="ti-groups">${groups.map((t, i) => `
         <div class="ti-group">
             <div class="ti-group-h">
@@ -433,9 +429,9 @@ function renderGroups(m) {
 
 function typeHint(t) {
     if (t.pct === null) return '';
-    if (t.type === 'MCQ') return t.pct < 70 ? 'Concept-recall gap: short quizzes on key terms.' : 'MCQs are fine.';
+    if (t.type === 'MCQ') return isWeak(t.pct) ? 'Concept-recall gap: short quizzes on key terms.' : 'MCQs are fine.';
     const lost = t.halfLost + t.missingLost;
-    if (t.pct >= 75) return 'Answer-writing is fine here.';
+    if (isStrong(t.pct)) return 'Answer-writing is fine here.';
     if (lost > 0 && t.halfLost / lost >= 0.5) return 'Points are named but not explained — practise "point + explanation" for each mark.';
     if (lost > 0) return 'Points are left out — practise counting points against marks before writing.';
     return 'Below target — practise full-length answers.';
@@ -481,14 +477,14 @@ function sparkline(tests) {
     </svg>`;
 }
 
-const scoreCls = (p) => (p === null || p === undefined ? 'ti-none' : p > 60 ? 'ti-good' : p > 30 ? 'ti-avg' : 'ti-weak');
+const scoreCls = (p) => ({ strong: 'ti-good', average: 'ti-avg', weak: 'ti-weak' }[bandOf(p)] || 'ti-none');
 const scorePill = (p) => `<span class="ti-pill ti-score ${scoreCls(p)}">${pctText(p)}</span>`;
 
 export function buildStudentCardHtml(st, model, { maxPoints = 10 } = {}) {
     const classType = new Map(model.types.map(t => [t.type, t.pct]));
     const topicInfo = new Map(model.topics.map(t => [t.topic, t]));
     const weak = st.weakTopics.filter(t => t.pct < WEAK_PCT);
-    const strong = st.weakTopics.filter(t => t.pct >= WEAK_PCT).reverse();
+    const strong = st.weakTopics.filter(t => isStrong(t.pct)).reverse();
     const missed = [...st.missed.values()];
     const trendTxt = st.trend === null ? '' : (st.trend >= 0 ? `<span style="color:#047857">▲ ${Math.round(st.trend)} pts</span>` : `<span style="color:#b91c1c">▼ ${Math.round(-st.trend)} pts</span>`);
     const latest = st.tests[st.tests.length - 1];
