@@ -20,6 +20,7 @@ import { renderAnalyticsPage } from './js/analytics-insights.js?v=10';
 import { renderTeacherInsights } from './js/teacher-insights.js?v=14';
 import { renderWeaknessReport } from './js/weakness-report.js?v=9';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
+import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=263';
 
 // Robust HTML escaping
@@ -76,6 +77,7 @@ const elements = {
     studentsGrid: document.getElementById('studentsGrid'),
     studentSearchInput: document.getElementById('studentSearchInput'),
     studentClassFilter: document.getElementById('studentClassFilter'),
+    studentGroupFilter: document.getElementById('studentGroupFilter'),
     studentSubjectFilter: document.getElementById('studentSubjectFilter'),
     studentSortFilter: document.getElementById('studentSortFilter'),
 
@@ -177,6 +179,10 @@ async function loadTestResults() {
             });
         }
 
+        // Group of each result: a test made for one group puts all its results in that group.
+        // Kept in memory only (the stored value is kept as storedBatch); nothing is written back.
+        assignResultGroups();
+
         // Sort in memory by date descending
         appState.testResults.sort((a, b) => b.submittedAt - a.submittedAt);
 
@@ -206,6 +212,32 @@ async function loadTestResults() {
         console.error('❌ Error loading results:', error);
         throw error;
     }
+}
+
+// ==================== GROUPS ====================
+/**
+ * Set result.batch to the result's group, spelled the same way everywhere
+ * (so every filter, table, chart and report that reads result.batch agrees).
+ */
+function assignResultGroups() {
+    const sessions = analyticsSessions || [];
+    const sessById = new Map(sessions.map(s => [s.id, s]));
+    const canon = groupCanonicalizer(collectGroups(sessions, appState.testResults));
+    appState.testResults.forEach(r => {
+        if (r.storedBatch === undefined) r.storedBatch = r.batch ?? null;
+        const sess = r.sessionId ? sessById.get(r.sessionId) : null;
+        r.batch = canon(groupOfResult({ batch: r.storedBatch, targetGroup: r.targetGroup }, sess)) || ALL_GROUPS;
+    });
+    refreshGroupFilters();
+}
+
+/** Fill every group filter on the dashboard with the groups found in the results. */
+function refreshGroupFilters() {
+    const groups = collectGroups([], appState.testResults);
+    const hasShared = appState.testResults.some(r => r.batch === ALL_GROUPS);
+    const opts = { allLabel: 'All Groups', bothLabel: hasShared ? 'Both / no group' : undefined };
+    ['batchFilter', 'analyticsBatchFilter', 'exportBatchFilter', 'matrixBatchFilter', 'studentGroupFilter']
+        .forEach(id => fillGroupSelect(document.getElementById(id), groups, opts));
 }
 
 // ==================== UPDATE STATISTICS ====================
@@ -1076,6 +1108,7 @@ function renderStudentsPage() {
     // Filter by Search, Class, Subject, Tier, and Sort
     const searchVal = (elements.studentSearchInput?.value || '').toLowerCase().trim();
     const classVal = elements.studentClassFilter?.value || 'all';
+    const groupVal = elements.studentGroupFilter?.value || 'all';
     const subjectVal = elements.studentSubjectFilter?.value || 'all';
     const sortBy = elements.studentSortFilter?.value || 'name';
     const activeTier = appState.studentTierFilter || 'all';
@@ -1090,6 +1123,10 @@ function renderStudentsPage() {
             (s.class && s.class.toLowerCase() === classVal.toLowerCase()) || 
             (s.tests && s.tests.some(t => t.class && t.class.toLowerCase() === classVal.toLowerCase()))
         );
+    }
+    if (groupVal !== 'all') {
+        // A student is in a group when any of their tests is for that group
+        filtered = filtered.filter(s => s.batch === groupVal || (s.tests && s.tests.some(t => t.batch === groupVal)));
     }
     if (subjectVal !== 'all') {
         filtered = filtered.filter(s => 
@@ -1819,6 +1856,9 @@ function setupEventListeners() {
     }
     if (elements.studentSubjectFilter) {
         elements.studentSubjectFilter.addEventListener('change', renderStudentsPage);
+    }
+    if (elements.studentGroupFilter) {
+        elements.studentGroupFilter.addEventListener('change', renderStudentsPage);
     }
     if (elements.studentSortFilter) {
         elements.studentSortFilter.addEventListener('change', renderStudentsPage);

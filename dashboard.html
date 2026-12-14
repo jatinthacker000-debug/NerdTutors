@@ -199,6 +199,11 @@
                             <option value="Class 12th">Class 12th</option>
                         </select>
 
+                        <!-- Filter Group (filled from the groups your tests use) -->
+                        <select class="filter-select" id="studentGroupFilter">
+                            <option value="all">All Groups</option>
+                        </select>
+
                         <!-- Filter Subject (dynamically synchronized) -->
                         <select class="filter-select" id="studentSubjectFilter">
                             <option value="all">All Subjects</option>
@@ -241,11 +246,7 @@
                         </div>
 
                         <select class="filter-select" id="batchFilter">
-                            <option value="all">All Batches</option>
-                            <option value="Both">Both (Shared)</option>
-                            <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
-                            <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
-                            <option value="Others">Others</option>
+                            <option value="all">All Groups</option>
                         </select>
 
                         <select class="filter-select" id="testTypeFilter">
@@ -335,13 +336,9 @@
                             </select>
                         </div>
                         <div style="flex: 1; min-width: 150px;">
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem; text-align: left;">Filter Batch</label>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem; text-align: left;">Filter Group</label>
                             <select class="filter-select" id="analyticsBatchFilter" style="width: 100%; margin: 0; padding: 0.5rem; border-radius: 6px; border: 1px solid #cbd5e0;">
-                                <option value="all">All Batches</option>
-                                <option value="Both">Both (Shared)</option>
-                                <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
-                                <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
-                                <option value="Others">Others</option>
+                                <option value="all">All Groups</option>
                             </select>
                         </div>
                     </div>
@@ -496,13 +493,9 @@
                         <p style="color: #64748b; font-size: 0.9rem; margin-top: 0; margin-bottom: 1.5rem;">Select your desired batch, class, and test session to filter. The export file will automatically include the student's batch, test name, class, subject, and scores.</p>
                         
                         <div class="form-group" style="margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.35rem;">
-                            <label for="exportBatchFilter" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Select Batch / Group</label>
+                            <label for="exportBatchFilter" style="font-weight: 600; font-size: 0.85rem; color: #4a5568;">Select Group</label>
                             <select id="exportBatchFilter" class="filter-select" style="width: 100%; height: 40px; padding: 0 0.75rem; border: 1px solid #cbd5e0; border-radius: 6px; box-sizing: border-box;">
-                                <option value="all">All Batches</option>
-                                <option value="Both">Both (Shared)</option>
-                                <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
-                                <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
-                                <option value="Others">Others</option>
+                                <option value="all">All Groups</option>
                             </select>
                         </div>
 
@@ -585,11 +578,7 @@
                         <div style="flex: 1; min-width: 150px;">
                             <label style="display: block; font-size: 0.8rem; font-weight: 700; color: #475569; margin-bottom: 0.35rem;">Batch / Group</label>
                             <select class="filter-select" id="matrixBatchFilter" style="width: 100%; height: 38px; padding: 0 0.5rem; border-radius: 6px; border: 1px solid #cbd5e0;">
-                                <option value="all">All Batches</option>
-                                <option value="Both">Both (Shared)</option>
-                                <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
-                                <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
-                                <option value="Others">Others</option>
+                                <option value="all">All Groups</option>
                             </select>
                         </div>
 
@@ -973,7 +962,7 @@
     </div>
 
     <!-- ==================== FIREBASE & APP SCRIPTS ==================== -->
-    <script type="module" src="dashboard.js?v=290"></script>
+    <script type="module" src="dashboard.js?v=291"></script>
 </body>
 
 </html>

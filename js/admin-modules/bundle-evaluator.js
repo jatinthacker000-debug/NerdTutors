@@ -22,6 +22,7 @@ import {
     orderBy
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
+import { isSpecificGroup, normalizeGroup } from '../group-utils.js?v=1';
 
 let bundleSessionsList = [];
 let selectedBundleSession = null;
@@ -148,7 +149,8 @@ export async function loadBundleSessions() {
 
             const opt = document.createElement('option');
             opt.value = d.id;
-            opt.textContent = `${data.name || 'Untitled Exam'} (${data.subject || 'General'} · Max: ${data.maxMarks || 0}M)`;
+            const groupTag = isSpecificGroup(data.targetGroup) ? ` · ${normalizeGroup(data.targetGroup)}` : '';
+            opt.textContent = `${data.name || 'Untitled Exam'} (${data.subject || 'General'} · Max: ${data.maxMarks || 0}M${groupTag})`;
             sessionSelect.appendChild(opt);
         });
 
@@ -1280,7 +1282,8 @@ async function submitGoogleBatchJob() {
                         if (sessDoc.class) batchJobData.class = sessDoc.class;
                         if (sessDoc.subject) batchJobData.subject = sessDoc.subject;
                         if (Number(sessDoc.maxMarks)) batchJobData.maxMarks = Number(sessDoc.maxMarks);
-                        if (sessDoc.targetGroup && !batchJobData.targetGroup) batchJobData.targetGroup = sessDoc.targetGroup;
+                        // The test's current group wins, so results land in the group the test is for
+                        if (sessDoc.targetGroup) batchJobData.targetGroup = sessDoc.targetGroup;
                     }
                 }
                 if (!batchJobData.class) console.warn("⚠️ Could not resolve class from the test session; saving class as 'N/A'.");
