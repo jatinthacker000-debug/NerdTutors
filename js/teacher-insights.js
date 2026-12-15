@@ -46,6 +46,12 @@ const state = {
     notesBusy: new Set(),
     notesError: new Map(),
     model: null,
+    matchTopics: null,        // async (payload) => { key: chapter }   (Flash, from dashboard.js)
+    saveTopicChapters: null,  // async (sessionId, { topicKey: chapter }) => void
+    topicChapter: new Map(),  // topicNoteKey(topic) -> NCERT chapter
+    matchBusy: false,
+    matchError: '',
+    matchTried: new Set(),
     bound: false
 };
 
@@ -114,7 +120,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         tAgg.results.push(r);
 
         const key = studentKey(r.studentName);
-        if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0 });
+        if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), topicTests: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0 });
         const st = students.get(key);
 
         const testPct = resultPct(r);
@@ -131,9 +137,17 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             const sT = st.topics.get(q.topic) || { got: 0, max: 0 };
             sT.got += q.score; sT.max += q.max;
             st.topics.set(q.topic, sT);
+            // student × topic × test (for the test-by-test comparison)
+            const sTT = st.topicTests.get(q.topic) || new Map();
+            const sTx = sTT.get(testId) || { got: 0, max: 0 };
+            sTx.got += q.score; sTx.max += q.max;
+            sTT.set(testId, sTx);
+            st.topicTests.set(q.topic, sTT);
 
             // class topic
-            const T = topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), students: new Map(), questions: new Set(), missed: new Map(), qRefs: new Map(), byTest: new Map() };
+            const T = topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), students: new Map(), questions: new Set(), missed: new Map(), qRefs: new Map(), byTest: new Map(), chapters: new Set(), sample: null };
+            if (q.chapter) T.chapters.add(q.chapter);
+            if (!T.sample) T.sample = { sessionId: r.sessionId || null, qNum: q.qNum };
             T.got += q.score; T.max += q.max;
             const tb = T.byTest.get(testId) || { got: 0, max: 0 };
             tb.got += q.score; tb.max += q.max;
@@ -401,24 +415,61 @@ function deltaCell(d) {
     return `<td class="ti-num"><span class="ti-delta ti-delta-${cls}">${txt}</span></td>`;
 }
 
-/** Per-student and per-topic numbers for every test in view, in date order. Exported for tests. */
-export function compareTests(m) {
+const sumIn = (map, ids) => ids.reduce((a, id) => { const v = map && map.get(id); if (v) { a.got += v.got; a.max += v.max; } return a; }, { got: 0, max: 0 });
+
+/**
+ * Per-student and per-chapter numbers for every test in view, in date order.
+ * groupOf(topic) gives the chapter a topic belongs to (AI-matched); without it
+ * each topic is its own group. Exported for tests.
+ */
+export function compareTests(m, groupOf = (t) => t) {
     const tests = m.tests;
+    const ids = tests.map(t => t.id);
     const first = tests[0], last = tests[tests.length - 1];
+
+    // chapter -> its topics (and which tests each topic came from)
+    const groups = new Map();
+    m.topics.forEach(t => {
+        const g = groupOf(t.topic) || t.topic;
+        const G = groups.get(g) || { name: g, members: [], topicNames: [] };
+        G.members.push(t);
+        G.topicNames.push({ topic: t.topic, tests: ids.map((id, i) => (t.byTest && t.byTest.has(id) ? i + 1 : 0)).filter(Boolean) });
+        groups.set(g, G);
+    });
+    const firstLast = (pcts) => { const seen = pcts.filter(v => v !== null); return seen.length >= 2 ? seen[seen.length - 1] - seen[0] : null; };
+    const groupPcts = (getMap, members) => ids.map(id => {
+        const a = members.reduce((acc, t) => { const v = getMap(t) && getMap(t).get(id); if (v) { acc.got += v.got; acc.max += v.max; } return acc; }, { got: 0, max: 0 });
+        return a.max > 0 ? pct(a.got, a.max) : null;
+    });
+
+    const chapters = [...groups.values()].map(G => {
+        const pcts = groupPcts(t => t.byTest, G.members);
+        return { chapter: G.name, topics: G.topicNames, pcts, change: firstLast(pcts) };
+    }).sort((a, b) => (a.change === null) - (b.change === null) || (a.change ?? 0) - (b.change ?? 0) || a.chapter.localeCompare(b.chapter));
+
     const students = m.students.map(s => {
         const byTest = new Map(s.tests.map(t => [t.testId, t.pct]));
         const taken = tests.filter(t => byTest.has(t.id));
         const change = taken.length >= 2 ? byTest.get(taken[taken.length - 1].id) - byTest.get(taken[0].id) : null;
-        return { key: s.key, name: s.name, batch: s.batch, pcts: tests.map(t => (byTest.has(t.id) ? byTest.get(t.id) : null)), change, missed: tests.length - taken.length };
+        // chapter-wise change for this student, to say WHERE they moved
+        const moves = [...groups.values()].map(G => {
+            const pcts = groupPcts(t => s.topicTests && s.topicTests.get(t.topic), G.members);
+            return { chapter: G.name, change: firstLast(pcts) };
+        }).filter(x => x.change !== null);
+        const drop = moves.slice().sort((a, b) => a.change - b.change)[0];
+        const gain = moves.slice().sort((a, b) => b.change - a.change)[0];
+        return {
+            key: s.key, name: s.name, batch: s.batch,
+            pcts: tests.map(t => (byTest.has(t.id) ? byTest.get(t.id) : null)),
+            change, missed: tests.length - taken.length,
+            drop: drop && drop.change <= -SAME_BAND ? drop : null,
+            gain: gain && gain.change >= SAME_BAND ? gain : null
+        };
     }).sort((a, b) => (a.change === null) - (b.change === null) || (a.change ?? 0) - (b.change ?? 0) || a.name.localeCompare(b.name));
-    const topics = m.topics.map(t => {
-        const pcts = tests.map(x => { const v = t.byTest && t.byTest.get(x.id); return v ? pct(v.got, v.max) : null; });
-        const seen = pcts.filter(v => v !== null);
-        return { topic: t.topic, pcts, change: seen.length >= 2 ? seen[seen.length - 1] - seen[0] : null };
-    }).sort((a, b) => (a.change === null) - (b.change === null) || (a.change ?? 0) - (b.change ?? 0) || a.topic.localeCompare(b.topic));
+
     const withChange = students.filter(s => s.change !== null);
     return {
-        tests, students, topics,
+        tests, students, chapters,
         classChange: first && last && first !== last && first.pct !== null && last.pct !== null ? last.pct - first.pct : null,
         improved: withChange.filter(s => s.change >= SAME_BAND).length,
         dropped: withChange.filter(s => s.change <= -SAME_BAND).length,
@@ -427,23 +478,120 @@ export function compareTests(m) {
     };
 }
 
+// ---------- AI chapter matching for the comparison ----------
+// topicNoteKey(topic) -> chapter. Seeded from testSessions.topicChapters, filled by /api/match-topics.
+const MATCH_BATCH = 80;
+
+function chapterOfTopic(topic) {
+    return state.topicChapter.get(topicNoteKey(topic)) || null;
+}
+
+function seedTopicChapters(sessions) {
+    (sessions || []).forEach(s => {
+        const tc = s && s.topicChapters;
+        if (tc && typeof tc === 'object') Object.entries(tc).forEach(([k, v]) => { if (v && !state.topicChapter.has(k)) state.topicChapter.set(k, String(v)); });
+    });
+}
+
+function unmatchedTopics(m) {
+    return m.topics.filter(t => !chapterOfTopic(t.topic));
+}
+
+/** Starts the AI matching for topics in view that have no chapter yet (once per set of topics). */
+function ensureTopicMatch(m) {
+    if (!m || m.tests.length < 2 || typeof state.matchTopics !== 'function' || state.matchBusy) return;
+    const todo = unmatchedTopics(m);
+    if (!todo.length) return;
+    const sig = todo.map(t => topicNoteKey(t.topic)).sort().join('|');
+    if (state.matchTried.has(sig)) return;
+    state.matchTried.add(sig);
+    runTopicMatch(m, todo);
+}
+
+async function runTopicMatch(m, todo) {
+    state.matchBusy = true;
+    state.matchError = '';
+    const sessById = new Map(state.sessions.map(s => [s.id, s]));
+    const subject = state.subject !== 'all' ? state.subject : ([...new Set(m.tests.map(t => t.subject).filter(Boolean))].join(', ') || 'General');
+    try {
+        for (let i = 0; i < todo.length; i += MATCH_BATCH) {
+            const batch = todo.slice(i, i + MATCH_BATCH);
+            const keyOf = new Map(batch.map((t, j) => [`t${j + 1}`, t]));
+            const payload = {
+                subject,
+                classLevel: m.grade,
+                knownChapters: [...new Set(state.topicChapter.values())],
+                topics: [...keyOf.entries()].map(([key, t]) => ({
+                    key,
+                    name: t.topic,
+                    chapterHint: [...(t.chapters || [])][0] || '',
+                    question: t.sample ? questionTextFor(sessById.get(t.sample.sessionId), t.sample.qNum).slice(0, 160) : ''
+                }))
+            };
+            const out = await state.matchTopics(payload);
+            const perSession = new Map(); // sessionId -> { key: chapter }
+            Object.entries(out || {}).forEach(([k, chapter]) => {
+                const t = keyOf.get(k);
+                if (!t || !chapter) return;
+                const tk = topicNoteKey(t.topic);
+                state.topicChapter.set(tk, chapter);
+                (t.byTest ? [...t.byTest.keys()] : []).forEach(sid => {
+                    if (!sessById.has(sid)) return;
+                    const o = perSession.get(sid) || {};
+                    o[tk] = chapter;
+                    perSession.set(sid, o);
+                });
+            });
+            // Save on each test so the same topic is never sent to the AI again
+            perSession.forEach((map, sid) => {
+                const sess = sessById.get(sid);
+                if (sess) sess.topicChapters = { ...(sess.topicChapters || {}), ...map };
+                if (typeof state.saveTopicChapters === 'function') {
+                    Promise.resolve(state.saveTopicChapters(sid, map)).catch(err => console.warn('Could not save topic chapters:', err));
+                }
+            });
+        }
+    } catch (err) {
+        state.matchError = `AI could not match the topics: ${err && err.message ? err.message : err}`;
+    } finally {
+        state.matchBusy = false;
+        render();
+    }
+}
+
+function renderMatchStatus(m) {
+    if (typeof state.matchTopics !== 'function') return '';
+    const left = unmatchedTopics(m).length;
+    if (state.matchBusy) return '<div class="ti-match ti-match-busy">✨ AI is reading the topics of these tests and putting each one under its NCERT chapter…</div>';
+    if (state.matchError) return `<div class="ti-match ti-match-err">${esc(state.matchError)} <button type="button" class="ti-notes-btn" data-ti-match-retry="1">Try again</button></div>`;
+    if (left) return `<div class="ti-match">${left} topic${left === 1 ? '' : 's'} not matched to a chapter yet. <button type="button" class="ti-notes-btn" data-ti-match-retry="1">✨ Match with AI</button></div>`;
+    return '<div class="ti-match ti-match-ok">✨ Topics matched to NCERT chapters by AI, so different papers compare chapter by chapter.</div>';
+}
+
 function renderCompare(m) {
     if (m.tests.length < 2) return '';
-    const c = compareTests(m);
+    const c = compareTests(m, (t) => chapterOfTopic(t) || t);
     const dateOf = (t) => (t.time ? new Date(t.time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
     const head = c.tests.map((t, i) => `<th class="ti-topic-h" title="${esc(t.name)}"><span class="ti-trend-n">${i + 1}</span> ${esc(t.name)}<div class="ti-sub">${esc(dateOf(t))}</div></th>`).join('');
+    const move = (x, cls) => (x ? `<span class="ti-move ti-delta-${cls}">${esc(x.chapter)} ${x.change > 0 ? '+' : '−'}${Math.abs(Math.round(x.change))}</span>` : '<span class="ti-sub">—</span>');
     const stuRows = c.students.map(s => `
         <tr>
             <td class="ti-name"><button type="button" class="ti-link" data-ti-student="${esc(s.key)}">${esc(s.name)}</button><div class="ti-sub">${esc(s.batch)}${s.missed ? ` · <span class="ti-absent">missed ${s.missed} test${s.missed === 1 ? '' : 's'}</span>` : ''}</div></td>
             ${s.pcts.map(cell).join('')}
             ${deltaCell(s.change)}
+            <td class="ti-moves">${move(s.drop, 'down')}</td>
+            <td class="ti-moves">${move(s.gain, 'up')}</td>
         </tr>`).join('');
-    const topicRows = c.topics.map(t => `
+    const chRows = c.chapters.map(ch => {
+        const names = ch.topics.map(x => `${x.topic}${x.tests.length ? ` (${x.tests.join(', ')})` : ''}`);
+        const shown = names.slice(0, 3).join(' · ') + (names.length > 3 ? ` · +${names.length - 3} more` : '');
+        return `
         <tr>
-            <td class="ti-name">${esc(t.topic)}</td>
-            ${t.pcts.map(cell).join('')}
-            ${deltaCell(t.change)}
-        </tr>`).join('');
+            <td class="ti-name ti-chapter"><b>${esc(ch.chapter)}</b><div class="ti-sub ti-chapter-topics" title="${esc(names.join('\n'))}">${esc(shown)}</div></td>
+            ${ch.pcts.map(cell).join('')}
+            ${deltaCell(ch.change)}
+        </tr>`;
+    }).join('');
     const chip = (n, label, cls) => `<span class="ti-cmp-chip ti-delta-${cls}"><b>${n}</b> ${label}</span>`;
     return `
         <div class="ti-cmp-sum">
@@ -453,19 +601,20 @@ function renderCompare(m) {
             ${c.missedSome ? chip(c.missedSome, 'missed a test', 'miss') : ''}
             ${c.classChange !== null ? `<span class="ti-sub">Class average: ${c.tests.map(t => pctText(t.pct)).join(' → ')}</span>` : ''}
         </div>
-        <h5 class="ti-cmp-h">Students <span class="ti-sub">biggest drop first</span></h5>
+        <h5 class="ti-cmp-h">Students <span class="ti-sub">biggest drop first · which chapter fell or rose the most</span></h5>
         <div class="ti-scroll">
             <table class="ti-table ti-heat ti-cmp">
-                <thead><tr><th>Student</th>${head}<th>Change</th></tr></thead>
+                <thead><tr><th>Student</th>${head}<th>Change</th><th>Fell most in</th><th>Rose most in</th></tr></thead>
                 <tbody>${stuRows}</tbody>
-                <tfoot><tr><td><b>Class</b></td>${c.tests.map(t => cell(t.pct)).join('')}${deltaCell(c.classChange)}</tr></tfoot>
+                <tfoot><tr><td><b>Class</b></td>${c.tests.map(t => cell(t.pct)).join('')}${deltaCell(c.classChange)}<td></td><td></td></tr></tfoot>
             </table>
         </div>
-        <h5 class="ti-cmp-h">Topics <span class="ti-sub">class marks in each test, biggest drop first</span></h5>
+        <h5 class="ti-cmp-h">Chapters <span class="ti-sub">class marks in each test, biggest drop first</span></h5>
+        ${renderMatchStatus(m)}
         <div class="ti-scroll">
             <table class="ti-table ti-heat ti-cmp">
-                <thead><tr><th>Topic</th>${head}<th>Change</th></tr></thead>
-                <tbody>${topicRows}</tbody>
+                <thead><tr><th>Chapter <span class="ti-sub">· topics from the papers (test no.)</span></th>${head}<th>Change</th></tr></thead>
+                <tbody>${chRows}</tbody>
             </table>
         </div>
         <div class="ti-legend">Change = last test taken − first test taken, in percentage points. ▲/▼ means ${SAME_BAND}+ points up or down. — means not in that test.</div>`;
@@ -655,6 +804,7 @@ function render() {
     }
     const m = buildInsightsModel(state.results, state.sessions, state);
     state.model = m;
+    ensureTopicMatch(m);
 
     const scope = `${state.grade}${state.subject !== 'all' ? ' · ' + state.subject : ''}${state.batch !== 'all' ? ' · Batch ' + state.batch : ''}`;
     root.innerHTML = `
@@ -1097,6 +1247,7 @@ function printNotes() {
 // ---------- printing ----------
 // Print styling: large, dark, high-contrast text so the printout reads easily on paper.
 const PRINT_CSS = `
+.ti-match { display: none !important; }
 @page { size: A4 landscape; margin: 9mm; }
 @page card { size: A4 portrait; margin: 10mm; }
 *, *:before, *:after { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -1382,6 +1533,13 @@ function bindListeners() {
             openNotes(nb.dataset.tiNotes === 'all' ? groups : [groups[Number(nb.dataset.tiNotes)]].filter(Boolean));
             return;
         }
+        if (e.target.closest('[data-ti-match-retry]') && state.model) {
+            state.matchTried.clear();
+            state.matchError = '';
+            ensureTopicMatch(state.model);
+            render();
+            return;
+        }
         if (e.target.closest('[data-ti-test-clear]')) { state.sessionIds = []; state.testsOpen = true; render(); return; }
         const pp = e.target.closest('[data-ti-printpage]');
         if (pp) { printInsights(pp.dataset.tiPrintpage === 'cards'); return; }
@@ -1431,11 +1589,14 @@ function bindListeners() {
 }
 
 /** Entry point, called by dashboard.js when the page is shown or data refreshes. */
-export function renderTeacherInsights({ results = [], sessions = [], generateNotes = null, saveNotes = null } = {}) {
+export function renderTeacherInsights({ results = [], sessions = [], generateNotes = null, saveNotes = null, matchTopics = null, saveTopicChapters = null } = {}) {
     state.results = results || [];
     state.sessions = sessions || [];
     if (generateNotes) state.generateNotes = generateNotes;
     if (saveNotes) state.saveNotes = saveNotes;
+    if (matchTopics) state.matchTopics = matchTopics;
+    if (saveTopicChapters) state.saveTopicChapters = saveTopicChapters;
+    seedTopicChapters(state.sessions);
     bindListeners();
     render();
 }
@@ -1470,6 +1631,14 @@ const STYLES = `
 .ti-delta-flat { background: #f1f5f9; color: #475569; }
 .ti-delta-miss { background: #fef3c7; color: #92400e; }
 .ti-absent { color: #b45309; font-weight: 600; }
+.ti-moves { white-space: nowrap; }
+.ti-move { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.78rem; font-weight: 600; }
+.ti-heat td.ti-name.ti-chapter { white-space: normal; min-width: 240px; max-width: 360px; }
+.ti-heat td.ti-name.ti-chapter .ti-sub { white-space: normal; display: block; margin-left: 0; font-size: 0.72rem; line-height: 1.3; }
+.ti-match { font-size: 0.82rem; padding: 0.5rem 0.75rem; border-radius: 8px; background: #f1f5f9; color: #334155; margin-bottom: 0.5rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.ti-match-busy { background: #eef2ff; color: #3730a3; }
+.ti-match-ok { background: #f0fdf4; color: #166534; }
+.ti-match-err { background: #fef2f2; color: #991b1b; }
 .ti-grade-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0.6rem 1.1rem; border-radius: 10px; border: 2px solid #c7d2fe; background: #fff; color: #3730a3; font-weight: 800; font-size: 1rem; cursor: pointer; }
 .ti-grade-btn span { font-size: 0.7rem; font-weight: 600; color: #64748b; }
 .ti-grade-btn.active { background: linear-gradient(135deg, #4f46e5, #7c3aed); border-color: #4f46e5; color: #fff; }
