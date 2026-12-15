@@ -622,6 +622,16 @@ function renderCompare(m) {
 }
 
 /**
+ * Column order for the weak-areas table: the chapter (or topic) with the most
+ * questions in the selected tests first, then more marks, then the weaker class %.
+ */
+const byWeightage = (a, b) =>
+    ((b.qCount || 0) - (a.qCount || 0)) ||
+    ((b.marks || 0) - (a.marks || 0)) ||
+    ((a.pct ?? 101) - (b.pct ?? 101)) ||
+    String(a.chapter || a.topic).localeCompare(String(b.chapter || b.topic));
+
+/**
  * Topics added up into chapters, for the chapter × student table.
  * Marks are summed (marks got ÷ marks available), never an average of %.
  * Exported for tests.
@@ -643,8 +653,9 @@ export function chapterHeat(m, groupOf = (t) => t) {
     const list = [...chapters.values()].map(C => ({
         ...C,
         pct: pct(C.got, C.max),
+        qCount: C.questions.length,
         questions: C.questions.sort((a, b) => a.test - b.test || naturalQSort(a.qNum, b.qNum))
-    })).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1)); // strongest chapter first, weakest last
+    })).sort(byWeightage); // most questions asked first
     const byStudent = new Map(m.students.map(st => {
         const per = new Map();
         st.topics.forEach((v, topic) => {
@@ -708,7 +719,7 @@ function renderChapterHeatmap(m, sortMode) {
                 <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${h.chapters.map(C => cell(C.pct)).join('')}</tr></tfoot>
             </table>
         </div>
-        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Chapters (matched by AI) from highest to lowest class marks · each cell adds up the marks from every question of that chapter in the selected tests<span class="ti-legend-tip"> · Hover a cell for the marks and questions · Click a name for the student's action card</span></div>`;
+        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Chapters (matched by AI) with the most questions first · each cell adds up the marks from every question of that chapter in the selected tests<span class="ti-legend-tip"> · Hover a cell for the marks and questions · Click a name for the student's action card</span></div>`;
 }
 
 function renderHeatmap(m, sortOverride = null) {
@@ -720,7 +731,10 @@ function renderHeatmap(m, sortOverride = null) {
         ? (a, b) => a.name.localeCompare(b.name)
         : (a, b) => (a.pct ?? 0) - (b.pct ?? 0));
     // Columns: highest class marks first, lowest last (m.topics itself stays weakest first for the other sections)
-    const cols = m.topics.slice().sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+    const cols = m.topics.map(t => {
+        const qs = [...(t.qRefs ? t.qRefs.values() : [])];
+        return { ...t, qCount: qs.length, marks: qs.reduce((a, q) => a + (Number(q.max) || 0), 0) };
+    }).sort(byWeightage);
     const head = cols.map(t => `<th class="ti-topic-h" title="${esc([...t.questions].join(', '))}">${esc(t.topic)}${t.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</th>`).join('');
     const body = students.map(s => `
         <tr>
@@ -740,7 +754,7 @@ function renderHeatmap(m, sortOverride = null) {
                 <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${cols.map(t => cell(t.pct)).join('')}</tr></tfoot>
             </table>
         </div>
-        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Topics from highest to lowest class marks<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
+        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Topics with the most questions first<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
 }
 
 function groupText(t) {
