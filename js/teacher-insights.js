@@ -717,7 +717,7 @@ function renderChapterHeatmap(m, sortMode) {
         </tr>`;
     }).join('');
     return `
-        <div class="ti-scroll">
+        <div class="ti-scroll ti-scroll-sticky">
             <table class="ti-table ti-heat ti-heat-ch">
                 <thead><tr>
                     <th class="ti-sortable" data-ti-sort="name">Student${state.sortStudents === 'name' ? ' ▲' : ''}</th>
@@ -752,7 +752,7 @@ function renderHeatmap(m, sortOverride = null) {
             ${cols.map(t => { const v = s.topics.get(t.topic); return cell(v ? pct(v.got, v.max) : null); }).join('')}
         </tr>`).join('');
     return `${toggle}
-        <div class="ti-scroll">
+        <div class="ti-scroll ti-scroll-sticky">
             <table class="ti-table ti-heat">
                 <thead><tr>
                     <th class="ti-sortable" data-ti-sort="name">Student${state.sortStudents === 'name' ? ' ▲' : ''}</th>
@@ -1403,7 +1403,8 @@ button, select, input { font-family: inherit; }
 .ti-kpi-s { font-size: 13px; }
 
 /* tables */
-.ti-scroll { overflow: visible !important; }
+.ti-scroll { overflow: visible !important; max-height: none !important; border: 0 !important; }
+.ti-heat thead th, .ti-heat tfoot td { position: static !important; box-shadow: none !important; }
 .ti-table { font-size: 15px; }
 .ti-table th { font-size: 14px; color: #0f172a; background: #e2e8f0; padding: 6px 8px; }
 .ti-table td { padding: 6px 8px; border-bottom: 1px solid #cbd5e1; }
@@ -1822,6 +1823,12 @@ h5 { margin: 0 0 0.45rem; font-size: 0.88rem; color: #334155; }
 .ti-table td { padding: 0.4rem 0.55rem; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
 .ti-heat th.ti-topic-h { white-space: normal; min-width: 90px; max-width: 140px; text-align: center; font-size: 0.76rem; line-height: 1.25; }
 .ti-heat td.ti-name { white-space: nowrap; position: sticky; left: 0; background: #fff; z-index: 1; }
+/* Student × topic/chapter heatmaps: header row and Student column stay visible while scrolling */
+.ti-scroll-sticky { max-height: 75vh; overflow: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
+.ti-scroll-sticky .ti-heat thead th { position: sticky; top: 0; z-index: 2; background: #f1f5f9; box-shadow: inset 0 -1px 0 #cbd5e1; }
+.ti-scroll-sticky .ti-heat thead th:first-child { left: 0; z-index: 4; }
+.ti-scroll-sticky .ti-heat td.ti-name { z-index: 3; box-shadow: inset -1px 0 0 #e2e8f0; }
+.ti-scroll-sticky .ti-heat tfoot td:first-child { position: sticky; left: 0; z-index: 3; background: #f8fafc; }
 .ti-heat tfoot td { background: #f8fafc; font-weight: 800; border-top: 2px solid #e2e8f0; }
 .ti-sortable { cursor: pointer; user-select: none; }
 .ti-cell { text-align: center; font-weight: 700; font-size: 0.8rem; border-radius: 4px; }
