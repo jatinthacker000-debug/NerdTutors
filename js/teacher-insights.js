@@ -5,6 +5,7 @@
 //   B. Remedial groups              — which students to re-teach, per weak topic
 //   C. Most-missed points & types   — knowledge gap vs answer-writing gap
 //   D. Per-student action card      — weak topics, missed points, trend, next steps
+//   E. Test-by-test comparison      — when 2+ tests are ticked: each student and topic per test
 //
 // Everything is computed in the browser from results already loaded on the
 // dashboard. No AI calls, no extra cost.
@@ -35,6 +36,8 @@ const state = {
     grade: null,
     subject: 'all',
     session: 'all',
+    sessionIds: [],           // tests ticked in the Tests list; empty = all tests in view
+    testsOpen: false,         // Tests checkbox list kept open across re-renders
     batch: 'all',
     sortStudents: 'pct',      // 'pct' (weakest first) | 'name'
     generateNotes: null,      // async (payload) => notes   (Flash, from dashboard.js)
@@ -71,7 +74,10 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
 
     let rows = results.filter(r => classOf(r) === grade && Array.isArray(r.breakdown || r.results) && (r.breakdown || r.results).length);
     if (filters.subject && filters.subject !== 'all') rows = rows.filter(r => subjectOf(r) === filters.subject);
-    if (filters.session && filters.session !== 'all') rows = rows.filter(r => r.sessionId === filters.session);
+    if (Array.isArray(filters.sessionIds) && filters.sessionIds.length) {
+        const picked = new Set(filters.sessionIds);
+        rows = rows.filter(r => picked.has(r.sessionId));
+    } else if (filters.session && filters.session !== 'all') rows = rows.filter(r => r.sessionId === filters.session);
     if (filters.batch && filters.batch !== 'all') rows = rows.filter(r => batchOf(r) === filters.batch);
 
     // Latest attempt per student per test (shared rule)
@@ -103,8 +109,9 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
 
         const testId = r.sessionId || r.sessionName || 'none';
         const testName = (session && session.name) || r.sessionName || 'Test';
-        if (!tests.has(testId)) tests.set(testId, { id: testId, name: testName, subject: subjectOf(r), time: sessionTime(session) || resultTime(r), n: 0, got: 0, max: 0 });
+        if (!tests.has(testId)) tests.set(testId, { id: testId, name: testName, subject: subjectOf(r), time: sessionTime(session) || resultTime(r), n: 0, got: 0, max: 0, results: [] });
         const tAgg = tests.get(testId);
+        tAgg.results.push(r);
 
         const key = studentKey(r.studentName);
         if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0 });
@@ -126,8 +133,11 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             st.topics.set(q.topic, sT);
 
             // class topic
-            const T = topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), students: new Map(), questions: new Set(), missed: new Map(), qRefs: new Map() };
+            const T = topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), students: new Map(), questions: new Set(), missed: new Map(), qRefs: new Map(), byTest: new Map() };
             T.got += q.score; T.max += q.max;
+            const tb = T.byTest.get(testId) || { got: 0, max: 0 };
+            tb.got += q.score; tb.max += q.max;
+            T.byTest.set(testId, tb);
             if (q.ncertPage) T.pages.add(q.ncertPage);
             T.questions.add(`${testName} ${q.qNum}`);
             const ts = T.students.get(key) || { got: 0, max: 0 };
@@ -253,7 +263,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         topics: topicList,
         types: typeList,
         points: pointList,
-        tests: [...tests.values()].sort((a, b) => a.time - b.time),
+        tests: [...tests.values()].map(t => ({ ...t, pct: overallPct(t.results) })).sort((a, b) => a.time - b.time),
         hasPoints,
         classPct: overallPct(rows),
         needHelp: studentList.filter(s => (s.pct !== null && s.pct < HELP_PCT) || s.weakCount >= 2)
@@ -330,7 +340,14 @@ function renderFilters() {
     const sessList = state.sessions
         .filter(s => s.class === state.grade && (state.subject === 'all' || s.subject === state.subject))
         .sort((a, b) => sessionTime(b) - sessionTime(a));
-    if (state.session !== 'all' && !sessList.some(s => s.id === state.session)) state.session = 'all';
+    const inList = new Set(sessList.map(s => s.id));
+    state.sessionIds = state.sessionIds.filter(id => inList.has(id));
+    const picked = new Set(state.sessionIds);
+    const nPicked = picked.size;
+    const testsLabel = !nPicked
+        ? `All tests (${sessList.length})`
+        : nPicked === 1 ? (sessList.find(s => picked.has(s.id))?.name || 'Test') : `${nPicked} tests selected`;
+    const dateOf = (s) => { const t = sessionTime(s); return t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''; };
     return `
         <div class="ti-filters">
             <div class="ti-grade">
@@ -342,12 +359,16 @@ function renderFilters() {
                     ${subjects.map(s => `<option value="${esc(s)}" ${state.subject === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
                 </select>
             </label>
-            <label>Tests
-                <select id="tiSession">
-                    <option value="all">All tests (combined)</option>
-                    ${sessList.map(s => `<option value="${esc(s.id)}" ${state.session === s.id ? 'selected' : ''}>${esc(s.name || 'Test')}${s.subject ? ' · ' + esc(s.subject) : ''}</option>`).join('')}
-                </select>
-            </label>
+            <div class="ti-field"><span>Tests <span class="ti-field-hint">· tick one or more</span></span>
+                <details class="ti-tests" id="tiTests" ${state.testsOpen ? 'open' : ''}>
+                    <summary title="${esc(testsLabel)}"><span>${esc(testsLabel)}</span></summary>
+                    <div class="ti-tests-menu">
+                        <label class="ti-tests-all"><input type="checkbox" data-ti-test="all" ${!nPicked ? 'checked' : ''}> All tests (combined)</label>
+                        ${sessList.length ? sessList.map(s => `<label><input type="checkbox" data-ti-test="${esc(s.id)}" ${picked.has(s.id) ? 'checked' : ''}><span class="ti-tests-name">${esc(s.name || 'Test')}${s.subject && state.subject === 'all' ? ' · ' + esc(s.subject) : ''}</span><span class="ti-tests-date">${esc(dateOf(s))}</span></label>`).join('') : '<div class="ti-sub" style="padding:0.4rem 0.5rem">No tests for this choice.</div>'}
+                        ${nPicked ? `<button type="button" class="ti-tests-clear" data-ti-test-clear="1">Clear — show all tests</button>` : ''}
+                    </div>
+                </details>
+            </div>
             <label>Batch
                 <select id="tiBatch">
                     <option value="all">All batches</option>
@@ -367,6 +388,87 @@ function renderKpis(m) {
             <div class="ti-kpi"><div class="ti-kpi-l">Weakest topic</div><div class="ti-kpi-v ti-kpi-text">${weakest ? esc(weakest.topic) : '—'}</div><div class="ti-kpi-s">${weakest ? `class ${pctText(weakest.pct)}` : ''}</div></div>
             <div class="ti-kpi"><div class="ti-kpi-l">Need help</div><div class="ti-kpi-v" style="color:${m.needHelp.length ? '#ef4444' : '#10b981'}">${m.needHelp.length}</div><div class="ti-kpi-s">below ${HELP_PCT}% or 2+ weak topics</div></div>
         </div>`;
+}
+
+// ---------- test-by-test comparison (2+ tests in view) ----------
+const SAME_BAND = 5; // a change of under 5 points counts as "about the same"
+
+function deltaCell(d) {
+    if (d === null || d === undefined) return '<td class="ti-num ti-sub">—</td>';
+    const r = Math.round(d);
+    const cls = r >= SAME_BAND ? 'up' : r <= -SAME_BAND ? 'down' : 'flat';
+    const txt = r > 0 ? `▲ +${r}` : r < 0 ? `▼ −${-r}` : '● 0';
+    return `<td class="ti-num"><span class="ti-delta ti-delta-${cls}">${txt}</span></td>`;
+}
+
+/** Per-student and per-topic numbers for every test in view, in date order. Exported for tests. */
+export function compareTests(m) {
+    const tests = m.tests;
+    const first = tests[0], last = tests[tests.length - 1];
+    const students = m.students.map(s => {
+        const byTest = new Map(s.tests.map(t => [t.testId, t.pct]));
+        const taken = tests.filter(t => byTest.has(t.id));
+        const change = taken.length >= 2 ? byTest.get(taken[taken.length - 1].id) - byTest.get(taken[0].id) : null;
+        return { key: s.key, name: s.name, batch: s.batch, pcts: tests.map(t => (byTest.has(t.id) ? byTest.get(t.id) : null)), change, missed: tests.length - taken.length };
+    }).sort((a, b) => (a.change === null) - (b.change === null) || (a.change ?? 0) - (b.change ?? 0) || a.name.localeCompare(b.name));
+    const topics = m.topics.map(t => {
+        const pcts = tests.map(x => { const v = t.byTest && t.byTest.get(x.id); return v ? pct(v.got, v.max) : null; });
+        const seen = pcts.filter(v => v !== null);
+        return { topic: t.topic, pcts, change: seen.length >= 2 ? seen[seen.length - 1] - seen[0] : null };
+    }).sort((a, b) => (a.change === null) - (b.change === null) || (a.change ?? 0) - (b.change ?? 0) || a.topic.localeCompare(b.topic));
+    const withChange = students.filter(s => s.change !== null);
+    return {
+        tests, students, topics,
+        classChange: first && last && first !== last && first.pct !== null && last.pct !== null ? last.pct - first.pct : null,
+        improved: withChange.filter(s => s.change >= SAME_BAND).length,
+        dropped: withChange.filter(s => s.change <= -SAME_BAND).length,
+        same: withChange.filter(s => Math.abs(s.change) < SAME_BAND).length,
+        missedSome: students.filter(s => s.missed > 0).length
+    };
+}
+
+function renderCompare(m) {
+    if (m.tests.length < 2) return '';
+    const c = compareTests(m);
+    const dateOf = (t) => (t.time ? new Date(t.time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
+    const head = c.tests.map((t, i) => `<th class="ti-topic-h" title="${esc(t.name)}"><span class="ti-trend-n">${i + 1}</span> ${esc(t.name)}<div class="ti-sub">${esc(dateOf(t))}</div></th>`).join('');
+    const stuRows = c.students.map(s => `
+        <tr>
+            <td class="ti-name"><button type="button" class="ti-link" data-ti-student="${esc(s.key)}">${esc(s.name)}</button><div class="ti-sub">${esc(s.batch)}${s.missed ? ` · <span class="ti-absent">missed ${s.missed} test${s.missed === 1 ? '' : 's'}</span>` : ''}</div></td>
+            ${s.pcts.map(cell).join('')}
+            ${deltaCell(s.change)}
+        </tr>`).join('');
+    const topicRows = c.topics.map(t => `
+        <tr>
+            <td class="ti-name">${esc(t.topic)}</td>
+            ${t.pcts.map(cell).join('')}
+            ${deltaCell(t.change)}
+        </tr>`).join('');
+    const chip = (n, label, cls) => `<span class="ti-cmp-chip ti-delta-${cls}"><b>${n}</b> ${label}</span>`;
+    return `
+        <div class="ti-cmp-sum">
+            ${chip(c.improved, 'improved', 'up')}
+            ${chip(c.dropped, 'dropped', 'down')}
+            ${chip(c.same, 'about the same', 'flat')}
+            ${c.missedSome ? chip(c.missedSome, 'missed a test', 'miss') : ''}
+            ${c.classChange !== null ? `<span class="ti-sub">Class average: ${c.tests.map(t => pctText(t.pct)).join(' → ')}</span>` : ''}
+        </div>
+        <h5 class="ti-cmp-h">Students <span class="ti-sub">biggest drop first</span></h5>
+        <div class="ti-scroll">
+            <table class="ti-table ti-heat ti-cmp">
+                <thead><tr><th>Student</th>${head}<th>Change</th></tr></thead>
+                <tbody>${stuRows}</tbody>
+                <tfoot><tr><td><b>Class</b></td>${c.tests.map(t => cell(t.pct)).join('')}${deltaCell(c.classChange)}</tr></tfoot>
+            </table>
+        </div>
+        <h5 class="ti-cmp-h">Topics <span class="ti-sub">class marks in each test, biggest drop first</span></h5>
+        <div class="ti-scroll">
+            <table class="ti-table ti-heat ti-cmp">
+                <thead><tr><th>Topic</th>${head}<th>Change</th></tr></thead>
+                <tbody>${topicRows}</tbody>
+            </table>
+        </div>
+        <div class="ti-legend">Change = last test taken − first test taken, in percentage points. ▲/▼ means ${SAME_BAND}+ points up or down. — means not in that test.</div>`;
 }
 
 function renderHeatmap(m, sortOverride = null) {
@@ -564,6 +666,12 @@ function render() {
             <span class="ti-sub">In the print window choose "Save as PDF" to get a file.</span>
         </div>
         ${renderKpis(m)}
+        ${m.tests.length > 1 ? `
+        <div class="ti-sec">
+            <h4>📊 Test-by-test comparison <span class="ti-sub">${m.tests.length} tests, in date order</span></h4>
+            <p class="ti-desc">How each student and each topic did in every selected test. Everything else on this page combines these tests.</p>
+            ${renderCompare(m)}
+        </div>` : ''}
         <div class="ti-sec">
             <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">Topic × student</span></h4>
             <p class="ti-desc">Each cell is the student's marks in that topic. Red and amber cells show exactly who needs help in what.</p>
@@ -1136,11 +1244,12 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 `;
 
 function printScopeInfo(m) {
-    const sess = state.session !== 'all' ? state.sessions.find(s => s.id === state.session) : null;
+    const picked = state.sessionIds.length;
+    const names = m.tests.map(t => t.name || 'Test');
     return {
         grade: m.grade,
         subject: state.subject !== 'all' ? state.subject : `All subjects`,
-        test: sess ? (sess.name || 'Test') : `All tests (${m.tests.length})`,
+        test: !picked ? `All tests (${m.tests.length})` : names.length <= 3 ? names.join(' + ') : `${names.length} tests`,
         batch: state.batch !== 'all' ? `Batch ${state.batch}` : 'All batches',
         date: new Date().toLocaleDateString()
     };
@@ -1168,6 +1277,10 @@ export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
         <div class="tip-class">
             ${brandHtml('Teacher Insights · Class Report', info)}
             ${renderKpis(m)}
+            ${m.tests.length > 1 ? `<div class="ti-sec">
+                <h4>📊 Test-by-test comparison <span class="ti-sub">${m.tests.length} tests, in date order</span></h4>
+                ${renderCompare(m)}
+            </div>` : ''}
             <div class="ti-sec">
                 <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">Topic × student · weakest students first</span></h4>
                 ${renderHeatmap(m, 'pct')}
@@ -1259,7 +1372,7 @@ function bindListeners() {
         if (g) {
             state.grade = g.dataset.tiGrade;
             state.subject = 'all';
-            state.session = 'all';
+            state.sessionIds = [];
             render();
             return;
         }
@@ -1269,6 +1382,7 @@ function bindListeners() {
             openNotes(nb.dataset.tiNotes === 'all' ? groups : [groups[Number(nb.dataset.tiNotes)]].filter(Boolean));
             return;
         }
+        if (e.target.closest('[data-ti-test-clear]')) { state.sessionIds = []; state.testsOpen = true; render(); return; }
         const pp = e.target.closest('[data-ti-printpage]');
         if (pp) { printInsights(pp.dataset.tiPrintpage === 'cards'); return; }
         const s = e.target.closest('[data-ti-sort]');
@@ -1289,11 +1403,31 @@ function bindListeners() {
         }
     });
     root.addEventListener('change', (e) => {
-        if (e.target.id === 'tiSubject') { state.subject = e.target.value; state.session = 'all'; render(); }
-        if (e.target.id === 'tiSession') { state.session = e.target.value; render(); }
+        if (e.target.id === 'tiSubject') { state.subject = e.target.value; state.sessionIds = []; render(); }
+        const tb = e.target.closest && e.target.closest('[data-ti-test]');
+        if (tb) {
+            const id = tb.dataset.tiTest;
+            if (id === 'all') state.sessionIds = [];
+            else if (tb.checked) state.sessionIds = [...new Set([...state.sessionIds, id])];
+            else state.sessionIds = state.sessionIds.filter(x => x !== id);
+            state.testsOpen = true;
+            render();
+        }
         if (e.target.id === 'tiBatch') { state.batch = e.target.value; render(); }
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeStudentCard(); closeNotes(); } });
+    // <details> 'toggle' does not bubble, so listen in the capture phase
+    root.addEventListener('toggle', (e) => { if (e.target.id === 'tiTests') state.testsOpen = e.target.open; }, true);
+    document.addEventListener('click', (e) => {
+        const dd = document.getElementById('tiTests');
+        if (dd && dd.open && e.target.isConnected && !dd.contains(e.target)) { dd.open = false; state.testsOpen = false; }
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const dd = document.getElementById('tiTests');
+            if (dd && dd.open) { dd.open = false; state.testsOpen = false; }
+            closeStudentCard(); closeNotes();
+        }
+    });
 }
 
 /** Entry point, called by dashboard.js when the page is shown or data refreshes. */
@@ -1312,6 +1446,30 @@ const STYLES = `
 .ti-filters label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; font-weight: 600; color: #475569; flex: 1; min-width: 160px; }
 .ti-filters select { padding: 0.55rem; border-radius: 6px; border: 1px solid #cbd5e0; font-size: 0.9rem; background: #fff; }
 .ti-grade { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.ti-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; font-weight: 600; color: #475569; flex: 1; min-width: 160px; position: relative; }
+.ti-field-hint { font-weight: 500; color: #94a3b8; font-size: 0.7rem; }
+.ti-tests > summary { list-style: none; cursor: pointer; padding: 0.55rem 2rem 0.55rem 0.55rem; border-radius: 6px; border: 1px solid #cbd5e0; font-size: 0.9rem; font-weight: 400; color: #0f172a; background: #fff; position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ti-tests > summary::-webkit-details-marker { display: none; }
+.ti-tests > summary::after { content: '▾'; position: absolute; right: 0.6rem; top: 50%; transform: translateY(-50%); color: #475569; }
+.ti-tests[open] > summary { border-color: #6366f1; box-shadow: 0 0 0 2px #e0e7ff; }
+.ti-tests-menu { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); min-width: 280px; max-height: 320px; overflow-y: auto; background: #fff; border: 1px solid #cbd5e0; border-radius: 8px; box-shadow: 0 10px 25px rgba(15,23,42,0.15); padding: 0.35rem; }
+.ti-filters .ti-tests-menu label { display: flex; flex-direction: row; flex: none; min-width: 0; align-items: center; gap: 0.5rem; padding: 0.45rem 0.5rem; border-radius: 6px; font-weight: 500; color: #0f172a; font-size: 0.85rem; cursor: pointer; }
+.ti-tests-menu label:hover { background: #eef2ff; }
+.ti-tests-menu input { width: 16px; height: 16px; accent-color: #4f46e5; flex: none; }
+.ti-tests-all { border-bottom: 1px solid #e2e8f0; border-radius: 6px 6px 0 0 !important; font-weight: 700 !important; }
+.ti-tests-name { flex: 1; }
+.ti-tests-date { color: #94a3b8; font-size: 0.75rem; white-space: nowrap; }
+.ti-tests-clear { width: 100%; margin-top: 0.25rem; padding: 0.4rem; border: 0; border-top: 1px solid #e2e8f0; background: none; color: #4f46e5; font-weight: 600; font-size: 0.8rem; cursor: pointer; }
+.ti-cmp-sum { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+.ti-cmp-chip { padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.8rem; }
+.ti-cmp-h { margin: 1rem 0 0.4rem; font-size: 0.95rem; color: #0f172a; }
+.ti-cmp td.ti-num { text-align: center; white-space: nowrap; }
+.ti-delta { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-weight: 700; font-size: 0.8rem; }
+.ti-delta-up { background: #dcfce7; color: #166534; }
+.ti-delta-down { background: #fee2e2; color: #991b1b; }
+.ti-delta-flat { background: #f1f5f9; color: #475569; }
+.ti-delta-miss { background: #fef3c7; color: #92400e; }
+.ti-absent { color: #b45309; font-weight: 600; }
 .ti-grade-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0.6rem 1.1rem; border-radius: 10px; border: 2px solid #c7d2fe; background: #fff; color: #3730a3; font-weight: 800; font-size: 1rem; cursor: pointer; }
 .ti-grade-btn span { font-size: 0.7rem; font-weight: 600; color: #64748b; }
 .ti-grade-btn.active { background: linear-gradient(135deg, #4f46e5, #7c3aed); border-color: #4f46e5; color: #fff; }
@@ -1428,7 +1586,7 @@ td.ti-cell { border: 2px solid #fff; }
 .ti-btn-light { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
 @media (max-width: 640px) {
     .ti-grade-btn { flex: 1; }
-    .ti-filters label { min-width: 100%; }
+    .ti-filters label, .ti-field { min-width: 100%; }
     .ti-two { grid-template-columns: 1fr; }
     .ti-card { padding: 0.9rem; }
     .ti-card-name { font-size: 1.1rem; }
