@@ -40,6 +40,7 @@ const state = {
     testsOpen: false,         // Tests checkbox list kept open across re-renders
     batch: 'all',
     sortStudents: 'pct',      // 'pct' (weakest first) | 'name'
+    heatView: 'chapters',     // with 2+ tests: 'chapters' (AI-matched NCERT chapters) | 'topics'
     generateNotes: null,      // async (payload) => notes   (Flash, from dashboard.js)
     saveNotes: null,          // async (sessionId, key, notes) => void
     notesOpen: null,          // topics shown in the notes panel
@@ -620,9 +621,101 @@ function renderCompare(m) {
         <div class="ti-legend">Change = last test taken − first test taken, in percentage points. ▲/▼ means ${SAME_BAND}+ points up or down. — means not in that test.</div>`;
 }
 
+/**
+ * Topics added up into chapters, for the chapter × student table.
+ * Marks are summed (marks got ÷ marks available), never an average of %.
+ * Exported for tests.
+ */
+export function chapterHeat(m, groupOf = (t) => t) {
+    const testNo = new Map(m.tests.map((t, i) => [t.id, i + 1]));
+    const chapters = new Map();
+    m.topics.forEach(t => {
+        const name = groupOf(t.topic) || t.topic;
+        const C = chapters.get(name) || { chapter: name, got: 0, max: 0, marks: 0, topics: [], questions: [] };
+        C.got += t.got; C.max += t.max;
+        C.topics.push(t.topic);
+        [...(t.qRefs ? t.qRefs.values() : [])].forEach(q => {
+            C.questions.push({ test: testNo.get(q.testId) || 0, qNum: q.qNum });
+            C.marks += Number(q.max) || 0; // marks on the paper(s), not summed over students
+        });
+        chapters.set(name, C);
+    });
+    const list = [...chapters.values()].map(C => ({
+        ...C,
+        pct: pct(C.got, C.max),
+        questions: C.questions.sort((a, b) => a.test - b.test || naturalQSort(a.qNum, b.qNum))
+    })).sort((a, b) => (a.pct ?? 101) - (b.pct ?? 101));
+    const byStudent = new Map(m.students.map(st => {
+        const per = new Map();
+        st.topics.forEach((v, topic) => {
+            const name = groupOf(topic) || topic;
+            const e = per.get(name) || { got: 0, max: 0 };
+            e.got += v.got; e.max += v.max;
+            per.set(name, e);
+        });
+        return [st.key, per];
+    }));
+    return { chapters: list, byStudent };
+}
+
+/** Chapter view when 2+ tests are in view, the teacher has not switched to topics, and the AI is not still matching. */
+function useChapterView(m) {
+    if (!m || m.tests.length < 2 || state.heatView !== 'chapters') return false;
+    return !(state.matchBusy && unmatchedTopics(m).length);
+}
+
+function viewToggle(m) {
+    if (!m || m.tests.length < 2) return '';
+    const on = state.heatView === 'chapters';
+    const waiting = on && state.matchBusy && unmatchedTopics(m).length;
+    return `<div class="ti-viewtoggle">
+        <button type="button" class="${on ? 'active' : ''}" data-ti-heatview="chapters">📚 Chapters</button>
+        <button type="button" class="${!on ? 'active' : ''}" data-ti-heatview="topics">🔎 Topics</button>
+        ${waiting ? '<span class="ti-sub">✨ AI is matching topics to chapters — showing topics for now…</span>' : ''}
+    </div>`;
+}
+
+function renderChapterHeatmap(m, sortMode) {
+    const h = chapterHeat(m, (t) => chapterOfTopic(t) || t);
+    const students = m.students.slice().sort(sortMode === 'name'
+        ? (a, b) => a.name.localeCompare(b.name)
+        : (a, b) => (a.pct ?? 0) - (b.pct ?? 0));
+    const qList = (C) => C.questions.map(q => `${q.test ? 'T' + q.test + ' ' : ''}${q.qNum}`).join(', ');
+    const head = h.chapters.map(C => `<th class="ti-topic-h ti-chapter-h" title="${esc(`${C.chapter}\nQuestions: ${qList(C)}\nTopics: ${C.topics.join(' · ')}`)}">${esc(C.chapter)}<div class="ti-sub">${C.questions.length} question${C.questions.length === 1 ? '' : 's'} · ${fmtMarks(C.marks)} marks</div></th>`).join('');
+    const body = students.map(s => {
+        const per = h.byStudent.get(s.key) || new Map();
+        return `
+        <tr>
+            <td class="ti-name"><button type="button" class="ti-link" data-ti-student="${esc(s.key)}">${esc(s.name)}</button><div class="ti-sub">${esc(s.batch)} · ${s.tests.length} test${s.tests.length === 1 ? '' : 's'}</div></td>
+            <td class="ti-cell ti-${band(s.pct || 0)} ti-overall">${pctText(s.pct)}</td>
+            ${h.chapters.map(C => {
+                const v = per.get(C.chapter);
+                if (!v || !v.max) return '<td class="ti-cell ti-none" title="' + esc(`${s.name} · ${C.chapter}: not in the test(s) taken`) + '">—</td>';
+                const p = pct(v.got, v.max);
+                return `<td class="ti-cell ti-${band(p)}" title="${esc(`${s.name} · ${C.chapter}: ${fmtMarks(v.got)}/${fmtMarks(v.max)} marks\nQuestions: ${qList(C)}`)}">${Math.round(p)}%</td>`;
+            }).join('')}
+        </tr>`;
+    }).join('');
+    return `
+        <div class="ti-scroll">
+            <table class="ti-table ti-heat ti-heat-ch">
+                <thead><tr>
+                    <th class="ti-sortable" data-ti-sort="name">Student${state.sortStudents === 'name' ? ' ▲' : ''}</th>
+                    <th class="ti-sortable" data-ti-sort="pct">Overall${state.sortStudents === 'pct' ? ' ▲' : ''}</th>
+                    ${head}
+                </tr></thead>
+                <tbody>${body}</tbody>
+                <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${h.chapters.map(C => cell(C.pct)).join('')}</tr></tfoot>
+            </table>
+        </div>
+        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Chapters (matched by AI) sorted weakest first · each cell adds up the marks from every question of that chapter in the selected tests<span class="ti-legend-tip"> · Hover a cell for the marks and questions · Click a name for the student's action card</span></div>`;
+}
+
 function renderHeatmap(m, sortOverride = null) {
     const sortMode = sortOverride || state.sortStudents;
     if (!m.topics.length) return '<div class="ti-empty">No topic data for this selection.</div>';
+    if (useChapterView(m)) return viewToggle(m) + renderChapterHeatmap(m, sortMode);
+    const toggle = viewToggle(m);
     const students = m.students.slice().sort(sortMode === 'name'
         ? (a, b) => a.name.localeCompare(b.name)
         : (a, b) => (a.pct ?? 0) - (b.pct ?? 0));
@@ -633,7 +726,7 @@ function renderHeatmap(m, sortOverride = null) {
             <td class="ti-cell ti-${band(s.pct || 0)} ti-overall">${pctText(s.pct)}</td>
             ${m.topics.map(t => { const v = s.topics.get(t.topic); return cell(v ? pct(v.got, v.max) : null); }).join('')}
         </tr>`).join('');
-    return `
+    return `${toggle}
         <div class="ti-scroll">
             <table class="ti-table ti-heat">
                 <thead><tr>
@@ -823,8 +916,8 @@ function render() {
             ${renderCompare(m)}
         </div>` : ''}
         <div class="ti-sec">
-            <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">Topic × student</span></h4>
-            <p class="ti-desc">Each cell is the student's marks in that topic. Red and amber cells show exactly who needs help in what.</p>
+            <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">${useChapterView(m) ? 'Chapter' : 'Topic'} × student</span></h4>
+            <p class="ti-desc">Each cell is the student's marks in that ${useChapterView(m) ? 'chapter, across all the selected tests' : 'topic'}. Red and amber cells show exactly who needs help in what.</p>
             ${renderHeatmap(m)}
         </div>
         <div class="ti-sec">
@@ -1247,7 +1340,7 @@ function printNotes() {
 // ---------- printing ----------
 // Print styling: large, dark, high-contrast text so the printout reads easily on paper.
 const PRINT_CSS = `
-.ti-match { display: none !important; }
+.ti-match, .ti-viewtoggle { display: none !important; }
 @page { size: A4 landscape; margin: 9mm; }
 @page card { size: A4 portrait; margin: 10mm; }
 *, *:before, *:after { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -1433,7 +1526,7 @@ export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
                 ${renderCompare(m)}
             </div>` : ''}
             <div class="ti-sec">
-                <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">Topic × student · weakest students first</span></h4>
+                <h4>🔥 Where is ${esc(scope)} weak? <span class="ti-sub">${useChapterView(m) ? 'Chapter' : 'Topic'} × student · weakest students first</span></h4>
                 ${renderHeatmap(m, 'pct')}
             </div>
             <div class="ti-sec">
@@ -1545,6 +1638,8 @@ function bindListeners() {
         if (pp) { printInsights(pp.dataset.tiPrintpage === 'cards'); return; }
         const s = e.target.closest('[data-ti-sort]');
         if (s) { state.sortStudents = s.dataset.tiSort; render(); return; }
+        const hv = e.target.closest('[data-ti-heatview]');
+        if (hv) { state.heatView = hv.dataset.tiHeatview; render(); return; }
         const st = e.target.closest('[data-ti-student]');
         if (st) { openStudentCard(st.dataset.tiStudent); return; }
         const cp = e.target.closest('[data-ti-copy]');
@@ -1632,6 +1727,10 @@ const STYLES = `
 .ti-delta-miss { background: #fef3c7; color: #92400e; }
 .ti-absent { color: #b45309; font-weight: 600; }
 .ti-moves { white-space: nowrap; }
+.ti-viewtoggle { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem; flex-wrap: wrap; }
+.ti-viewtoggle button { padding: 0.35rem 0.8rem; border-radius: 999px; border: 1px solid #c7d2fe; background: #fff; color: #3730a3; font-weight: 600; font-size: 0.8rem; cursor: pointer; }
+.ti-viewtoggle button.active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.ti-heat-ch th.ti-chapter-h { min-width: 90px; }
 .ti-move { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.78rem; font-weight: 600; }
 .ti-heat td.ti-name.ti-chapter { white-space: normal; min-width: 240px; max-width: 360px; }
 .ti-heat td.ti-name.ti-chapter .ti-sub { white-space: normal; display: block; margin-left: 0; font-size: 0.72rem; line-height: 1.3; }
