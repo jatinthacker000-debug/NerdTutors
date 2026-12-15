@@ -18,8 +18,22 @@
 import { handleCors, validateInvocation, verifyAuth, sendError } from './_security.js';
 import { callFlash } from './_flash.js';
 
-const MAX_TOPICS = 90;
+const MAX_TOPICS = 60;
+// Flash is a thinking model: its reasoning counts against maxOutputTokens, so the cap is
+// generous (only tokens actually used are billed). A tight cap cut long labels off mid-JSON.
+const MAX_OUTPUT_TOKENS = 8192;
 const clip = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Complete key/chapter pairs from a JSON reply that may be cut off. Exported for tests. */
+export function salvagePairs(text) {
+    const out = [];
+    const re = /\{\s*"key"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"chapter"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}/g;
+    let m;
+    while ((m = re.exec(String(text || '')))) {
+        try { out.push([JSON.parse(`"${m[1]}"`), JSON.parse(`"${m[2]}"`)]); } catch (_) { }
+    }
+    return out;
+}
 
 export default async function handler(req, res) {
     if (handleCors(req, res)) return;
@@ -60,16 +74,21 @@ ${topics.map(t => `[${t.key}] ${t.name}${t.chapterHint ? ` | hint: ${t.chapterHi
 Return STRICT JSON: {"topics": [{"key": "<the [key]>", "chapter": "<chapter name>"}]} with one entry for every key.`;
 
     try {
-        const out = await callFlash(promptText, Math.min(8000, 600 + 45 * topics.length));
-        if (out.error) return sendError(res, out.status || 500, out.error, out.details);
+        const out = await callFlash(promptText, MAX_OUTPUT_TOKENS);
         const wanted = new Set(topics.map(t => t.key));
         const result = {};
-        (Array.isArray(out.parsed && out.parsed.topics) ? out.parsed.topics : []).forEach(t => {
-            const key = clip(t && t.key, 64);
-            const chapter = clip(t && t.chapter, 80);
+        const take = (key, chapter) => {
+            key = clip(key, 64); chapter = clip(chapter, 80);
             if (wanted.has(key) && chapter && !result[key]) result[key] = chapter;
-        });
-        return res.status(200).json({ success: true, topics: result, usage: out.usage });
+        };
+        if (out.error) {
+            // Keep every complete {"key": ..., "chapter": ...} pair from a reply that was cut off
+            salvagePairs(out.details).forEach(([k, c]) => take(k, c));
+            if (!Object.keys(result).length) return sendError(res, out.status || 500, out.error, String(out.details || '').slice(0, 500));
+        } else {
+            (Array.isArray(out.parsed && out.parsed.topics) ? out.parsed.topics : []).forEach(t => take(t && t.key, t && t.chapter));
+        }
+        return res.status(200).json({ success: true, topics: result, partial: Object.keys(result).length < wanted.size, usage: out.usage || null });
     } catch (err) {
         console.error('Match topics handler error:', err);
         return sendError(res, 500, 'Internal server error', err.message);

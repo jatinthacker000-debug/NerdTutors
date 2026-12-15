@@ -481,7 +481,7 @@ export function compareTests(m, groupOf = (t) => t) {
 
 // ---------- AI chapter matching for the comparison ----------
 // topicNoteKey(topic) -> chapter. Seeded from testSessions.topicChapters, filled by /api/match-topics.
-const MATCH_BATCH = 80;
+const MATCH_BATCH = 30; // small batches: short AI replies, and one failure does not lose everything
 
 function chapterOfTopic(topic) {
     return state.topicChapter.get(topicNoteKey(topic)) || null;
@@ -514,46 +514,55 @@ async function runTopicMatch(m, todo) {
     state.matchError = '';
     const sessById = new Map(state.sessions.map(s => [s.id, s]));
     const subject = state.subject !== 'all' ? state.subject : ([...new Set(m.tests.map(t => t.subject).filter(Boolean))].join(', ') || 'General');
+    let lastErr = null;
     try {
         for (let i = 0; i < todo.length; i += MATCH_BATCH) {
             const batch = todo.slice(i, i + MATCH_BATCH);
-            const keyOf = new Map(batch.map((t, j) => [`t${j + 1}`, t]));
-            const payload = {
-                subject,
-                classLevel: m.grade,
-                knownChapters: [...new Set(state.topicChapter.values())],
-                topics: [...keyOf.entries()].map(([key, t]) => ({
-                    key,
-                    name: t.topic,
-                    chapterHint: [...(t.chapters || [])][0] || '',
-                    question: t.sample ? questionTextFor(sessById.get(t.sample.sessionId), t.sample.qNum).slice(0, 160) : ''
-                }))
-            };
-            const out = await state.matchTopics(payload);
-            const perSession = new Map(); // sessionId -> { key: chapter }
-            Object.entries(out || {}).forEach(([k, chapter]) => {
-                const t = keyOf.get(k);
-                if (!t || !chapter) return;
-                const tk = topicNoteKey(t.topic);
-                state.topicChapter.set(tk, chapter);
-                (t.byTest ? [...t.byTest.keys()] : []).forEach(sid => {
-                    if (!sessById.has(sid)) return;
-                    const o = perSession.get(sid) || {};
-                    o[tk] = chapter;
-                    perSession.set(sid, o);
+            try {
+                const keyOf = new Map(batch.map((t, j) => [`t${j + 1}`, t]));
+                const payload = {
+                    subject,
+                    classLevel: m.grade,
+                    knownChapters: [...new Set(state.topicChapter.values())],
+                    topics: [...keyOf.entries()].map(([key, t]) => ({
+                        key,
+                        name: t.topic,
+                        chapterHint: [...(t.chapters || [])][0] || '',
+                        question: t.sample ? questionTextFor(sessById.get(t.sample.sessionId), t.sample.qNum).slice(0, 160) : ''
+                    }))
+                };
+                const out = await state.matchTopics(payload);   // one batch failing must not stop the rest
+                const perSession = new Map(); // sessionId -> { key: chapter }
+                Object.entries(out || {}).forEach(([k, chapter]) => {
+                    const t = keyOf.get(k);
+                    if (!t || !chapter) return;
+                    const tk = topicNoteKey(t.topic);
+                    state.topicChapter.set(tk, chapter);
+                    (t.byTest ? [...t.byTest.keys()] : []).forEach(sid => {
+                        if (!sessById.has(sid)) return;
+                        const o = perSession.get(sid) || {};
+                        o[tk] = chapter;
+                        perSession.set(sid, o);
+                    });
                 });
-            });
-            // Save on each test so the same topic is never sent to the AI again
-            perSession.forEach((map, sid) => {
-                const sess = sessById.get(sid);
-                if (sess) sess.topicChapters = { ...(sess.topicChapters || {}), ...map };
-                if (typeof state.saveTopicChapters === 'function') {
-                    Promise.resolve(state.saveTopicChapters(sid, map)).catch(err => console.warn('Could not save topic chapters:', err));
-                }
-            });
+                // Save on each test so the same topic is never sent to the AI again
+                perSession.forEach((map, sid) => {
+                    const sess = sessById.get(sid);
+                    if (sess) sess.topicChapters = { ...(sess.topicChapters || {}), ...map };
+                    if (typeof state.saveTopicChapters === 'function') {
+                        Promise.resolve(state.saveTopicChapters(sid, map)).catch(err => console.warn('Could not save topic chapters:', err));
+                    }
+                });
+            } catch (err) {
+                lastErr = err;
+                console.warn('Topic matching batch failed:', err);
+            }
         }
-    } catch (err) {
-        state.matchError = `AI could not match the topics: ${err && err.message ? err.message : err}`;
+        const left = unmatchedTopics(m).length;
+        if (lastErr && left) {
+            const msg = lastErr && lastErr.message ? lastErr.message : String(lastErr);
+            state.matchError = `AI could not match ${left} topic${left === 1 ? '' : 's'} (${msg}). They are shown under their own name for now.`;
+        }
     } finally {
         state.matchBusy = false;
         render();
