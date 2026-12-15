@@ -18,7 +18,7 @@ import {
 import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=278';
 import { parseR14 } from './js/report-card/report-builder.js?v=11';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=11';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=15';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=17';
 import { renderWeaknessReport } from './js/weakness-report.js?v=10';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';
@@ -691,7 +691,23 @@ function renderInsightsPage() {
                 return payload && payload.mode === 'all' ? { overview: data.overview || null, topics: data.topics || {} } : data.notes;
             },
             // Saved on the test so the explanation is never generated twice
-            saveNotes: (sessionId, key, notes) => updateDoc(doc(db, 'testSessions', sessionId), { [`teachingNotes.${key}`]: notes })
+            saveNotes: (sessionId, key, notes) => updateDoc(doc(db, 'testSessions', sessionId), { [`teachingNotes.${key}`]: notes }),
+            // Comparing tests: Flash puts each topic under its NCERT chapter (once per topic, saved on the test)
+            matchTopics: async (payload) => {
+                const res = await fetch(apiUrl('/api/match-topics'), {
+                    method: 'POST',
+                    headers: await getNerdAuthHeaders(),
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) throw new Error(data.error || `Request failed (${res.status})`);
+                return data.topics || {};
+            },
+            saveTopicChapters: (sessionId, map) => {
+                const update = {};
+                Object.entries(map || {}).forEach(([k, ch]) => { update[`topicChapters.${k}`] = ch; });
+                return Object.keys(update).length ? updateDoc(doc(db, 'testSessions', sessionId), update) : Promise.resolve();
+            }
         });
     } catch (err) {
         console.error('Teacher Insights render error:', err);
