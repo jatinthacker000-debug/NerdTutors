@@ -41,11 +41,26 @@ export async function callFlash(promptText, maxOutputTokens) {
         return { status: response.status, error: 'Flash model call failed', details: errTxt };
     }
     const data = await response.json();
-    const parts = data.candidates?.[0]?.content?.parts || [];
+    const cand = data.candidates?.[0] || {};
+    const parts = cand.content?.parts || [];
     const rawContent = (parts.find(p => !p.thought && p.text) || parts[0] || {}).text || '{}';
-    try {
-        return { parsed: JSON.parse(rawContent.trim().replace(/^```json/i, '').replace(/```$/i, '').trim()), usage: data.usageMetadata || null };
-    } catch (e) {
-        return { status: 500, error: 'Failed to parse teaching notes JSON.', details: rawContent };
-    }
+    const finishReason = cand.finishReason || '';
+    const parsed = parseJsonLoose(rawContent);
+    if (parsed !== undefined) return { parsed, usage: data.usageMetadata || null, finishReason };
+    return {
+        status: 500,
+        // MAX_TOKENS = the reply was cut off before the JSON was finished
+        error: finishReason === 'MAX_TOKENS' ? 'The AI reply was cut off before it finished.' : 'Could not read the AI reply (not valid JSON).',
+        details: rawContent,
+        finishReason
+    };
+}
+
+/** JSON.parse that tolerates ```json fences and text around the object. Returns undefined if it cannot parse. */
+export function parseJsonLoose(text) {
+    const t = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    try { return JSON.parse(t); } catch (_) { /* try the outermost object */ }
+    const a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (_) { } }
+    return undefined;
 }
