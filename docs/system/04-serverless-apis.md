@@ -32,6 +32,13 @@ NerdTutors utilizes a serverless architecture hosted on Vercel with Google Cloud
         └──────────────────┘                                           └──────────────────┘
 ```
 
+### Caller Authentication (`api/_security.js`)
+Every AI endpoint calls `handleCors()`, `validateInvocation()` and `verifyAuth()` before doing paid work. `verifyAuth()` accepts only:
+- a **Firebase ID token** (`Authorization: Bearer <idToken>`), verified with RS256 against Google's securetoken certificates and checked for `aud` = `FIREBASE_PROJECT_ID` (default `nerd-tutors-001`), `iss` = `https://securetoken.google.com/<project>`, `exp`, `iat`, `auth_time` and `sub`. There is no unverified fallback. The caller is admin only if `email_verified` is true and the email is in the admin list (`HARDCODED_ADMIN_EMAILS` + `ADMIN_EMAILS`). Anonymous Firebase users are authenticated, non-admin and rate limited.
+- an **HMAC-signed gate token** from `/api/verify-gate` (`X-Gate-Token`, or `Authorization: Gate|Bearer`). The username must still be registered. Gate users are admins.
+
+Unverified headers such as `X-User-Email`, plain base64 `username:password` tokens and `admin:<x>` tokens are rejected. Admin-only endpoints: `batch-evaluate`, `manage-gate`, `check-vertex`.
+
 ### Shared Authentication Backbone (`api/vertex-auth.js`)
 All Vertex AI endpoints (`analyze-topics.js`, `batch-evaluate.js`, `create-cache.js`) route service account authentication through `api/vertex-auth.js`:
 - **`getVertexAccessToken()`**:
@@ -52,10 +59,8 @@ All Vertex AI endpoints (`analyze-topics.js`, `batch-evaluate.js`, `create-cache
 
 - **Purpose**: Parses exam questions and marking schemes into structured NCERT chapters, topics, subtopics, question types, and Bloom's Taxonomy cognitive domains.
 - **HTTP Method**: `POST` (`OPTIONS` supported for CORS).
-- **CORS Headers**:
-  - `Access-Control-Allow-Origin: *`
-  - `Access-Control-Allow-Methods: POST, OPTIONS`
-  - `Access-Control-Allow-Headers: Content-Type, Authorization`
+- **Auth**: any authenticated caller (Firebase ID token or signed gate token). `401` otherwise.
+- **CORS**: shared `handleCors()` origin whitelist.
 - **Environment Variables**:
   - `GCP_SERVICE_ACCOUNT_KEY` / `vertex-key.json` (Vertex AI OAuth2)
   - `GCP_PROJECT_ID` (default: `"nerd-tutors-001"`)
@@ -127,10 +132,8 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 
 - **Purpose**: Manages lifecycle of bulk exam evaluation jobs asynchronously, processing 10 to 100+ student answer sheets with an official 50% discount on Google Gemini tokens.
 - **HTTP Methods**: `POST`, `GET`, `OPTIONS`
-- **CORS Headers**:
-  - `Access-Control-Allow-Origin: *`
-  - `Access-Control-Allow-Methods: POST, GET, OPTIONS`
-  - `Access-Control-Allow-Headers: Content-Type, Authorization`
+- **Auth**: admin only (verified admin Firebase ID token or signed gate token). `401` if unauthenticated, `403` if not admin.
+- **CORS**: shared `handleCors()` origin whitelist.
 - **Environment Variables**:
   - `GCP_SERVICE_ACCOUNT_KEY` / `vertex-key.json`
   - `GCP_PROJECT_ID` (default: `"nerd-tutors-001"`)
@@ -235,10 +238,8 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 
 - **Purpose**: Pre-loads static exam questions, official CBSE marking schemes, teacher override directives, and evaluation rubrics into Google's active memory for up to 72 hours.
 - **HTTP Method**: `POST` (`OPTIONS` supported for CORS).
-- **CORS Headers**:
-  - `Access-Control-Allow-Origin: *`
-  - `Access-Control-Allow-Methods: POST, GET, OPTIONS`
-  - `Access-Control-Allow-Headers: Content-Type, Authorization, x-gate-token`
+- **Auth**: any authenticated caller (Firebase ID token, including anonymous, or signed gate token). `401` otherwise.
+- **CORS**: shared `handleCors()` origin whitelist.
 - **Environment Variables**:
   - `GCP_PROJECT_ID` (default: `"975383880672"`)
   - `GCP_LOCATION` (default: `"us-central1"`)
@@ -369,9 +370,11 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 - **Security Headers**:
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: SAMEORIGIN`
+- **Auth**: admin only.
 - **Storage Strategy**:
-  - Reads and writes to `api/gate-credentials.json` with fallback to `gate-credentials.json` or `/tmp/gate-credentials.json`.
-  - Seeds 5 built-in Master Moderator keys (`nerd_tutor_alpha` through `epsilon`).
+  - Credentials from the `GATE_CREDENTIALS` env var are listed read-only (`role: "env"`, `readOnly: true`); change them in Vercel.
+  - Runtime credentials are stored in `/tmp/gate-credentials.json` on Vercel (per-instance, temporary). `api/gate-credentials.json` is git-ignored.
+  - There are no built-in credentials, and passwords are never returned.
 
 #### Actions Supported
 1. **`GET`**: Lists all registered credentials (id, username, password, label, role, createdAt).
@@ -394,11 +397,13 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 
 - **Purpose**: Authenticates moderator credentials and generates cryptographically signed tokens.
 - **HTTP Methods**: `POST`, `OPTIONS`
-- **Environment Variables**:
-  - `GATE_SECRET` (default: `'nt_gate_hmac_secret_2026_super_secure'`)
-  - `GATE_CREDENTIALS` (optional override format: `user1:pass1,user2:pass2`)
+- **Environment Variables** (required in production, no defaults):
+  - `GATE_SECRET`: at least 32 random characters.
+  - `GATE_CREDENTIALS`: `user1:pass1,user2:pass2`.
+  - If either is missing (or uses a value that was once published in this repository), gate login is disabled and the endpoint returns `503`. Firebase sign-in keeps working.
 - **Credential Aggregation**:
-  - Merges default credentials (`alpha` through `epsilon`), dynamic file credentials from `gate-credentials.json`, and environment variable overrides.
+  - `GATE_CREDENTIALS` entries, plus runtime credentials added through `/api/manage-gate`. Env entries win on duplicate usernames.
+- **Brute-force throttle**: 10 failed logins per IP per 15 minutes (in-memory, per instance), then `429`.
 - **Cryptographic Token Issuance**:
   - Generates an HMAC-SHA256 signature using `crypto.createHmac('sha256', GATE_SECRET)` with payload `${username}:permanent`.
   - Serializes token as Base64 JSON:
@@ -414,6 +419,8 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
   - `200 OK`: `{"success": true, "token": "<base64_token>"}`
   - `401 Unauthorized`: `{"error": "Invalid username or password"}`
   - `400 Bad Request`: `{"error": "Username and password are required"}`
+  - `429 Too Many Requests`: too many failed logins
+  - `503 Service Unavailable`: gate login not configured
 
 ---
 
@@ -424,7 +431,7 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 | **API Key Redaction** | Deep regex sanitization strips `key=[^&\s]+`, Google AI Studio keys (`AIza...`), and Vertex AI tokens (`AQ....`) from all log outputs and client error messages. | `api/extract-pdf.js`, `api/create-cache.js`, `api/batch-evaluate.js` |
 | **Service Account Isolation** | RSA private keys and service account emails remain isolated on the server. `authAudit` objects expose operational booleans (`serviceAccountFetched: true`) without leaking credentials. | `api/vertex-auth.js`, `api/batch-evaluate.js` |
 | **Origin Whitelisting & Web Hardening** | Restricts CORS origins to approved production and development domains (`nerd-tutors.vercel.app`, `localhost:3000`). Injects `X-Content-Type-Options: nosniff` and `X-Frame-Options: SAMEORIGIN`. | `api/extract-pdf.js`, `api/manage-gate.js`, `api/verify-gate.js` |
-| **Unrestricted Gate Directive** | Gate redirects and token blocks are permanently neutralized in user-facing APIs (`create-cache.js`, `extract-pdf.js`, `ocr-evaluate.js`) ensuring zero disruption or student lockouts. | `api/create-cache.js`, `api/extract-pdf.js`, `gate-guard.js` |
+| **Verified Caller Authentication** | Every AI endpoint requires a verified Firebase ID token or a signed gate token. Students get no login page: they are signed in anonymously and rate limited. No hardcoded credentials or header-based admin fallbacks exist. | `api/_security.js`, `js/client-auth.js`, `gate-guard.js` |
 | **Deterministic Seed Pinning** | Enforces `temperature: 0.0` and `seed: 42` across generative calls to prevent variance between evaluations of identical papers. | `api/analyze-topics.js`, `api/batch-evaluate.js`, `api/ocr-evaluate.js` |
 | **Programmatic Result Overrides** | AI output is not trusted blindly: score clamping `[0, maxMarks]`, strict binary MCQ gating (negative feedback = 0 marks), and floating-point sum recalculations run in JavaScript code. | `api/batch-evaluate.js`, `api/ocr-evaluate.js` |
 | **Multi-Key Failover Pooling** | Loops through primary and secondary API key lists (`GEMINI_API_KEY_2`, `_3`, `_4`) with 65s abort controllers, automatically recovering from rate limits or transient Google Cloud outages. | `api/extract-pdf.js` |
@@ -442,6 +449,9 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 | `GEMINI_API_KEY` / `VERTEX_API_KEY` | Primary API Key for Google AI Studio or Vertex AI endpoints. | All API endpoints |
 | `GEMINI_API_KEY_2`..`4` | Secondary failover API keys for pooling during peak traffic. | `api/extract-pdf.js` |
 | `DEFAULT_GEMINI_MODEL` / `GEMINI_MODEL` | Default model specification (defaults to `gemini-4-argon`). | `api/extract-pdf.js`, `batch-evaluate.js`, `create-cache.js` |
-| `GATE_SECRET` | Secret key used for signing permanent HMAC-SHA256 gate tokens. | `api/verify-gate.js`, `api/extract-pdf.js`, `api/manage-gate.js` |
-| `GATE_CREDENTIALS` | Comma-separated list of moderator credentials (`user:pass,user2:pass2`). | `api/verify-gate.js`, `api/extract-pdf.js` |
+| `GATE_SECRET` | **Required in production.** At least 32 random characters, used to sign HMAC-SHA256 gate tokens. Changing it revokes all issued gate tokens. | `api/_security.js` (all endpoints) |
+| `GATE_CREDENTIALS` | **Required in production for gate login.** Comma-separated moderator credentials (`user:pass,user2:pass2`). | `api/_security.js`, `api/verify-gate.js`, `api/manage-gate.js` |
+| `FIREBASE_PROJECT_ID` | Firebase project whose ID tokens are accepted (default `nerd-tutors-001`). | `api/_security.js` |
+| `ADMIN_EMAILS` | Optional extra admin emails (comma-separated), added to the built-in list. | `api/_security.js` |
+| `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_PER_DAY` | Non-admin evaluation limits (defaults 3 / 25). | `api/_security.js` |
 

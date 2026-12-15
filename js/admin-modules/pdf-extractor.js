@@ -208,7 +208,6 @@ async function extractWholePdfWithAiVision(file, extractType, metadata = {}, onP
     }
 
     const base64File = await fileToBase64(file);
-    const gateToken = localStorage.getItem('gate_token');
 
     if (onProgress) {
         onProgress({
@@ -427,19 +426,19 @@ export async function runExtractionDiagnosticTest() {
         });
     }
 
-    // Test 2: Check Gate Authentication Token
-    const gateToken = localStorage.getItem('gate_token');
-    if (gateToken) {
+    // Test 2: Check API credentials (Firebase ID token or signed gate token)
+    const diagHeaders = await getNerdAuthHeaders();
+    if (diagHeaders['Authorization'] || diagHeaders['X-Gate-Token']) {
         results.tests.push({
-            name: 'Gate Authentication Security',
+            name: 'API Authentication',
             status: 'PASSED',
-            detail: 'Valid Gate Token present in local storage for backend API calls.'
+            detail: 'Signed-in session found; API calls will carry a verifiable token.'
         });
     } else {
         results.tests.push({
-            name: 'Gate Authentication Security',
+            name: 'API Authentication',
             status: 'WARNING',
-            detail: 'Gate token not found in localStorage. Moderator authentication is required.'
+            detail: 'No signed-in session found. Sign in as an admin to use the backend APIs.'
         });
     }
 

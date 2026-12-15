@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import {
     handleCors,
     validateInvocation,
@@ -9,8 +8,6 @@ import {
 } from './_security.js';
 import { getVertexAccessToken } from './vertex-auth.js';
 import { vertexHostForLocation } from './_model-json.js';
-
-const GATE_SECRET = process.env.GATE_SECRET || 'nt_gate_hmac_secret_2026_super_secure';
 
 // Force load .env.local if present locally to bypass Vercel CLI sync overrides
 try {
@@ -33,31 +30,6 @@ try {
     }
 } catch (e) {
     console.warn("Env force load error in extract-pdf:", e.message);
-}
-
-const DEFAULT_CREDENTIALS = [
-    { username: 'nerd_tutor_alpha', password: 'nt_pass_alpha2026' },
-    { username: 'nerd_tutor_beta', password: 'nt_pass_beta2026' },
-    { username: 'nerd_tutor_gamma', password: 'nt_pass_gamma2026' },
-    { username: 'nerd_tutor_delta', password: 'nt_pass_delta2026' },
-    { username: 'nerd_tutor_epsilon', password: 'nt_pass_epsilon2026' }
-];
-
-function getCredentials() {
-    if (process.env.GATE_CREDENTIALS) {
-        try {
-            return process.env.GATE_CREDENTIALS.split(',').map(pair => {
-                const parts = pair.split(':');
-                return {
-                    username: parts[0]?.trim(),
-                    password: parts[1]?.trim()
-                };
-            }).filter(c => c.username && c.password);
-        } catch (e) {
-            console.error("Failed to parse GATE_CREDENTIALS in extract-pdf:", e);
-        }
-    }
-    return DEFAULT_CREDENTIALS;
 }
 
 export default async function handler(req, res) {

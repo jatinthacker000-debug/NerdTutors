@@ -53,16 +53,10 @@ function setupAuth() {
     window.auth = auth;
     onAuthStateChanged(auth, async (user) => {
         if (user) {
-            if (isAdmin(user.email) || user.email?.includes('admin')) {
-                localStorage.setItem('gate_authenticated', 'true');
-                // Ensure valid master gate token is present
-                const masterGateToken = btoa('nerd_tutor_alpha:nt_pass_alpha2026');
-                localStorage.setItem('gate_token', masterGateToken);
-                localStorage.setItem('admin_email', user.email || 'kaushtubh457@gmail.com');
-                try {
-                    const idToken = await user.getIdToken();
-                    if (idToken) localStorage.setItem('firebase_id_token', idToken);
-                } catch (_) {}
+            // UI check only: the server verifies the Firebase ID token (and that the email
+            // is verified) before granting admin access. API calls send the ID token via
+            // getNerdAuthHeaders(), so nothing is stored in localStorage here.
+            if (isAdmin(user.email)) {
                 showAdminPanel(user);
             } else {
                 showAccessDenied(user);
