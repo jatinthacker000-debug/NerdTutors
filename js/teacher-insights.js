@@ -644,7 +644,7 @@ export function chapterHeat(m, groupOf = (t) => t) {
         ...C,
         pct: pct(C.got, C.max),
         questions: C.questions.sort((a, b) => a.test - b.test || naturalQSort(a.qNum, b.qNum))
-    })).sort((a, b) => (a.pct ?? 101) - (b.pct ?? 101));
+    })).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1)); // strongest chapter first, weakest last
     const byStudent = new Map(m.students.map(st => {
         const per = new Map();
         st.topics.forEach((v, topic) => {
@@ -708,7 +708,7 @@ function renderChapterHeatmap(m, sortMode) {
                 <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${h.chapters.map(C => cell(C.pct)).join('')}</tr></tfoot>
             </table>
         </div>
-        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Chapters (matched by AI) sorted weakest first · each cell adds up the marks from every question of that chapter in the selected tests<span class="ti-legend-tip"> · Hover a cell for the marks and questions · Click a name for the student's action card</span></div>`;
+        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Chapters (matched by AI) from highest to lowest class marks · each cell adds up the marks from every question of that chapter in the selected tests<span class="ti-legend-tip"> · Hover a cell for the marks and questions · Click a name for the student's action card</span></div>`;
 }
 
 function renderHeatmap(m, sortOverride = null) {
@@ -719,12 +719,14 @@ function renderHeatmap(m, sortOverride = null) {
     const students = m.students.slice().sort(sortMode === 'name'
         ? (a, b) => a.name.localeCompare(b.name)
         : (a, b) => (a.pct ?? 0) - (b.pct ?? 0));
-    const head = m.topics.map(t => `<th class="ti-topic-h" title="${esc([...t.questions].join(', '))}">${esc(t.topic)}${t.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</th>`).join('');
+    // Columns: highest class marks first, lowest last (m.topics itself stays weakest first for the other sections)
+    const cols = m.topics.slice().sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+    const head = cols.map(t => `<th class="ti-topic-h" title="${esc([...t.questions].join(', '))}">${esc(t.topic)}${t.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</th>`).join('');
     const body = students.map(s => `
         <tr>
             <td class="ti-name"><button type="button" class="ti-link" data-ti-student="${esc(s.key)}">${esc(s.name)}</button><div class="ti-sub">${esc(s.batch)} · ${s.tests.length} test${s.tests.length === 1 ? '' : 's'}</div></td>
             <td class="ti-cell ti-${band(s.pct || 0)} ti-overall">${pctText(s.pct)}</td>
-            ${m.topics.map(t => { const v = s.topics.get(t.topic); return cell(v ? pct(v.got, v.max) : null); }).join('')}
+            ${cols.map(t => { const v = s.topics.get(t.topic); return cell(v ? pct(v.got, v.max) : null); }).join('')}
         </tr>`).join('');
     return `${toggle}
         <div class="ti-scroll">
@@ -735,10 +737,10 @@ function renderHeatmap(m, sortOverride = null) {
                     ${head}
                 </tr></thead>
                 <tbody>${body}</tbody>
-                <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${m.topics.map(t => cell(t.pct)).join('')}</tr></tfoot>
+                <tfoot><tr><td><b>Class</b></td>${cell(m.classPct)}${cols.map(t => cell(t.pct)).join('')}</tr></tfoot>
             </table>
         </div>
-        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Topics sorted weakest first<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
+        <div class="ti-legend"><span class="ti-cell ti-good">75%+</span><span class="ti-cell ti-avg">50–74%</span><span class="ti-cell ti-weak">below 50%</span><span class="ti-cell ti-none">— not tested</span> · Topics from highest to lowest class marks<span class="ti-legend-tip"> · Click a name for the student's action card</span></div>`;
 }
 
 function groupText(t) {
