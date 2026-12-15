@@ -6,6 +6,7 @@
 // ============================================
 
 import { db } from '../../firebase-config.js';
+import { getNerdAuthHeaders } from '../client-auth.js';
 import {
     collection,
     getDocs,
@@ -604,7 +605,7 @@ async function submitGoogleBatchJob() {
 
             const res = await fetch('/api/batch-evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: await getNerdAuthHeaders(),
                 body: JSON.stringify(requestBody)
             });
 
@@ -771,7 +772,7 @@ async function submitGoogleBatchJob() {
 
         try {
             console.log("🔄 Fetching batch jobs from Google Cloud Vertex AI...");
-            const res = await fetch('/api/batch-evaluate?action=list');
+            const res = await fetch('/api/batch-evaluate?action=list', { headers: await getNerdAuthHeaders() });
             const data = await res.json();
             let liveJobs = (res.ok && Array.isArray(data.jobs)) ? data.jobs : [];
 
@@ -1201,7 +1202,7 @@ async function submitGoogleBatchJob() {
 
             // 1. Check status on Google Vertex AI
             console.log("📡 Step 1: Polling Vertex AI batch status...");
-            const statusRes = await fetch(`/api/batch-evaluate?action=status&batchId=${encodeURIComponent(batchId)}`);
+            const statusRes = await fetch(`/api/batch-evaluate?action=status&batchId=${encodeURIComponent(batchId)}`, { headers: await getNerdAuthHeaders() });
             const statusData = await statusRes.json();
             console.log("📡 Status Response from Google Cloud:", statusData);
 
@@ -1299,7 +1300,7 @@ async function submitGoogleBatchJob() {
                 console.log("📥 Step 2: Requesting parsed results from /api/batch-evaluate (action: sync)...");
                 const syncRes = await fetch('/api/batch-evaluate', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: await getNerdAuthHeaders(),
                     body: JSON.stringify({
                         action: 'sync',
                         batchId: batchId,
@@ -1477,7 +1478,7 @@ async function submitGoogleBatchJob() {
         try {
             const res = await fetch('/api/batch-evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: await getNerdAuthHeaders(),
                 body: JSON.stringify({ action: 'delete', batchId: docId })
             });
             if (!res.ok) throw new Error("Failed to delete batch job on server");
@@ -1491,7 +1492,7 @@ async function submitGoogleBatchJob() {
             showToast("Fetching batch prediction records...", "info");
             const res = await fetch('/api/batch-evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: await getNerdAuthHeaders(),
                 body: JSON.stringify({
                     action: 'sync',
                     batchId: batchId

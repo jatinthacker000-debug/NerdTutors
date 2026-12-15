@@ -24,8 +24,7 @@ import {
     verifyGateToken,
     getAllowedOrigins,
     PRODUCTION_ORIGIN,
-    DEPRECATED_ORIGIN,
-    DEFAULT_CREDENTIALS
+    DEPRECATED_ORIGIN
 } from '../api/_security.js';
 
 import verifyGateHandler from '../api/verify-gate.js';
@@ -35,6 +34,11 @@ import analyzeTopicsHandler from '../api/analyze-topics.js';
 import batchEvaluateHandler from '../api/batch-evaluate.js';
 import createCacheHandler from '../api/create-cache.js';
 import extractPdfHandler from '../api/extract-pdf.js';
+
+// Test-only gate configuration. There are no built-in credentials, so tests supply their own.
+// (_security.js reads these lazily, so setting them after the imports is fine.)
+process.env.GATE_SECRET = 'test-only-gate-secret-0123456789abcdef0123456789';
+process.env.GATE_CREDENTIALS = 'nerd_tutor_alpha:test-only-alpha-pw,nerd_tutor_beta:test-only-beta-pw';
 
 // Test mock helper
 function createMockReqRes({ method = 'GET', origin = null, referer = null, headers = {}, body = null, query = {} } = {}) {
@@ -222,8 +226,16 @@ async function runTests() {
 
     // 3.3 Gate token admin verification
     const validGateToken = createSignedGateToken('nerd_tutor_alpha');
-    assert(checkIsAdmin(null, validGateToken) === true, 'Valid signed gate token grants admin');
-    assert(checkIsAdmin(null, 'tampered_gate_token_123') === false, 'Tampered gate token is REJECTED');
+    {
+        const gateAuth = await verifyAuth({ headers: { 'x-gate-token': validGateToken } });
+        assert(gateAuth.authenticated && checkIsAdmin(gateAuth.user) === true, 'Valid signed gate token grants admin');
+        const tamperedAuth = await verifyAuth({ headers: { 'x-gate-token': 'tampered_gate_token_123' } });
+        assert(tamperedAuth.authenticated === false, 'Tampered gate token is REJECTED');
+        const spoofAuth = await verifyAuth({ headers: { 'x-user-email': 'kaushtubh457@gmail.com' } });
+        assert(spoofAuth.authenticated === false, 'X-User-Email header alone is REJECTED (no identity proof)');
+        const legacyAdminAuth = await verifyAuth({ headers: { 'x-gate-token': Buffer.from('admin:anything').toString('base64') } });
+        assert(legacyAdminAuth.authenticated === false, 'Unsigned base64 "admin:<x>" token is REJECTED');
+    }
 
     // -------------------------------------------------------------
     // Test Group 4: Error Sanitization & Secret Masking
@@ -407,7 +419,7 @@ async function runTests() {
     {
         const { req, res } = createMockReqRes({
             method: 'POST',
-            body: { username: 'nerd_tutor_alpha', password: 'nt_pass_alpha2026' }
+            body: { username: 'nerd_tutor_alpha', password: 'test-only-alpha-pw' }
         });
         await verifyGateHandler(req, res);
         assert(res._getStatusCode() === 200, 'api/verify-gate.js valid login returns 200');

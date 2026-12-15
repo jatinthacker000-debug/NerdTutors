@@ -11,3 +11,7 @@ vertex-key.json
 *vertex*.json
 .agents/teamwork/
 firestore.rules
+
+# Runtime gate credentials written by /api/manage-gate (never commit; use GATE_CREDENTIALS env var)
+gate-credentials.json
+api/gate-credentials.json

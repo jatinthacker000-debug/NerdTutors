@@ -8,7 +8,10 @@
  * - Cryptographic Token Verification:
  *     - Firebase Auth ID tokens (RS256 via Google X.509 certs / tokeninfo)
  *     - Gate Tokens (HMAC-SHA256 signature verification)
- * - Strict Admin Role Resolution (kaushtubh457@gmail.com, jatinthacker000@gmail.com, pathak.amitkumar@hrjohnsonindia.com, or verified HMAC gate token)
+ * - Strict Admin Role Resolution: a verified Firebase ID token whose verified email is in the admin list,
+ *   or a valid HMAC-signed gate token. Unverified headers (e.g. X-User-Email) never grant access.
+ * - Gate secrets and credentials come ONLY from environment variables (GATE_SECRET, GATE_CREDENTIALS).
+ *   In production, gate login is disabled (fail closed) until both are configured.
  * - Dual-Key (IP + UID) Sliding Window Rate Limiting (3/min, daily quota check, immediate zero-limit bypass for admins)
  * - Error Sanitization (Zero API key or stack trace leakage)
  */
@@ -46,21 +49,84 @@ try {
 export const PRODUCTION_ORIGIN = 'https://nerd-tutors-two.vercel.app';
 export const DEPRECATED_ORIGIN = 'https://nerd-tutors.vercel.app';
 
-export const GATE_SECRET = process.env.GATE_SECRET || 'nt_gate_hmac_secret_2026_super_secure';
-
 export const HARDCODED_ADMIN_EMAILS = Object.freeze([
     'kaushtubh457@gmail.com',
     'jatinthacker000@gmail.com',
     'pathak.amitkumar@hrjohnsonindia.com'
 ]);
 
-export const DEFAULT_CREDENTIALS = Object.freeze([
-    { id: 'gate_sys_1', username: 'nerd_tutor_alpha', password: 'nt_pass_alpha2026', label: 'Alpha Master Moderator Key', role: 'system' },
-    { id: 'gate_sys_2', username: 'nerd_tutor_beta', password: 'nt_pass_beta2026', label: 'Beta Master Moderator Key', role: 'system' },
-    { id: 'gate_sys_3', username: 'nerd_tutor_gamma', password: 'nt_pass_gamma2026', label: 'Gamma Master Moderator Key', role: 'system' },
-    { id: 'gate_sys_4', username: 'nerd_tutor_delta', password: 'nt_pass_delta2026', label: 'Delta Master Moderator Key', role: 'system' },
-    { id: 'gate_sys_5', username: 'nerd_tutor_epsilon', password: 'nt_pass_epsilon2026', label: 'Epsilon Master Moderator Key', role: 'system' }
+// Firebase project whose ID tokens are accepted (the `aud` claim). Not a secret.
+export const DEFAULT_FIREBASE_PROJECT_ID = 'nerd-tutors-001';
+
+export function getFirebaseProjectId() {
+    return (process.env.FIREBASE_PROJECT_ID || DEFAULT_FIREBASE_PROJECT_ID).trim();
+}
+
+export function isProductionEnv() {
+    return process.env.NODE_ENV === 'production'
+        || process.env.VERCEL_ENV === 'production'
+        || process.env.VERCEL_ENV === 'preview';
+}
+
+// SHA-256 hashes of gate secrets/passwords that were once committed to this
+// repository. They are public, so they are refused in production even if
+// someone copies them into the environment variables.
+const LEAKED_SECRET_HASHES = new Set([
+    '92ed32ceda74cdf0bc276964da2ffc91d44230dde1341ae980dee440b8b96aad', // old GATE_SECRET default
+    '32c13cfb5b0cc92737d08627f0d9f2414d57a7bd4c3136cca7da19fb71efeeb1', // old default gate passwords (x5)
+    'c72f31f62772741171a69ebe85a67f64f7c2400e542bcaabe948aab3eacb0907',
+    '8afe598c8ad78aa8304fbc63c16a0524fabdf09e8bae9241ac15aaa036413f2a',
+    'e658416dd63f9c80fd6a99c7abd3e03664050f2da7e1bc566298a04022462b47',
+    'b997dddc2c3c7dfed06517c58ca582642eb39e11a554c300f3bd6598d4da8771'
 ]);
+
+function sha256Hex(value) {
+    return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+function isLeakedSecret(value) {
+    return LEAKED_SECRET_HASHES.has(sha256Hex(value));
+}
+
+const warnedOnce = new Set();
+function warnOnce(key, message) {
+    if (warnedOnce.has(key)) return;
+    warnedOnce.add(key);
+    console.error(message);
+}
+
+const MIN_GATE_SECRET_LENGTH = 32;
+let devFallbackSecret = null;
+
+/**
+ * Returns the HMAC secret for gate tokens, or null when gate tokens are disabled.
+ * Production: GATE_SECRET must be set, at least 32 characters, and not a leaked value.
+ * Development: a random per-process secret is used when GATE_SECRET is unset.
+ */
+export function getGateSecret() {
+    const secret = (process.env.GATE_SECRET || '').trim();
+    if (isProductionEnv()) {
+        if (!secret) {
+            warnOnce('secret-missing', '[security] GATE_SECRET is not set. Gate tokens are disabled.');
+            return null;
+        }
+        if (secret.length < MIN_GATE_SECRET_LENGTH) {
+            warnOnce('secret-short', `[security] GATE_SECRET is shorter than ${MIN_GATE_SECRET_LENGTH} characters. Gate tokens are disabled.`);
+            return null;
+        }
+        if (isLeakedSecret(secret)) {
+            warnOnce('secret-leaked', '[security] GATE_SECRET is a value that was published in the repository. Gate tokens are disabled until it is changed.');
+            return null;
+        }
+        return secret;
+    }
+    if (secret) return secret;
+    if (!devFallbackSecret) {
+        devFallbackSecret = crypto.randomBytes(32).toString('hex');
+        warnOnce('secret-dev', '[security] GATE_SECRET not set: using a random per-process secret (development only).');
+    }
+    return devFallbackSecret;
+}
 
 export function getAdminEmails() {
     const list = [...HARDCODED_ADMIN_EMAILS];
@@ -141,7 +207,7 @@ export function handleCors(req, res) {
         if (allowedOrigins.includes(origin)) {
             res.setHeader('Access-Control-Allow-Origin', origin);
             res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS, DELETE');
-            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gate-token, x-user-email');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-gate-token');
             res.setHeader('Access-Control-Allow-Credentials', 'true');
         } else {
             // Origin explicitly rejected (untrusted or deprecated domain like nerd-tutors.vercel.app)
@@ -203,115 +269,191 @@ export function validateInvocation(req, res) {
 // ---------------------------------------------------------------------------
 // 5. Gate Credentials Loading & HMAC Token Management
 // ---------------------------------------------------------------------------
-export function getRegisteredCredentials() {
-    const creds = [...DEFAULT_CREDENTIALS];
-    try {
-        const primaryPath = path.join(process.cwd(), 'api', 'gate-credentials.json');
-        const rootPath = path.join(process.cwd(), 'gate-credentials.json');
-        const tmpPath = path.join('/tmp', 'gate-credentials.json');
-        const targetPath = fs.existsSync(primaryPath) ? primaryPath : (fs.existsSync(rootPath) ? rootPath : (fs.existsSync(tmpPath) ? tmpPath : null));
-        if (targetPath) {
-            const data = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
-            if (Array.isArray(data)) {
-                data.forEach(item => {
-                    const idx = creds.findIndex(c => c.username === item.username);
-                    if (idx >= 0) creds[idx] = { ...creds[idx], ...item };
-                    else if (item.username && item.password) creds.push(item);
-                });
-            }
-        }
-    } catch (_) {}
+// Credentials come from two places only:
+//   1. GATE_CREDENTIALS env var ("user1:pass1,user2:pass2"). This is the source of truth.
+//   2. A runtime credentials file written by /api/manage-gate (admin-only).
+// There are NO built-in default credentials.
 
-    if (process.env.GATE_CREDENTIALS) {
-        try {
-            process.env.GATE_CREDENTIALS.split(',').forEach(pair => {
-                const parts = pair.split(':');
-                const u = parts[0]?.trim();
-                const p = parts[1]?.trim();
-                if (u && p) {
-                    const idx = creds.findIndex(c => c.username.toLowerCase() === u.toLowerCase());
-                    if (idx >= 0) creds[idx].password = p;
-                    else creds.push({ username: u, password: p, role: 'custom' });
-                }
-            });
-        } catch (_) {}
+export function getGateCredentialsFilePath() {
+    const primaryPath = path.join(process.cwd(), 'api', 'gate-credentials.json');
+    if (fs.existsSync(primaryPath)) return primaryPath;
+    const rootPath = path.join(process.cwd(), 'gate-credentials.json');
+    if (fs.existsSync(rootPath)) return rootPath;
+    return path.join('/tmp', 'gate-credentials.json');
+}
+
+export function getEnvCredentials() {
+    const raw = process.env.GATE_CREDENTIALS || '';
+    const creds = [];
+    raw.split(',').forEach(pair => {
+        const sep = pair.indexOf(':');
+        if (sep <= 0) return;
+        const u = pair.slice(0, sep).trim();
+        const p = pair.slice(sep + 1).trim();
+        if (!u || !p) return;
+        if (isProductionEnv() && isLeakedSecret(p)) {
+            warnOnce(`leaked-pass-${u}`, `[security] GATE_CREDENTIALS entry "${u}" uses a password that was published in the repository. It is ignored until changed.`);
+            return;
+        }
+        if (creds.some(c => c.username.toLowerCase() === u.toLowerCase())) return;
+        creds.push({ id: `gate_env_${u}`, username: u, password: p, label: 'Environment Moderator Key', role: 'env' });
+    });
+    if (creds.length === 0 && isProductionEnv()) {
+        warnOnce('creds-missing', '[security] GATE_CREDENTIALS is not set (or has no usable entries). Gate login is disabled.');
     }
     return creds;
 }
 
+export function getFileCredentials() {
+    try {
+        const filePath = getGateCredentialsFilePath();
+        if (!fs.existsSync(filePath)) return [];
+        const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (!Array.isArray(data)) return [];
+        return data.filter(item => item && typeof item.username === 'string' && typeof item.password === 'string'
+            && item.username.trim() && item.password.trim()
+            && !(isProductionEnv() && isLeakedSecret(item.password)));
+    } catch (_) {
+        return [];
+    }
+}
+
+export function getRegisteredCredentials() {
+    // Environment credentials override file credentials with the same username.
+    const envCreds = getEnvCredentials();
+    const fileCreds = getFileCredentials().filter(
+        f => !envCreds.some(e => e.username.toLowerCase() === f.username.toLowerCase())
+    );
+    return [...envCreds, ...fileCreds];
+}
+
+function safeEqualStrings(a, b) {
+    const ab = Buffer.from(String(a), 'utf8');
+    const bb = Buffer.from(String(b), 'utf8');
+    if (ab.length !== bb.length) {
+        crypto.timingSafeEqual(ab, ab); // keep timing similar
+        return false;
+    }
+    return crypto.timingSafeEqual(ab, bb);
+}
+
+/** Returns the matching credential for username/password, or null. */
+export function findMatchingCredential(username, password) {
+    const u = String(username || '').trim();
+    const p = String(password || '').trim();
+    if (!u || !p) return null;
+    let match = null;
+    for (const c of getRegisteredCredentials()) {
+        const userOk = c.username === u;
+        const passOk = safeEqualStrings(c.password, p);
+        if (userOk && passOk && !match) match = c;
+    }
+    return match;
+}
+
+function isRegisteredUsername(username) {
+    return getRegisteredCredentials().some(c => c.username === username);
+}
+
+export function isGateConfigured() {
+    return Boolean(getGateSecret()) && getRegisteredCredentials().length > 0;
+}
+
 export function createSignedGateToken(username, options = {}) {
+    const secret = getGateSecret();
+    if (!secret) {
+        throw new Error('Gate tokens are disabled: GATE_SECRET is not configured.');
+    }
     const cleanUser = String(username || '').trim();
+    if (!cleanUser) throw new Error('Username is required to sign a gate token.');
     if (options.permanent || options.permanent === undefined) {
         const payload = `${cleanUser}:permanent`;
-        const signature = crypto.createHmac('sha256', GATE_SECRET).update(payload).digest('hex');
+        const signature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
         return Buffer.from(JSON.stringify({ u: cleanUser, permanent: true, sig: signature })).toString('base64');
     }
     const exp = options.exp || (Date.now() + (options.ttlMs || 43200000)); // default 12h
     const payload = `${cleanUser}:${exp}`;
-    const signature = crypto.createHmac('sha256', GATE_SECRET).update(payload).digest('hex');
+    const signature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
     return Buffer.from(JSON.stringify({ u: cleanUser, exp, sig: signature })).toString('base64');
 }
 
+/**
+ * Verifies an HMAC-signed gate token. Only the signed JSON format is accepted;
+ * plain base64 "username:password" tokens are rejected. The username must still
+ * be a registered credential, so removing a credential revokes its tokens.
+ */
 export function verifyGateToken(tokenStr) {
     if (!tokenStr || typeof tokenStr !== 'string') return null;
+    const secret = getGateSecret();
+    if (!secret) return null;
     try {
         const cleanToken = tokenStr.replace(/^Gate\s+/i, '').replace(/^Bearer\s+/i, '').trim();
+        if (!cleanToken || cleanToken.length > 4096) return null;
         const raw = Buffer.from(cleanToken, 'base64').toString('utf8');
+        if (!raw.startsWith('{') || !raw.endsWith('}')) return null;
 
-        // Format 1: JSON HMAC format: { u: username, sig: signature, permanent?: boolean, exp?: number }
-        if (raw.startsWith('{') && raw.endsWith('}')) {
-            const data = JSON.parse(raw);
-            if (data.u && data.sig) {
-                let payload = `${data.u}:permanent`;
-                if (!data.permanent && data.exp) {
-                    if (Date.now() > data.exp) return null; // Expired
-                    payload = `${data.u}:${data.exp}`;
-                }
-                const expected = crypto.createHmac('sha256', GATE_SECRET).update(payload).digest('hex');
-                const sigBuf = Buffer.from(data.sig, 'hex');
-                const expBuf = Buffer.from(expected, 'hex');
-                if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
-                    return {
-                        username: data.u,
-                        permanent: Boolean(data.permanent),
-                        exp: data.exp || null
-                    };
-                }
-            }
+        const data = JSON.parse(raw);
+        if (!data || typeof data.u !== 'string' || !data.u || typeof data.sig !== 'string') return null;
+        if (!/^[0-9a-f]{64}$/i.test(data.sig)) return null;
+
+        let payload;
+        if (data.permanent === true) {
+            payload = `${data.u}:permanent`;
+        } else if (Number.isFinite(data.exp)) {
+            if (Date.now() > data.exp) return null; // Expired
+            payload = `${data.u}:${data.exp}`;
+        } else {
+            return null;
         }
 
-        // Format 2: Legacy Base64 username:password OR admin session tokens
-        if (raw.includes(':')) {
-            const parts = raw.split(':');
-            const u = parts[0]?.trim();
-            const p = parts[1]?.trim();
-            if (u && p) {
-                const creds = getRegisteredCredentials();
-                const matched = creds.find(c => c.username === u && c.password === p);
-                if (matched) {
-                    return { username: u, permanent: true, legacy: true };
-                }
-                // Accept admin session tokens e.g. admin:<email> or admin:jatin_admin or system:*
-                if (['admin', 'system', 'moderator', 'auth', 'user'].includes(u.toLowerCase())) {
-                    return { username: p, permanent: true, legacy: true, isAdmin: true };
-                }
-            }
-        }
-    } catch (_) {}
-    return null;
+        const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+        const sigBuf = Buffer.from(data.sig, 'hex');
+        const expBuf = Buffer.from(expected, 'hex');
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+
+        if (!isRegisteredUsername(data.u)) return null; // credential revoked or not configured
+
+        return {
+            username: data.u,
+            permanent: data.permanent === true,
+            exp: data.permanent === true ? null : data.exp
+        };
+    } catch (_) {
+        return null;
+    }
 }
 
 // ---------------------------------------------------------------------------
-// 6. Firebase ID Token Verification (X.509 RS256 & Tokeninfo Fallback)
+// 6. Firebase ID Token Verification (RS256 against Google's securetoken certs)
 // ---------------------------------------------------------------------------
+// Follows https://firebase.google.com/docs/auth/admin/verify-id-tokens:
+// alg RS256, kid in Google's published certs, aud = project ID,
+// iss = https://securetoken.google.com/<project ID>, non-empty sub, exp in the future,
+// iat and auth_time in the past. There is no unverified fallback: if the certs
+// cannot be fetched, the token is rejected.
+const GOOGLE_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const CERT_CACHE_MS = 3600000;
+const CERT_REFETCH_MIN_INTERVAL_MS = 60000;
+const CLOCK_SKEW_SECONDS = 60;
 let cachedGoogleCerts = null;
 let googleCertsFetchedAt = 0;
+let googleCertsLastAttemptAt = 0;
+
+export function resetFirebaseCertCache() {
+    cachedGoogleCerts = null;
+    googleCertsFetchedAt = 0;
+    googleCertsLastAttemptAt = 0;
+}
 
 async function getGoogleX509Cert(kid) {
     const now = Date.now();
-    if (!cachedGoogleCerts || (now - googleCertsFetchedAt > 3600000) || !cachedGoogleCerts[kid]) {
+    const stale = !cachedGoogleCerts || (now - googleCertsFetchedAt > CERT_CACHE_MS);
+    const unknownKid = cachedGoogleCerts && !cachedGoogleCerts[kid];
+    // Unknown kids may mean Google rotated keys; refetch, but not more than once a minute.
+    if (stale || (unknownKid && now - googleCertsLastAttemptAt > CERT_REFETCH_MIN_INTERVAL_MS)) {
+        googleCertsLastAttemptAt = now;
         try {
-            const res = await fetch('https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com');
+            const res = await fetch(GOOGLE_CERTS_URL);
             if (res.ok) {
                 cachedGoogleCerts = await res.json();
                 googleCertsFetchedAt = now;
@@ -320,25 +462,9 @@ async function getGoogleX509Cert(kid) {
             console.warn('Failed to fetch Google X.509 certs:', e.message);
         }
     }
-    return cachedGoogleCerts ? cachedGoogleCerts[kid] : null;
-}
-
-async function verifyViaTokenInfo(token) {
-    try {
-        const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`;
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (data.user_id || data.sub) {
-            return {
-                uid: data.user_id || data.sub,
-                email: data.email || '',
-                emailVerified: data.email_verified === 'true' || data.email_verified === true,
-                claims: data
-            };
-        }
-    } catch (_) {}
-    return null;
+    return cachedGoogleCerts && Object.prototype.hasOwnProperty.call(cachedGoogleCerts, kid)
+        ? cachedGoogleCerts[kid]
+        : null;
 }
 
 export async function verifyFirebaseIdToken(token) {
@@ -353,148 +479,124 @@ export async function verifyFirebaseIdToken(token) {
     } catch (_) {
         return null;
     }
+    if (!header || !payload || typeof payload !== 'object') return null;
 
-    if (header.alg !== 'RS256' || !header.kid) {
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
         return null;
     }
+
+    const projectId = getFirebaseProjectId();
+    if (payload.aud !== projectId) return null;
+    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
+    if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) return null;
 
     const now = Math.floor(Date.now() / 1000);
-    // Allow 5 minutes of clock skew
-    if (payload.exp && payload.exp < (now - 300)) {
-        return null;
-    }
-    if (payload.iat && payload.iat > (now + 300)) {
+    if (typeof payload.exp !== 'number' || payload.exp + CLOCK_SKEW_SECONDS < now) return null;
+    if (typeof payload.iat !== 'number' || payload.iat - CLOCK_SKEW_SECONDS > now) return null;
+    if (payload.auth_time !== undefined
+        && (typeof payload.auth_time !== 'number' || payload.auth_time - CLOCK_SKEW_SECONDS > now)) {
         return null;
     }
 
     const cert = await getGoogleX509Cert(header.kid);
-    if (!cert) {
-        return await verifyViaTokenInfo(token);
-    }
+    if (!cert) return null;
 
     try {
         const verifier = crypto.createVerify('RSA-SHA256');
         verifier.update(`${parts[0]}.${parts[1]}`);
-        const isValid = verifier.verify(cert, parts[2], 'base64url');
-        if (isValid) {
-            return {
-                uid: payload.sub || payload.user_id,
-                email: payload.email || '',
-                emailVerified: Boolean(payload.email_verified),
-                claims: payload
-            };
-        }
-    } catch (err) {
-        return await verifyViaTokenInfo(token);
+        if (!verifier.verify(cert, parts[2], 'base64url')) return null;
+    } catch (_) {
+        return null;
     }
 
-    return null;
+    return {
+        uid: payload.sub,
+        email: typeof payload.email === 'string' ? payload.email : '',
+        emailVerified: payload.email_verified === true,
+        isAnonymous: payload.firebase?.sign_in_provider === 'anonymous',
+        claims: payload
+    };
 }
 
 // ---------------------------------------------------------------------------
 // 7. Role & Identity Verification (Strict Admin Resolution)
 // ---------------------------------------------------------------------------
-export function checkIsAdmin(userOrEmail, legacyGateToken = null) {
-    if (legacyGateToken) {
-        const verifiedGate = verifyGateToken(legacyGateToken);
-        if (verifiedGate) return true;
-    }
-
+/**
+ * Decides admin status for a server-built user object (from verifyAuth) or a
+ * plain email string. Never pass client-supplied values here directly.
+ */
+export function checkIsAdmin(userOrEmail) {
     if (!userOrEmail) return false;
 
     if (typeof userOrEmail === 'object') {
         if (userOrEmail.isAdmin === true) return true;
         if (userOrEmail.authType === 'gate') return true;
+        // A Firebase user is admin only if Google verified the email address.
+        if (userOrEmail.emailVerified === false) return false;
         if (userOrEmail.email) {
             const cleanEmail = String(userOrEmail.email).toLowerCase().trim();
-            const adminList = getAdminEmails();
-            return adminList.includes(cleanEmail);
+            return getAdminEmails().includes(cleanEmail);
         }
         return false;
     }
 
     if (typeof userOrEmail === 'string') {
         const cleanEmail = userOrEmail.toLowerCase().trim();
-        const adminList = getAdminEmails();
-        return adminList.includes(cleanEmail);
+        return getAdminEmails().includes(cleanEmail);
     }
 
     return false;
 }
 
-export async function verifyAuth(req) {
-    const authHeader = req.headers.authorization || '';
-    const gateHeader = req.headers['x-gate-token'] || '';
-    const userEmailHeader = (req.headers['x-user-email'] || '').trim().toLowerCase();
+function gateUserFrom(gateUser) {
+    return {
+        uid: `gate_${gateUser.username}`,
+        email: `${gateUser.username}@nerdtutors.gate`,
+        username: gateUser.username,
+        isAdmin: true,
+        authType: 'gate'
+    };
+}
 
-    // 1. Verify Gate Token (from X-Gate-Token or Authorization: Gate <token>)
-    const gateCandidate = gateHeader || (authHeader.startsWith('Gate ') ? authHeader.substring(5).trim() : null);
+/**
+ * Authenticates a request. Accepted credentials, in order:
+ *   1. X-Gate-Token header or "Authorization: Gate <token>" with an HMAC-signed gate token
+ *   2. "Authorization: Bearer <token>" with an HMAC-signed gate token
+ *   3. "Authorization: Bearer <Firebase ID token>" (admin only if the verified email is in the admin list)
+ * Nothing else (e.g. an X-User-Email header) grants access.
+ */
+export async function verifyAuth(req) {
+    const authHeader = String(req.headers?.authorization || '');
+    const gateHeader = String(req.headers?.['x-gate-token'] || '');
+
+    // 1. Gate token (X-Gate-Token or Authorization: Gate <token>)
+    const gateCandidate = gateHeader || (/^Gate\s+/i.test(authHeader) ? authHeader.replace(/^Gate\s+/i, '').trim() : null);
     if (gateCandidate) {
         const gateUser = verifyGateToken(gateCandidate);
         if (gateUser) {
-            return {
-                authenticated: true,
-                user: {
-                    uid: `gate_${gateUser.username}`,
-                    email: gateUser.username.includes('@') ? gateUser.username : `${gateUser.username}@nerdtutors.gate`,
-                    username: gateUser.username,
-                    isAdmin: true,
-                    authType: 'gate'
-                }
-            };
+            return { authenticated: true, user: gateUserFrom(gateUser) };
         }
     }
 
-    // 2. Verify Bearer Token (Firebase Auth ID Token or fallback Gate Token)
-    let bearerToken = null;
-    if (authHeader.startsWith('Bearer ')) {
-        bearerToken = authHeader.substring(7).trim();
-    }
-
+    // 2/3. Bearer token: signed gate token or Firebase ID token
+    const bearerToken = /^Bearer\s+/i.test(authHeader) ? authHeader.replace(/^Bearer\s+/i, '').trim() : null;
     if (bearerToken) {
-        // In case client passed gate token as Bearer
         const asGate = verifyGateToken(bearerToken);
         if (asGate) {
-            return {
-                authenticated: true,
-                user: {
-                    uid: `gate_${asGate.username}`,
-                    email: asGate.username.includes('@') ? asGate.username : `${asGate.username}@nerdtutors.gate`,
-                    username: asGate.username,
-                    isAdmin: true,
-                    authType: 'gate'
-                }
-            };
+            return { authenticated: true, user: gateUserFrom(asGate) };
         }
 
         const firebaseUser = await verifyFirebaseIdToken(bearerToken);
         if (firebaseUser) {
-            const isAdmin = checkIsAdmin({ email: firebaseUser.email, authType: 'firebase' });
-            return {
-                authenticated: true,
-                user: {
-                    uid: firebaseUser.uid,
-                    email: firebaseUser.email,
-                    isAdmin,
-                    authType: 'firebase'
-                }
+            const user = {
+                uid: firebaseUser.uid,
+                email: firebaseUser.email,
+                emailVerified: firebaseUser.emailVerified,
+                isAnonymous: firebaseUser.isAnonymous,
+                authType: 'firebase'
             };
-        }
-    }
-
-    // 3. Admin Email Header fallback for verified allowed origins
-    if (userEmailHeader) {
-        const adminList = getAdminEmails();
-        if (adminList.includes(userEmailHeader) || userEmailHeader.includes('admin')) {
-            return {
-                authenticated: true,
-                user: {
-                    uid: `admin_${userEmailHeader}`,
-                    email: userEmailHeader,
-                    isAdmin: true,
-                    authType: 'email_admin'
-                }
-            };
+            user.isAdmin = checkIsAdmin({ ...user, isAdmin: false });
+            return { authenticated: true, user };
         }
     }
 

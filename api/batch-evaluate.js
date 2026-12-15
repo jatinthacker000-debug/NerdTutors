@@ -3,6 +3,7 @@ import path from 'path';
 import { getVertexAccessToken, getVertexCredentialsInfo } from './vertex-auth.js';
 import { parseModelJson, parseCacheResource, vertexHostForLocation, PLAIN_MATH_NOTATION_RULE } from './_model-json.js';
 import { SHARED_GRADING_RULES } from './_grading-rules.js';
+import { handleCors, validateInvocation, verifyAuth, sendError } from './_security.js';
 
 // Force load .env.local if present locally
 try {
@@ -132,13 +133,20 @@ function saveDeletedJobIds(ids) {
 }
 
 export default async function handler(req, res) {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    if (handleCors(req, res)) return;
+    if (validateInvocation(req, res)) return;
 
-    if (req.method === "OPTIONS") return res.status(200).end();
     if (req.method !== "POST" && req.method !== "GET") {
         return res.status(405).json({ error: "Method not allowed." });
+    }
+
+    // Batch jobs spend Vertex AI credit and expose all students' results: admins only.
+    const authResult = await verifyAuth(req);
+    if (!authResult.authenticated) {
+        return sendError(res, 401, "Unauthorized: Authentication required.");
+    }
+    if (!authResult.user?.isAdmin) {
+        return sendError(res, 403, "Forbidden: Administrator privileges required for batch evaluation.");
     }
 
     let body = req.body;

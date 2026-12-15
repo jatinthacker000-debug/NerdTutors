@@ -37,18 +37,15 @@
 
 This section contains the exact implementations, structures, and business logic created to prevent any context loss across sessions.
 
-### A. Secondary Authentication Gate
-* **Purpose**: Restrict access to the OCR scanner, preventing unauthorized API usage by students or non-moderators.
-* **Component Map**:
-  1. [api/verify-gate.js](api/verify-gate.js): Serverless POST endpoint. Checks credentials. Returns a Base64 token `Buffer.from(username + ":" + password).toString('base64')`. It checks against the `GATE_CREDENTIALS` environment variable (value format: `user1:pass1,user2:pass2`). If missing, it defaults to:
-     - `nerd_tutor_alpha` / `nt_pass_alpha2026`
-     - `nerd_tutor_beta` / `nt_pass_beta2026`
-     - `nerd_tutor_gamma` / `nt_pass_gamma2026`
-     - `nerd_tutor_delta` / `nt_pass_delta2026`
-     - `nerd_tutor_epsilon` / `nt_pass_epsilon2026`
-  2. [gate-guard.js](gate-guard.js): Lightweight frontend script injected at the very top of `<head>` in all HTML files. Immediately checks `localStorage.getItem('gate_authenticated')`. If missing, blocks page load and redirects the window to `login-gate.html` (preserving query params for return redirection).
-  3. [login-gate.html](login-gate.html): Secure glassmorphism portal. Handles form submission, displays toasts on failure, and stores authentication states in `localStorage` upon success before redirecting.
-  4. [api/ocr-evaluate.js](api/ocr-evaluate.js): Enforces authentication. Reads `x-gate-token` from headers. Compares it against the valid Base64 credential sets. Returns `401 Unauthorized` on mismatch.
+### A. API Authentication (hardened)
+* **Purpose**: Only verified callers may use the paid AI endpoints. There are NO hardcoded passwords, secrets or admin-email fallbacks anywhere in the code.
+* **Accepted credentials** (`verifyAuth()` in [api/_security.js](api/_security.js)):
+  1. **Firebase ID token** (`Authorization: Bearer <idToken>`), verified with RS256 against Google's securetoken certs and checked for `aud`/`iss` = Firebase project (`FIREBASE_PROJECT_ID`, default `nerd-tutors-001`), `exp`, `iat`, `sub`. The user is **admin** only if `email_verified` is true and the email is in `HARDCODED_ADMIN_EMAILS` / `ADMIN_EMAILS`. Anonymous Firebase users are authenticated but rate limited.
+  2. **HMAC-signed gate token** (`X-Gate-Token`, or `Authorization: Gate|Bearer <token>`) issued by [api/verify-gate.js](api/verify-gate.js). The username must still be a registered credential (removing it revokes its tokens). Gate users are treated as admin.
+* **Never accepted**: `X-User-Email` or any other unverified header, plain base64 `username:password` tokens, `admin:<anything>` style tokens.
+* **Secrets come only from env vars**: `GATE_SECRET` (min 32 chars) and `GATE_CREDENTIALS` (`user1:pass1,user2:pass2`). In production, gate login fails closed (`/api/verify-gate` returns 503) until both are set. The previously published default secret and passwords are refused in production. In development a random per-process secret is used if `GATE_SECRET` is unset.
+* **Frontend**: [js/client-auth.js](js/client-auth.js) `getNerdAuthHeaders(extra, { allowAnonymous })` reads the Firebase session itself and sends its ID token (plus a signed gate token if one is stored). Student-facing pages (`ocr-scan.html`, `test.html` via `gemini-config.js`) pass `allowAnonymous: true` so visitors are signed in anonymously and rate limited. Do not reintroduce hardcoded tokens or email headers.
+* **Admin-only endpoints**: `batch-evaluate`, `manage-gate`, `check-vertex`. All other AI endpoints require an authenticated caller.
 
 ### B. In-Place Firestore Re-Evaluation
 * **Purpose**: Allow moderators to re-submit a student's answer sheet to correct grading anomalies or modify rules without generating duplicate test result entries.
@@ -89,13 +86,13 @@ This section contains the exact implementations, structures, and business logic 
 
 ---
 
-## 6. Firebase Gate Passwords Management & Access Keys Registry
-* **Purpose**: Store and manage all gate access credentials directly in **Firebase Firestore** (`collection: 'gateCredentials'`) rather than local application files, with document IDs mapped directly to usernames (`doc(db, 'gateCredentials', username)`).
+## 6. Gate Passwords Management & Access Keys Registry
+* **Source of truth**: the `GATE_CREDENTIALS` Vercel env var. Those entries are read-only in the admin UI.
 * **Component Map**:
-  - [api/manage-gate.js](api/manage-gate.js): Backend API handling credential actions (`add`, `delete`, `sync`, `GET`).
-  - [api/verify-gate.js](api/verify-gate.js): Validates submitted passwords on the backend against built-in defaults + persistent Firestore sync credentials and returns cryptographically signed HMAC tokens.
-  - [js/admin-modules/gate-manager.js](js/admin-modules/gate-manager.js): Native Firestore module saving directly to Firestore, auto-seeding/shifting default master credentials on admin login, handling deletions, and exposing `shiftCredentialsToFirebase()` (`window.shiftCredentialsToFirebase`).
-  - [admin.html](admin.html): Added **🔑 Gate Access Keys** tab with "🔥 Shift / Sync All to Firebase" action, random password generator, copy shortcuts, and real-time key registry.
+  - [api/manage-gate.js](api/manage-gate.js): Admin-only API (`add`, `update`, `delete`, `sync`, `GET`). It manages only the runtime credentials file (`/tmp/gate-credentials.json` on Vercel, which is per-instance and temporary). It never returns passwords and never seeds default credentials.
+  - [api/verify-gate.js](api/verify-gate.js): Validates passwords against env + runtime credentials and returns HMAC-signed tokens. Throttles repeated failed logins per IP.
+  - [js/admin-modules/gate-manager.js](js/admin-modules/gate-manager.js): Admin UI for the Firestore `gateCredentials` registry and `/api/manage-gate`.
+  - `api/gate-credentials.json` is git-ignored and must never be committed.
 
 ---
 
@@ -108,9 +105,9 @@ This section contains the exact implementations, structures, and business logic 
 
 ---
 
-## 8. Gate Access Completely Removed (Direct Unrestricted Access)
-* **Total Removal of Gate Restrictions:** Per user directive, the secondary gate access and token requirements have been completely removed from all endpoints (`api/ocr-evaluate.js`, `api/create-cache.js`, `api/extract-pdf.js`). Anyone can now evaluate papers directly without passwords or tokens.
-* **No Gate Redirects:** `gate-guard.js` is a permanent no-op and `login-gate.html` immediately auto-redirects to `ocr-scan.html`. No user or student will ever be redirected to a gate login screen.
+## 8. No Gate Login Page (Anonymous, Rate-Limited Student Access)
+* **No Gate Redirects:** `gate-guard.js` is a no-op and `login-gate.html` immediately redirects to `ocr-scan.html`. Students are never sent to a gate login screen.
+* **But APIs are NOT unauthenticated:** student pages sign in anonymously with Firebase and send the ID token, so evaluations are authenticated and rate limited (`RATE_LIMIT_PER_MINUTE`, default 3; `RATE_LIMIT_PER_DAY`, default 25). Unlimited use requires signing in as an admin (verified admin email) or a signed gate token. See section 4A.
 * **Preservation of User Work:** If any network anomaly occurs on the frontend, the UI must NEVER discard uploaded files, student details, or cached state. Everything must be safely preserved in memory.
 
 ---

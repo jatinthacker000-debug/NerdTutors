@@ -1,55 +1,41 @@
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 import {
     handleCors,
     validateInvocation,
     verifyAuth,
-    checkIsAdmin,
     sendError,
-    DEFAULT_CREDENTIALS,
-    GATE_SECRET
+    getEnvCredentials,
+    getFileCredentials,
+    getGateCredentialsFilePath
 } from './_security.js';
 
+// Credentials from the GATE_CREDENTIALS env var are read-only here: change them in Vercel.
+// This endpoint manages only the runtime credentials file. On Vercel that file lives in
+// /tmp, which is per-instance and temporary, so GATE_CREDENTIALS is the durable source.
+
 function getCredFilePath() {
-    const primaryPath = path.join(process.cwd(), 'api', 'gate-credentials.json');
-    if (fs.existsSync(primaryPath)) return primaryPath;
-    const rootPath = path.join(process.cwd(), 'gate-credentials.json');
-    if (fs.existsSync(rootPath)) return rootPath;
-    // Serverless fallback
-    return path.join('/tmp', 'gate-credentials.json');
+    return getGateCredentialsFilePath();
 }
 
+function isEnvUsername(username) {
+    const u = String(username || '').toLowerCase();
+    return getEnvCredentials().some(c => c.username.toLowerCase() === u);
+}
+
+/** Credentials stored in the runtime file (the ones this endpoint can change). */
 export function loadAllCredentials() {
-    const creds = [...DEFAULT_CREDENTIALS];
-    const filePath = getCredFilePath();
-
-    try {
-        if (fs.existsSync(filePath)) {
-            const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-            if (Array.isArray(data)) {
-                data.forEach(item => {
-                    const idx = creds.findIndex(c => c.username === item.username);
-                    if (idx >= 0) {
-                        creds[idx] = { ...creds[idx], ...item };
-                    } else if (item.username && item.password) {
-                        creds.push({
-                            id: item.id || `gate_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                            username: item.username,
-                            password: item.password,
-                            label: item.label || 'Custom Moderator Key',
-                            role: item.role || 'custom',
-                            createdAt: item.createdAt || new Date().toISOString()
-                        });
-                    }
-                });
-            }
-        }
-    } catch (e) {
-        console.warn("Failed to read gate-credentials.json:", e.message);
-    }
-
-    return creds;
+    return getFileCredentials()
+        .filter(item => !isEnvUsername(item.username))
+        .map(item => ({
+            id: item.id || `gate_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+            username: item.username,
+            password: item.password,
+            label: item.label || 'Custom Moderator Key',
+            role: item.role || 'custom',
+            createdAt: item.createdAt || new Date().toISOString(),
+            updatedAt: item.updatedAt
+        }));
 }
 
 export function saveCredentials(credentialsList) {
@@ -76,9 +62,14 @@ function sanitizeCredential(c) {
         username: c.username,
         label: c.label || 'Moderator Key',
         role: c.role || 'custom',
-        createdAt: c.createdAt || new Date().toISOString(),
+        readOnly: c.role === 'env' ? true : undefined,
+        createdAt: c.createdAt || undefined,
         updatedAt: c.updatedAt || undefined
     };
+}
+
+function listAllSanitized(fileCreds) {
+    return [...getEnvCredentials(), ...fileCreds].map(sanitizeCredential);
 }
 
 export default async function handler(req, res) {
@@ -96,8 +87,7 @@ export default async function handler(req, res) {
 
     try {
         if (req.method === "GET") {
-            const allCreds = loadAllCredentials();
-            const safeCreds = allCreds.map(sanitizeCredential);
+            const safeCreds = listAllSanitized(loadAllCredentials());
             return res.status(200).json({
                 success: true,
                 count: safeCreds.length,
@@ -129,7 +119,7 @@ export default async function handler(req, res) {
                 }
 
                 const currentCreds = loadAllCredentials();
-                const existing = currentCreds.find(c => c.username.toLowerCase() === cleanUser.toLowerCase());
+                const existing = isEnvUsername(cleanUser) || currentCreds.find(c => c.username.toLowerCase() === cleanUser.toLowerCase());
                 if (existing) {
                     return sendError(res, 400, `Username "${cleanUser}" already exists. Please choose a different username.`);
                 }
@@ -154,7 +144,7 @@ export default async function handler(req, res) {
                     success: true,
                     message: `Gate password for "${cleanUser}" created successfully!`,
                     credential: sanitizeCredential(newCredential),
-                    credentials: currentCreds.map(sanitizeCredential)
+                    credentials: listAllSanitized(currentCreds)
                 });
             }
 
@@ -162,6 +152,10 @@ export default async function handler(req, res) {
                 const targetUser = (username || "").trim();
                 const newPassword = (password || "").trim();
                 const newLabel = (label || "").trim();
+
+                if (isEnvUsername(targetUser)) {
+                    return sendError(res, 400, `"${targetUser}" is set by the GATE_CREDENTIALS environment variable. Change it in the Vercel project settings.`);
+                }
 
                 let currentCreds = loadAllCredentials();
                 const toUpdate = currentCreds.find(c => c.username.toLowerCase() === targetUser.toLowerCase() || (id && c.id === id));
@@ -184,13 +178,17 @@ export default async function handler(req, res) {
                     success: true,
                     message: `Gate credential "${toUpdate.username}" successfully updated!`,
                     credential: sanitizeCredential(toUpdate),
-                    credentials: currentCreds.map(sanitizeCredential)
+                    credentials: listAllSanitized(currentCreds)
                 });
             }
 
             if (action === "delete" || action === "remove") {
                 const targetId = id;
                 const targetUser = (username || "").trim();
+
+                if (isEnvUsername(targetUser)) {
+                    return sendError(res, 400, `"${targetUser}" is set by the GATE_CREDENTIALS environment variable. Remove it in the Vercel project settings.`);
+                }
 
                 let currentCreds = loadAllCredentials();
                 const toDelete = currentCreds.find(c => (targetId && c.id === targetId) || (targetUser && c.username.toLowerCase() === targetUser.toLowerCase()));
@@ -205,14 +203,15 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     success: true,
                     message: `Gate credential "${toDelete.username}" successfully deleted.`,
-                    credentials: currentCreds.map(sanitizeCredential)
+                    credentials: listAllSanitized(currentCreds)
                 });
             }
 
             if (action === "sync" && Array.isArray(body.credentials)) {
                 let currentCreds = loadAllCredentials();
                 body.credentials.forEach(item => {
-                    if (item.username && item.password) {
+                    if (item && typeof item.username === 'string' && typeof item.password === 'string'
+                        && item.username.trim() && item.password.trim().length >= 4 && !isEnvUsername(item.username)) {
                         const idx = currentCreds.findIndex(c => c.username.toLowerCase() === item.username.toLowerCase());
                         if (idx >= 0) {
                             currentCreds[idx] = { ...currentCreds[idx], ...item };

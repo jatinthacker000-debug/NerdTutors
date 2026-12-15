@@ -1,7 +1,18 @@
 /**
  * js/client-auth.js
  * Centralized authentication header and endpoint resolver for all NerdTutors frontend API calls.
+ *
+ * The server accepts only:
+ *   - a Firebase ID token (Authorization: Bearer <token>), admin when the verified email is an admin email
+ *   - an HMAC-signed gate token issued by /api/verify-gate (X-Gate-Token)
+ * No credentials are hardcoded here.
  */
+
+import { auth } from '../firebase-config.js';
+import {
+    onAuthStateChanged,
+    signInAnonymously
+} from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
 
 export function getApiBaseUrl() {
     if (typeof window === 'undefined') return '';
@@ -21,46 +32,75 @@ export function apiUrl(endpoint) {
     return `${base}${clean}`;
 }
 
-export async function getNerdAuthHeaders(extraHeaders = {}) {
-    let gateToken = null;
+// Remove values that older builds stored automatically (hardcoded credentials, spoofable email, stale ID tokens).
+function clearLegacyAuthStorage() {
     try {
-        gateToken = localStorage.getItem('gate_token');
+        localStorage.removeItem('admin_email');
+        localStorage.removeItem('firebase_id_token');
+        const gate = localStorage.getItem('gate_token');
+        if (gate && !isSignedGateToken(gate)) localStorage.removeItem('gate_token');
     } catch (_) {}
+}
 
-    if (!gateToken) {
-        gateToken = btoa('nerd_tutor_alpha:nt_pass_alpha2026');
-        try { localStorage.setItem('gate_token', gateToken); } catch (_) {}
+/** True for the signed JSON gate token format issued by /api/verify-gate. */
+function isSignedGateToken(token) {
+    try {
+        const data = JSON.parse(atob(token));
+        return Boolean(data && typeof data.u === 'string' && typeof data.sig === 'string');
+    } catch (_) {
+        return false;
     }
+}
 
-    let adminEmail = null;
-    try {
-        adminEmail = localStorage.getItem('admin_email');
-    } catch (_) {}
-    if (!adminEmail) adminEmail = 'kaushtubh457@gmail.com';
+let authReadyPromise = null;
+/** Resolves once Firebase has restored any saved session (currentUser is null until then). */
+function waitForAuthReady() {
+    if (!authReadyPromise) {
+        authReadyPromise = new Promise((resolve) => {
+            const unsubscribe = onAuthStateChanged(auth, (user) => {
+                unsubscribe();
+                resolve(user);
+            }, () => resolve(null));
+        });
+    }
+    return authReadyPromise;
+}
+
+/**
+ * Builds request headers for NerdTutors API calls.
+ * @param {object} extraHeaders  Headers to merge in.
+ * @param {object} [options]
+ * @param {boolean} [options.allowAnonymous=false]  Sign in anonymously when nobody is signed in
+ *   (student-facing pages). Anonymous users are authenticated but rate limited.
+ */
+export async function getNerdAuthHeaders(extraHeaders = {}, { allowAnonymous = false } = {}) {
+    clearLegacyAuthStorage();
 
     const headers = {
         'Content-Type': 'application/json',
-        'X-Gate-Token': gateToken,
-        'X-User-Email': adminEmail,
         ...extraHeaders
     };
 
-    // Attach Bearer token if Firebase Auth user is present or cached
+    // Signed moderator gate token, if this browser has one.
     try {
-        let idToken = null;
-        if (typeof window !== 'undefined') {
-            const auth = window.auth || window.firebaseAuth;
-            if (auth?.currentUser?.getIdToken) {
-                idToken = await auth.currentUser.getIdToken();
-            }
-            if (!idToken) {
-                idToken = localStorage.getItem('firebase_id_token');
-            }
-        }
-        if (idToken) {
-            headers['Authorization'] = `Bearer ${idToken}`;
-        }
+        const gateToken = localStorage.getItem('gate_token');
+        if (gateToken) headers['X-Gate-Token'] = gateToken;
     } catch (_) {}
+
+    // Firebase ID token for the signed-in user (refreshed automatically by the SDK).
+    try {
+        await waitForAuthReady();
+        let user = auth.currentUser;
+        if (!user && allowAnonymous && !headers['X-Gate-Token']) {
+            user = (await signInAnonymously(auth)).user;
+        }
+        if (user) {
+            const idToken = await user.getIdToken();
+            if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+        }
+    } catch (err) {
+        console.warn('Could not get Firebase ID token for API call:', err?.message || err);
+    }
 
     return headers;
 }

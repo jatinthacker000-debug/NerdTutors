@@ -25,6 +25,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
+// Test-only gate configuration. There are no built-in credentials, so tests supply their own.
+const TEST_GATE_SECRET = 'test-only-gate-secret-0123456789abcdef0123456789';
+const TEST_GATE_CREDENTIALS = 'nerd_tutor_alpha:test-only-alpha-pw,nerd_tutor_beta:test-only-beta-pw,nerd_tutor_gamma:test-only-gamma-pw';
+process.env.GATE_SECRET = TEST_GATE_SECRET;
+process.env.GATE_CREDENTIALS = TEST_GATE_CREDENTIALS;
+
 // ANSI Color Helpers
 const colors = {
     reset: '\x1b[0m',
@@ -433,16 +439,56 @@ async function runAllTests() {
         assertEqual(auth.user.username, 'nerd_tutor_gamma');
     });
 
-    await test('verifyAuth accepts valid legacy Base64 credentials for backward compatibility', async () => {
+    await test('verifyAuth rejects unsigned base64 username:password tokens (legacy format removed)', async () => {
         assert(secModule, 'Security module required');
-        const legacyToken = Buffer.from('nerd_tutor_alpha:nt_pass_alpha2026').toString('base64');
+        const legacyToken = Buffer.from('nerd_tutor_alpha:test-only-alpha-pw').toString('base64');
         const { req } = createMockReqRes({
             method: 'POST',
             headers: { 'x-gate-token': legacyToken }
         });
         const auth = await secModule.verifyAuth(req);
-        assertEqual(auth.authenticated, true, 'Legacy master credentials must authenticate');
-        assertEqual(auth.user.username, 'nerd_tutor_alpha');
+        assertEqual(auth.authenticated, false, 'Plain base64 credentials must not authenticate');
+    });
+
+    await test('verifyAuth rejects unsigned "admin:<anything>" style tokens', async () => {
+        assert(secModule, 'Security module required');
+        for (const raw of ['admin:x', 'system:attacker', 'moderator:me', 'auth:1', 'user:kaushtubh457@gmail.com']) {
+            const { req } = createMockReqRes({
+                method: 'POST',
+                headers: { 'x-gate-token': Buffer.from(raw).toString('base64') }
+            });
+            const auth = await secModule.verifyAuth(req);
+            assertEqual(auth.authenticated, false, `Unsigned token "${raw}" must not authenticate`);
+        }
+    });
+
+    await test('verifyAuth ignores X-User-Email header (admin list email or "admin" substring)', async () => {
+        assert(secModule, 'Security module required');
+        for (const email of ['kaushtubh457@gmail.com', 'jatinthacker000@gmail.com', 'admin@evil.com', 'superadmin@x.io']) {
+            const { req } = createMockReqRes({
+                method: 'POST',
+                headers: { 'x-user-email': email, origin: 'https://nerd-tutors-two.vercel.app' }
+            });
+            const auth = await secModule.verifyAuth(req);
+            assertEqual(auth.authenticated, false, `X-User-Email: ${email} must not authenticate`);
+        }
+    });
+
+    await test('verifyAuth rejects a correctly signed gate token for a username that is no longer registered', async () => {
+        assert(secModule, 'Security module required');
+        const token = secModule.createSignedGateToken('removed_moderator', { permanent: true });
+        const { req } = createMockReqRes({ method: 'POST', headers: { 'x-gate-token': token } });
+        const auth = await secModule.verifyAuth(req);
+        assertEqual(auth.authenticated, false, 'Revoked/unknown username must not authenticate');
+    });
+
+    await test('verifyAuth rejects gate tokens signed with a different secret', async () => {
+        assert(secModule, 'Security module required');
+        const sig = crypto.createHmac('sha256', 'some-other-secret').update('nerd_tutor_alpha:permanent').digest('hex');
+        const token = Buffer.from(JSON.stringify({ u: 'nerd_tutor_alpha', permanent: true, sig })).toString('base64');
+        const { req } = createMockReqRes({ method: 'POST', headers: { 'x-gate-token': token } });
+        const auth = await secModule.verifyAuth(req);
+        assertEqual(auth.authenticated, false, 'Token signed with another secret must fail');
     });
 
     await test('verifyAuth rejects tampered or forged HMAC gate tokens', async () => {
@@ -537,6 +583,207 @@ async function runAllTests() {
         await handler(req, res);
         assertEqual(res.statusCode, 401, 'api/manage-gate.js must return HTTP 401 Unauthorized');
         assert(!res.body?.credentials, 'Must NEVER return credentials to unauthenticated callers');
+    });
+
+    // =========================================================================
+    // SUITE 2b: Firebase ID Token Verification & Production Secret Requirements
+    // =========================================================================
+    suite('2b. Firebase ID Token Verification & Production Secret Requirements');
+
+    // Local RSA key pair standing in for Google's securetoken signing key.
+    const { privateKey: fbPrivateKey, publicKey: fbPublicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const FB_KID = 'test-kid-1';
+    const FB_PROJECT = 'nerd-tutors-001';
+    const realFetch = globalThis.fetch;
+    const stubCertFetch = () => {
+        globalThis.fetch = async (url) => {
+            if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+                return { ok: true, json: async () => ({ [FB_KID]: fbPublicKey.export({ type: 'spki', format: 'pem' }) }) };
+            }
+            throw new Error(`Unexpected network call in test: ${url}`);
+        };
+        if (secModule) secModule.resetFirebaseCertCache();
+    };
+    const restoreFetch = () => { globalThis.fetch = realFetch; if (secModule) secModule.resetFirebaseCertCache(); };
+    const makeIdToken = (overrides = {}, { kid = FB_KID, key = fbPrivateKey } = {}) => {
+        const now = Math.floor(Date.now() / 1000);
+        const header = { alg: 'RS256', kid, typ: 'JWT' };
+        const payload = {
+            iss: `https://securetoken.google.com/${FB_PROJECT}`,
+            aud: FB_PROJECT,
+            auth_time: now - 10,
+            sub: 'uid_123',
+            iat: now - 10,
+            exp: now + 3600,
+            email: 'kaushtubh457@gmail.com',
+            email_verified: true,
+            firebase: { sign_in_provider: 'google.com' },
+            ...overrides
+        };
+        const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+        const unsigned = `${enc(header)}.${enc(payload)}`;
+        const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(key).toString('base64url');
+        return `${unsigned}.${sig}`;
+    };
+    const authWithBearer = async (token) => {
+        const { req } = createMockReqRes({ method: 'POST', headers: { authorization: `Bearer ${token}` } });
+        return secModule.verifyAuth(req);
+    };
+
+    await test('Valid Firebase ID token for a verified admin email authenticates as admin', async () => {
+        assert(secModule, 'Security module required');
+        stubCertFetch();
+        try {
+            const auth = await authWithBearer(makeIdToken());
+            assertEqual(auth.authenticated, true, 'Valid token must authenticate');
+            assertEqual(auth.user.isAdmin, true, 'Verified admin email must be admin');
+            assertEqual(auth.user.authType, 'firebase');
+        } finally { restoreFetch(); }
+    });
+
+    await test('Firebase ID token with admin email but email_verified=false is NOT admin', async () => {
+        assert(secModule, 'Security module required');
+        stubCertFetch();
+        try {
+            const auth = await authWithBearer(makeIdToken({ email_verified: false }));
+            assertEqual(auth.authenticated, true, 'Token is still a valid sign-in');
+            assertEqual(auth.user.isAdmin, false, 'Unverified email must not grant admin');
+            const rl = secModule.checkRateLimit(createMockReqRes({ headers: { 'x-forwarded-for': '203.0.113.77' } }).req, auth.user);
+            assertEqual(rl.isAdmin, false, 'Unverified admin email must not bypass rate limits');
+        } finally { restoreFetch(); }
+    });
+
+    await test('Anonymous Firebase ID token authenticates as a rate-limited non-admin', async () => {
+        assert(secModule, 'Security module required');
+        stubCertFetch();
+        try {
+            const auth = await authWithBearer(makeIdToken({ email: undefined, email_verified: undefined, sub: 'anon_1', firebase: { sign_in_provider: 'anonymous' } }));
+            assertEqual(auth.authenticated, true, 'Anonymous token must authenticate');
+            assertEqual(auth.user.isAdmin, false, 'Anonymous user must not be admin');
+        } finally { restoreFetch(); }
+    });
+
+    await test('Firebase ID token from another Firebase project (wrong aud/iss) is rejected', async () => {
+        assert(secModule, 'Security module required');
+        stubCertFetch();
+        try {
+            let auth = await authWithBearer(makeIdToken({ aud: 'attacker-project', iss: 'https://securetoken.google.com/attacker-project' }));
+            assertEqual(auth.authenticated, false, 'Foreign project token must fail');
+            auth = await authWithBearer(makeIdToken({ iss: 'https://securetoken.google.com/attacker-project' }));
+            assertEqual(auth.authenticated, false, 'Wrong issuer must fail');
+        } finally { restoreFetch(); }
+    });
+
+    await test('Expired, unsigned, wrongly signed, or unknown-kid Firebase tokens are rejected', async () => {
+        assert(secModule, 'Security module required');
+        stubCertFetch();
+        try {
+            const now = Math.floor(Date.now() / 1000);
+            let auth = await authWithBearer(makeIdToken({ exp: now - 600, iat: now - 4000 }));
+            assertEqual(auth.authenticated, false, 'Expired token must fail');
+
+            const { privateKey: otherKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+            auth = await authWithBearer(makeIdToken({}, { key: otherKey }));
+            assertEqual(auth.authenticated, false, 'Token signed by another key must fail');
+
+            auth = await authWithBearer(makeIdToken({}, { kid: 'unknown-kid' }));
+            assertEqual(auth.authenticated, false, 'Unknown kid must fail');
+
+            const [h, p] = makeIdToken().split('.');
+            const noneHeader = Buffer.from(JSON.stringify({ alg: 'none', kid: FB_KID })).toString('base64url');
+            auth = await authWithBearer(`${noneHeader}.${p}.`);
+            assertEqual(auth.authenticated, false, 'alg=none token must fail');
+            void h;
+
+            auth = await authWithBearer(makeIdToken({ sub: '' }));
+            assertEqual(auth.authenticated, false, 'Empty sub must fail');
+        } finally { restoreFetch(); }
+    });
+
+    await test('Firebase token is rejected (no unverified fallback) when Google certs cannot be fetched', async () => {
+        assert(secModule, 'Security module required');
+        globalThis.fetch = async () => { throw new Error('network down'); };
+        secModule.resetFirebaseCertCache();
+        try {
+            const auth = await authWithBearer(makeIdToken());
+            assertEqual(auth.authenticated, false, 'Must fail closed without certs');
+        } finally { restoreFetch(); }
+    });
+
+    const withEnv = async (vars, fn) => {
+        const saved = {};
+        for (const k of Object.keys(vars)) { saved[k] = process.env[k]; if (vars[k] === undefined) delete process.env[k]; else process.env[k] = vars[k]; }
+        try { return await fn(); } finally {
+            for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+        }
+    };
+
+    await test('Production: gate tokens are disabled when GATE_SECRET is missing or too short', async () => {
+        assert(secModule, 'Security module required');
+        await withEnv({ NODE_ENV: 'production', GATE_SECRET: undefined }, async () => {
+            assertEqual(secModule.getGateSecret(), null, 'Missing secret must disable gate tokens');
+            let threw = false;
+            try { secModule.createSignedGateToken('nerd_tutor_alpha'); } catch (_) { threw = true; }
+            assert(threw, 'createSignedGateToken must refuse without a secret');
+        });
+        await withEnv({ NODE_ENV: 'production', GATE_SECRET: 'short' }, async () => {
+            assertEqual(secModule.getGateSecret(), null, 'Short secret must disable gate tokens');
+        });
+    });
+
+    await test('Production: the previously published GATE_SECRET default is refused', async () => {
+        assert(secModule, 'Security module required');
+        await withEnv({ NODE_ENV: 'production', GATE_SECRET: 'nt_gate_hmac_secret_2026_super_secure' }, async () => {
+            assertEqual(secModule.getGateSecret(), null, 'Leaked secret must be refused');
+            const sig = crypto.createHmac('sha256', 'nt_gate_hmac_secret_2026_super_secure').update('nerd_tutor_alpha:permanent').digest('hex');
+            const forged = Buffer.from(JSON.stringify({ u: 'nerd_tutor_alpha', permanent: true, sig })).toString('base64');
+            assertEqual(secModule.verifyGateToken(forged), null, 'Token forged with leaked secret must fail');
+        });
+    });
+
+    await test('Production: previously published default gate passwords are ignored in GATE_CREDENTIALS', async () => {
+        assert(secModule, 'Security module required');
+        await withEnv({ NODE_ENV: 'production', GATE_CREDENTIALS: 'nerd_tutor_alpha:nt_pass_alpha2026,fresh_mod:a-new-strong-password' }, async () => {
+            const names = secModule.getRegisteredCredentials().map(c => c.username);
+            assert(!names.includes('nerd_tutor_alpha'), 'Leaked default password entry must be ignored');
+            assert(names.includes('fresh_mod'), 'Other entries must still load');
+            assertEqual(secModule.findMatchingCredential('nerd_tutor_alpha', 'nt_pass_alpha2026'), null, 'Leaked default must not log in');
+        });
+    });
+
+    await test('No built-in gate credentials exist when GATE_CREDENTIALS is unset', async () => {
+        assert(secModule, 'Security module required');
+        await withEnv({ GATE_CREDENTIALS: undefined }, async () => {
+            const fileCount = secModule.getFileCredentials().length;
+            assertEqual(secModule.getRegisteredCredentials().length, fileCount, 'Only runtime-file credentials may remain');
+            assertEqual(secModule.findMatchingCredential('nerd_tutor_alpha', 'nt_pass_alpha2026'), null, 'Old default must not log in');
+        });
+    });
+
+    await test('api/verify-gate.js returns 503 in production when gate secrets are not configured', async () => {
+        const mod = await import(`file://${path.join(ROOT_DIR, 'api', 'verify-gate.js')}`);
+        await withEnv({ NODE_ENV: 'production', GATE_SECRET: undefined }, async () => {
+            const { req, res } = createMockReqRes({
+                method: 'POST',
+                headers: { origin: 'https://nerd-tutors-two.vercel.app' },
+                body: { username: 'nerd_tutor_alpha', password: 'test-only-alpha-pw' }
+            });
+            await mod.default(req, res);
+            assertEqual(res.statusCode, 503, 'Unconfigured gate must return 503');
+        });
+    });
+
+    await test('Client code contains no hardcoded gate credentials or admin email fallbacks', () => {
+        const files = ['js/client-auth.js', 'ocr-scan.html', 'admin.js', 'api/_security.js', 'api/extract-pdf.js', 'api/manage-gate.js'];
+        for (const f of files) {
+            const src = fs.readFileSync(path.join(ROOT_DIR, f), 'utf8');
+            assertNotIncludes(src, 'nt_pass_', `${f} must not contain default gate passwords`);
+            assertNotIncludes(src, "nt_gate_hmac_secret_2026_super_secure'", `${f} must not contain the old GATE_SECRET default`);
+            assertNotIncludes(src, "btoa('nerd_tutor_", `${f} must not build gate tokens from hardcoded credentials`);
+        }
+        const clientAuth = fs.readFileSync(path.join(ROOT_DIR, 'js/client-auth.js'), 'utf8');
+        assertNotIncludes(clientAuth, 'X-User-Email', 'client-auth.js must not send X-User-Email');
+        assertNotIncludes(clientAuth, '@gmail.com', 'client-auth.js must not contain a fallback admin email');
     });
 
     // =========================================================================
