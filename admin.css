@@ -3104,4 +3104,7 @@
             .student-segment-card {
                 padding: 0.65rem !important;
             }
-        }
+        }
+/* Bundle Evaluation: date-wise collapsible batch sections */
+.batch-date-section > summary::-webkit-details-marker { display: none; }
+.batch-date-section > summary:hover { background: #f1f5f9 !important; }

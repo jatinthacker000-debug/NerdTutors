@@ -699,6 +699,8 @@ async function submitGoogleBatchJob() {
     let cachedBatchJobs = [];
     let batchAutoPollTimer = null;
     let isPollingBatch = false;
+    // Date sections the teacher has opened or closed, kept across re-renders (auto polling re-renders the list)
+    const batchDateSectionState = new Map();
 
     function startBatchAutoPolling() {
         if (batchAutoPollTimer) return;
@@ -1033,8 +1035,11 @@ async function submitGoogleBatchJob() {
             return;
         }
 
-        let html = '';
+        // Group the job cards by the day they were dispatched (jobs are already sorted newest first)
+        const dateGroups = [];
+        const dateGroupMap = new Map();
         jobs.forEach(job => {
+            let html = '';
             const batchId = job.batchId || job.name || 'batches/unknown';
             const shortId = (batchId || '').split('/').pop();
             const { cleanTestTitle, examDateStr, subject, grade } = parseBatchSessionDetails(job);
@@ -1176,9 +1181,81 @@ async function submitGoogleBatchJob() {
                 </div>
             </div>
         `;
+
+            const dayObj = dateRaw ? new Date(dateRaw) : null;
+            const hasDay = dayObj && !isNaN(dayObj);
+            const dayKey = hasDay
+                ? `${dayObj.getFullYear()}-${String(dayObj.getMonth() + 1).padStart(2, '0')}-${String(dayObj.getDate()).padStart(2, '0')}`
+                : 'unknown';
+            let group = dateGroupMap.get(dayKey);
+            if (!group) {
+                group = {
+                    key: dayKey,
+                    label: hasDay ? dayObj.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }) : 'Date not recorded',
+                    batches: 0, papers: 0, checked: 0, pending: 0, failed: 0,
+                    subjects: new Set(), cards: ''
+                };
+                dateGroupMap.set(dayKey, group);
+                dateGroups.push(group);
+            }
+            const paperCount = studentNames.length;
+            group.batches += 1;
+            group.papers += paperCount;
+            if (status === 'SYNCED' || status === 'JOB_STATE_SUCCEEDED') group.checked += paperCount;
+            else if (status === 'JOB_STATE_FAILED') group.failed += paperCount;
+            else group.pending += paperCount;
+            if (subject) group.subjects.add(subject);
+            group.cards += html;
+        });
+
+        const todayObj = new Date();
+        const todayKey = `${todayObj.getFullYear()}-${String(todayObj.getMonth() + 1).padStart(2, '0')}-${String(todayObj.getDate()).padStart(2, '0')}`;
+        const totalPapers = dateGroups.reduce((n, g) => n + g.papers, 0);
+        const totalChecked = dateGroups.reduce((n, g) => n + g.checked, 0);
+
+        let html = `
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.7rem 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 0.85rem; color: #334155; font-family: 'Plus Jakarta Sans', sans-serif;">
+                <strong style="color: #0f172a;">📊 Summary:</strong>
+                <span><strong>${totalChecked}</strong> of <strong>${totalPapers}</strong> papers checked</span>
+                <span style="color: #cbd5e1;">•</span>
+                <span><strong>${jobs.length}</strong> batch${jobs.length === 1 ? '' : 'es'}</span>
+                <span style="color: #cbd5e1;">•</span>
+                <span><strong>${dateGroups.length}</strong> day${dateGroups.length === 1 ? '' : 's'}</span>
+                <span style="color: #94a3b8; font-size: 0.78rem; margin-left: auto;">Click a date to see its batches</span>
+            </div>
+        `;
+
+        dateGroups.forEach((group, idx) => {
+            // Newest date starts open, the rest start closed; the teacher's own choice wins after that
+            const isOpen = batchDateSectionState.has(group.key) ? batchDateSectionState.get(group.key) : idx === 0;
+            const dayLabel = group.key === todayKey ? `Today · ${group.label}` : group.label;
+            const subjectsText = Array.from(group.subjects).join(', ');
+            html += `
+            <details class="batch-date-section" data-day-key="${escapeHtml(group.key)}" ${isOpen ? 'open' : ''} style="border: 1.5px solid #e2e8f0; border-radius: 12px; background: #ffffff; overflow: hidden; font-family: 'Plus Jakarta Sans', sans-serif;">
+                <summary style="list-style: none; cursor: pointer; padding: 0.85rem 1.1rem; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; background: #f8fafc; user-select: none;">
+                    <span class="batch-date-chevron" style="display: inline-block; color: #64748b; font-size: 0.8rem; transition: transform 0.15s; transform: rotate(${isOpen ? '90deg' : '0deg'});">▶</span>
+                    <strong style="color: #0f172a; font-size: 0.98rem;">📅 ${escapeHtml(dayLabel)}</strong>
+                    <span style="background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; padding: 2px 9px; border-radius: 999px; font-size: 0.76rem; font-weight: 700;">✅ ${group.checked} paper${group.checked === 1 ? '' : 's'} checked</span>
+                    ${group.pending ? `<span style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; padding: 2px 9px; border-radius: 999px; font-size: 0.76rem; font-weight: 700;">⏳ ${group.pending} pending</span>` : ''}
+                    ${group.failed ? `<span style="background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; padding: 2px 9px; border-radius: 999px; font-size: 0.76rem; font-weight: 700;">❌ ${group.failed} failed</span>` : ''}
+                    <span style="color: #64748b; font-size: 0.8rem;">${group.batches} batch${group.batches === 1 ? '' : 'es'}${subjectsText ? ' · ' + escapeHtml(subjectsText) : ''}</span>
+                </summary>
+                <div style="display: flex; flex-direction: column; gap: 0.85rem; padding: 0.9rem; border-top: 1px solid #e2e8f0;">
+                    ${group.cards}
+                </div>
+            </details>
+            `;
         });
 
         container.innerHTML = html;
+
+        container.querySelectorAll('details.batch-date-section').forEach(section => {
+            section.addEventListener('toggle', () => {
+                batchDateSectionState.set(section.dataset.dayKey, section.open);
+                const chevron = section.querySelector('.batch-date-chevron');
+                if (chevron) chevron.style.transform = section.open ? 'rotate(90deg)' : 'rotate(0deg)';
+            });
+        });
 
         // Auto-detect if background poller should be active
         const hasPendingOrRunning = jobs && jobs.some(j => {
