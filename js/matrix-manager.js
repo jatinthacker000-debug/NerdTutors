@@ -23,7 +23,8 @@ let matrixState = {
     questionMap: new Map(), // qNum -> { maxMarks, text, responses: Map(studentKey -> response) }
     studentList: [], // [ { id, name, batch, totalScore, maxMarks, percentage } ]
     questionList: [], // [ qNum ] sorted naturally
-    activeDrawerData: null
+    activeDrawerData: null,
+    testPick: new Set() // session ids ticked in "📋 Choose tests" (empty = all tests)
 };
 
 /**
@@ -291,6 +292,33 @@ export function resolveResultClassSubject(r, sessions = matrixState.sessions) {
     };
 }
 
+/** Tests offered in "📋 Choose tests": the same list as the Test Session dropdown (Class/Subject aware). */
+function testPickCandidates() {
+    const classVal = document.getElementById('matrixClassFilter')?.value || 'all';
+    const subjectVal = document.getElementById('matrixSubjectFilter')?.value || 'all';
+    let list = matrixState.sessions || [];
+    if (classVal !== 'all') list = list.filter(s => s.class === classVal);
+    if (subjectVal !== 'all') list = list.filter(s => s.subject === subjectVal);
+    return list;
+}
+
+/** Chosen tests that are still offered under the current Class/Subject. */
+function effectiveTestPick() {
+    const ids = new Set(testPickCandidates().map(s => s.id));
+    return new Set([...matrixState.testPick].filter(id => ids.has(id)));
+}
+
+/**
+ * The one test the matrix is showing, or 'all'. A single ticked test in
+ * Combined View counts as that test (so topics and drill-downs use it).
+ */
+export function getEffectiveSessionId() {
+    const sessionVal = document.getElementById('matrixSessionFilter')?.value || 'all';
+    if (sessionVal !== 'all') return sessionVal;
+    const picked = effectiveTestPick();
+    return picked.size === 1 ? [...picked][0] : 'all';
+}
+
 export function getFilteredMatrixResults() {
     const classVal = document.getElementById('matrixClassFilter')?.value || 'all';
     const subjectVal = document.getElementById('matrixSubjectFilter')?.value || 'all';
@@ -308,6 +336,10 @@ export function getFilteredMatrixResults() {
     }
     if (sessionVal !== 'all') {
         filteredResults = filteredResults.filter(r => r.sessionId === sessionVal);
+    } else {
+        // Combined View narrowed with "📋 Choose tests" (none ticked = every test)
+        const pickedTests = effectiveTestPick();
+        if (pickedTests.size) filteredResults = filteredResults.filter(r => pickedTests.has(r.sessionId));
     }
     if (batchVal !== 'all') {
         filteredResults = filteredResults.filter(r => (r.batch || r.targetGroup) === batchVal);
@@ -501,6 +533,7 @@ export function applyQuestionTypeFilter(sortedQuestions, questionIndex, mode) {
  */
 export function renderQuestionMatrix(results) {
     if (results) matrixState.results = results;
+    try { updateTestPickUi(); } catch (_) {}
     try { updatePdfPickUi(); } catch (_) {}
 
     const tableHead = document.getElementById('matrixTableHead');
@@ -551,7 +584,7 @@ export function renderQuestionMatrix(results) {
     // Update KPI Cards
     updateMatrixKpis(activeStudents, sortedQuestions, questionIndex);
 
-    const activeSession = matrixState.sessions.find(s => s.id === sessionVal);
+    const activeSession = matrixState.sessions.find(s => s.id === getEffectiveSessionId());
     matrixState.lastQuestionIndex = questionIndex;
     matrixState.activeSession = activeSession;
     matrixState.activeStudents = activeStudents;
@@ -1274,7 +1307,7 @@ if (typeof window !== 'undefined') {
         if (!backdrop) return;
 
         const qRec = matrixState.lastQuestionIndex?.get(qNum);
-        const activeSession = matrixState.activeSession || matrixState.sessions?.find(s => s.id === document.getElementById('matrixSessionFilter')?.value) || matrixState.sessions?.[0];
+        const activeSession = matrixState.activeSession || matrixState.sessions?.find(s => s.id === getEffectiveSessionId()) || matrixState.sessions?.[0];
 
         const sessionLabel = document.getElementById('weakDrilldownSessionLabel');
         if (sessionLabel) sessionLabel.textContent = activeSession ? formatExamName(activeSession.name) : 'Exam Session';
@@ -1508,6 +1541,7 @@ function setupMatrixDomListeners(appState) {
     if (printBtn) {
         printBtn.addEventListener('click', () => printMatrixPdf());
         setupPdfStudentPicker(printBtn);
+        setupTestPicker();
     }
 
     // Export Matrix CSV
@@ -1567,8 +1601,7 @@ export function exportMatrixCsv() {
         return;
     }
 
-    const sessionVal = document.getElementById('matrixSessionFilter')?.value || 'all';
-    const activeSession = matrixState.sessions.find(s => s.id === sessionVal);
+    const activeSession = matrixState.sessions.find(s => s.id === getEffectiveSessionId());
 
     let csv = '';
 
@@ -2029,20 +2062,20 @@ function setupPdfStudentPicker(printBtn) {
         st.id = 'mpStyles';
         st.textContent = `
 .mp-wrap { position: relative; display: inline-block; }
-#matrixStudentPicker { position: absolute; right: 0; top: calc(100% + 6px); z-index: 2000; width: 290px; max-width: calc(100vw - 32px); background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; box-shadow: 0 14px 36px rgba(15,23,42,0.18); padding: 0.75rem; text-align: left; }
-#matrixStudentPicker .mp-head { display: flex; justify-content: space-between; align-items: center; font-weight: 800; color: #1e293b; font-size: 0.92rem; margin-bottom: 0.4rem; }
-#matrixStudentPicker .mp-info { font-size: 0.76rem; color: #64748b; margin-bottom: 0.45rem; }
-#matrixStudentPicker input[type="search"] { width: 100%; box-sizing: border-box; padding: 0.4rem 0.55rem; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.86rem; margin-bottom: 0.4rem; }
-#matrixStudentPicker .mp-links { display: flex; gap: 0.75rem; margin-bottom: 0.35rem; }
-#matrixStudentPicker .mp-links button { background: none; border: none; padding: 0; color: #4338ca; font-weight: 700; font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
-#matrixStudentPicker .mp-list { max-height: 260px; overflow-y: auto; border-top: 1px solid #f1f5f9; padding-top: 0.3rem; }
-#matrixStudentPicker .mp-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.2rem; font-size: 0.88rem; color: #1e293b; cursor: pointer; border-radius: 6px; }
-#matrixStudentPicker .mp-item:hover { background: #f8fafc; }
-#matrixStudentPicker .mp-item input { width: 16px; height: 16px; cursor: pointer; }
-#matrixStudentPicker .mp-batch { margin-left: auto; font-size: 0.7rem; color: #0369a1; background: #e0f2fe; border-radius: 999px; padding: 0 0.45rem; }
-#matrixStudentPicker .mp-empty { color: #94a3b8; font-size: 0.84rem; padding: 0.5rem 0.2rem; }
-#matrixStudentPicker .mp-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.55rem; border-top: 1px solid #f1f5f9; padding-top: 0.55rem; }
-#matrixStudentPicker .mp-foot button { border-radius: 7px; padding: 0.4rem 0.8rem; font-weight: 700; font-size: 0.84rem; cursor: pointer; }
+.mp-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 2000; width: 290px; max-width: calc(100vw - 32px); background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; box-shadow: 0 14px 36px rgba(15,23,42,0.18); padding: 0.75rem; text-align: left; }
+.mp-panel .mp-head { display: flex; justify-content: space-between; align-items: center; font-weight: 800; color: #1e293b; font-size: 0.92rem; margin-bottom: 0.4rem; }
+.mp-panel .mp-info { font-size: 0.76rem; color: #64748b; margin-bottom: 0.45rem; }
+.mp-panel input[type="search"] { width: 100%; box-sizing: border-box; padding: 0.4rem 0.55rem; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.86rem; margin-bottom: 0.4rem; }
+.mp-panel .mp-links { display: flex; gap: 0.75rem; margin-bottom: 0.35rem; }
+.mp-panel .mp-links button { background: none; border: none; padding: 0; color: #4338ca; font-weight: 700; font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
+.mp-panel .mp-list { max-height: 260px; overflow-y: auto; border-top: 1px solid #f1f5f9; padding-top: 0.3rem; }
+.mp-panel .mp-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.2rem; font-size: 0.88rem; color: #1e293b; cursor: pointer; border-radius: 6px; }
+.mp-panel .mp-item:hover { background: #f8fafc; }
+.mp-panel .mp-item input { width: 16px; height: 16px; cursor: pointer; }
+.mp-panel .mp-batch { margin-left: auto; font-size: 0.7rem; color: #0369a1; background: #e0f2fe; border-radius: 999px; padding: 0 0.45rem; }
+.mp-panel .mp-empty { color: #94a3b8; font-size: 0.84rem; padding: 0.5rem 0.2rem; }
+.mp-panel .mp-foot { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.55rem; border-top: 1px solid #f1f5f9; padding-top: 0.55rem; }
+.mp-panel .mp-foot button { border-radius: 7px; padding: 0.4rem 0.8rem; font-weight: 700; font-size: 0.84rem; cursor: pointer; }
 `;
         document.head.appendChild(st);
     }
@@ -2057,6 +2090,7 @@ function setupPdfStudentPicker(printBtn) {
     btn.innerHTML = '👥 Choose students';
     const panel = document.createElement('div');
     panel.id = 'matrixStudentPicker';
+    panel.className = 'mp-panel';
     panel.style.display = 'none';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', 'Choose students for the PDF');
@@ -2102,6 +2136,145 @@ function setupPdfStudentPicker(printBtn) {
     updatePdfPickUi();
 }
 
+// ============================================
+// "📋 Choose tests" picker: narrows the Combined View to the ticked tests.
+// None ticked = every test. Only applies while Test Session is
+// "All Test Sessions (Combined View)"; ticking a test switches to it.
+// ============================================
+
+function testPickLabel(s) {
+    const setTag = s.examSet && s.examSet !== 'Standard / All' ? ` - ${s.examSet}` : '';
+    return `${formatExamName(s.name)}${setTag}`;
+}
+
+function updateTestPickUi() {
+    const btn = document.getElementById('matrixPickTestsBtn');
+    const combined = (document.getElementById('matrixSessionFilter')?.value || 'all') === 'all';
+    const n = combined ? effectiveTestPick().size : 0;
+    if (btn) {
+        btn.innerHTML = n ? `📋 ${n} test${n === 1 ? '' : 's'} chosen` : '📋 Choose tests';
+        btn.style.background = n ? '#ecfdf5' : '';
+        btn.style.borderColor = n ? '#10b981' : '';
+        btn.style.color = n ? '#065f46' : '';
+    }
+    const panel = document.getElementById('matrixTestPicker');
+    if (panel && panel.style.display !== 'none') renderTestPickPanel();
+}
+
+function renderTestPickPanel() {
+    const panel = document.getElementById('matrixTestPicker');
+    if (!panel) return;
+    const q = (panel.querySelector('#matrixTestPickSearch')?.value || '').toLowerCase().trim();
+    const combined = (document.getElementById('matrixSessionFilter')?.value || 'all') === 'all';
+    const cands = testPickCandidates();
+    const picked = combined ? effectiveTestPick() : new Set();
+
+    // Students evaluated per test, so empty tests are easy to spot
+    const counts = new Map();
+    dedupeLatestAttempts(matrixState.results || []).forEach(r => {
+        if (r.sessionId) counts.set(r.sessionId, (counts.get(r.sessionId) || 0) + 1);
+    });
+
+    const shown = cands.filter(s => !q || testPickLabel(s).toLowerCase().includes(q));
+    const info = panel.querySelector('.mp-info');
+    if (info) {
+        info.textContent = !combined
+            ? 'A single test is selected above. Ticking tests here switches to Combined View.'
+            : picked.size ? `${picked.size} of ${cands.length} tests chosen` : `None chosen = all ${cands.length} tests`;
+    }
+    const list = panel.querySelector('.mp-list');
+    if (!list) return;
+    list.innerHTML = shown.length ? shown.map(s => {
+        const c = counts.get(s.id) || 0;
+        return `
+        <label class="mp-item${c ? '' : ' mp-none'}"><input type="checkbox" data-sid="${escapeHtml(s.id)}" ${picked.has(s.id) ? 'checked' : ''}>
+            <span class="mp-name">${escapeHtml(testPickLabel(s))}</span><span class="mp-count" title="Students evaluated">${c}</span></label>`;
+    }).join('') : '<div class="mp-empty">No tests match.</div>';
+}
+
+function setupTestPicker() {
+    if (document.getElementById('matrixPickTestsBtn')) return;
+    const studentWrap = document.getElementById('matrixPickStudentsBtn')?.closest('.mp-wrap');
+    if (!studentWrap) return;
+
+    if (!document.getElementById('mpTestStyles')) {
+        const st = document.createElement('style');
+        st.id = 'mpTestStyles';
+        st.textContent = `
+#matrixTestPicker { left: 0; right: auto; width: 380px; }
+#matrixTestPicker .mp-item { align-items: flex-start; }
+#matrixTestPicker .mp-item input { flex-shrink: 0; margin-top: 2px; }
+#matrixTestPicker .mp-name { line-height: 1.3; }
+#matrixTestPicker .mp-count { margin-left: auto; flex-shrink: 0; font-size: 0.7rem; font-weight: 700; color: #065f46; background: #d1fae5; border-radius: 999px; padding: 0 0.45rem; }
+#matrixTestPicker .mp-none { color: #94a3b8; }
+#matrixTestPicker .mp-none .mp-count { color: #64748b; background: #f1f5f9; }
+`;
+        document.head.appendChild(st);
+    }
+
+    const wrap = document.createElement('span');
+    wrap.className = 'mp-wrap';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'matrixPickTestsBtn';
+    btn.className = 'btn btn-secondary';
+    btn.title = 'Choose which tests appear in the Combined View';
+    btn.innerHTML = '📋 Choose tests';
+    const panel = document.createElement('div');
+    panel.id = 'matrixTestPicker';
+    panel.className = 'mp-panel';
+    panel.style.display = 'none';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Choose tests for the matrix');
+    panel.innerHTML = `
+        <div class="mp-head"><span>Tests in the matrix</span></div>
+        <div class="mp-info"></div>
+        <input type="search" id="matrixTestPickSearch" placeholder="Search test…" autocomplete="off">
+        <div class="mp-links"><button type="button" data-mt="all">Select all</button><button type="button" data-mt="none">Clear</button></div>
+        <div class="mp-list"></div>
+        <div class="mp-foot">
+            <button type="button" data-mt="close" style="background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;">Done</button>
+        </div>`;
+    studentWrap.parentNode.insertBefore(wrap, studentWrap);
+    wrap.appendChild(btn);
+    wrap.appendChild(panel);
+
+    // Ticking tests only makes sense in Combined View
+    const toCombinedView = () => {
+        const sel = document.getElementById('matrixSessionFilter');
+        if (sel && sel.value !== 'all') sel.value = 'all';
+    };
+    const apply = () => { renderQuestionMatrix(); };
+
+    const close = () => { panel.style.display = 'none'; };
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (panel.style.display === 'none') { panel.style.display = 'block'; renderTestPickPanel(); panel.querySelector('#matrixTestPickSearch')?.focus(); }
+        else close();
+    });
+    panel.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = e.target.closest('[data-mt]')?.dataset.mt;
+        if (act === 'all') { toCombinedView(); matrixState.testPick = new Set(testPickCandidates().map(s => s.id)); apply(); }
+        else if (act === 'none') { matrixState.testPick = new Set(); apply(); }
+        else if (act === 'close') close();
+    });
+    panel.addEventListener('change', (e) => {
+        const cb = e.target.closest('input[type="checkbox"][data-sid]');
+        if (!cb) return;
+        const wasCombined = (document.getElementById('matrixSessionFilter')?.value || 'all') === 'all';
+        toCombinedView();
+        // keep only tests still offered (and drop stale ticks if we just left a single-test view)
+        matrixState.testPick = wasCombined ? effectiveTestPick() : new Set();
+        if (cb.checked) matrixState.testPick.add(cb.dataset.sid); else matrixState.testPick.delete(cb.dataset.sid);
+        apply();
+    });
+    panel.addEventListener('input', (e) => { if (e.target.id === 'matrixTestPickSearch') renderTestPickPanel(); });
+    document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    updateTestPickUi();
+}
+
 export function printMatrixPdf() {
     let results = dedupeLatestAttempts(getFilteredMatrixResults());
     if (!results.length) {
@@ -2124,6 +2297,8 @@ export function printMatrixPdf() {
         filterLabel('matrixBatchFilter'),
         filterLabel('matrixQuestionTypeFilter'),
         searchVal ? `Search: "${searchVal}"` : '',
+        (document.getElementById('matrixSessionFilter')?.value || 'all') === 'all' && effectiveTestPick().size
+            ? `Tests: ${effectiveTestPick().size} chosen` : '',
         picked.size ? `Chosen: ${picked.size} student${picked.size === 1 ? '' : 's'}` : ''
     ].filter(Boolean);
 

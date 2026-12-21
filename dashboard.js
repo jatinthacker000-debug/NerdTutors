@@ -15,10 +15,10 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=278';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=279';
 import { parseR14 } from './js/report-card/report-builder.js?v=11';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=11';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=22';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=12';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=23';
 import { renderWeaknessReport } from './js/weakness-report.js?v=10';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';
