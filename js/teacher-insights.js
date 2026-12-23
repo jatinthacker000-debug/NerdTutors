@@ -1009,79 +1009,131 @@ function closeStudentCard() {
 // (from the test's question paper — never the answer or marking scheme) and the
 // names of those students. Grouped by test; in each test the question most students
 // got wrong comes first (ties in question-paper order).
+// Filtered to one student: only that student's wrong questions, in question-paper order.
 
-/** Data for the "Questions students got wrong" list (exported for tests). */
-export function buildWrongQuestionsData(m, sessions = []) {
+/** Students with at least one wrong question, A–Z, with how many (exported for tests). */
+export function wrongQuestionStudents(m) {
+    const by = new Map();
+    (m.wrongQuestions || []).forEach(q => q.wrong.forEach(s => {
+        const e = by.get(s.key) || { key: s.key, name: s.name, count: 0 };
+        e.count += 1;
+        by.set(s.key, e);
+    }));
+    return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Data for the "Questions students got wrong" list (exported for tests).
+ * student: a student key to show only that student's wrong questions.
+ */
+export function buildWrongQuestionsData(m, sessions = [], { student = '' } = {}) {
     const sessById = new Map((sessions || []).map(s => [s.id, s]));
     const tests = new Map();
     (m.wrongQuestions || []).forEach(q => {
+        const wrong = student ? q.wrong.filter(s => s.key === student) : q.wrong;
+        if (!wrong.length) return;
         const session = sessById.get(q.sessionId) || null;
         const text = questionTextFor(session, q.qNum) || String(q.questionText || '').replace(/\s+/g, ' ').trim();
         const t = tests.get(q.testId) || { testId: q.testId, testName: q.testName, questions: [] };
-        t.questions.push({ qNum: q.qNum, text, max: q.max, topic: q.topic, n: q.n, wrong: q.wrong });
+        t.questions.push({ qNum: q.qNum, text, max: q.max, topic: q.topic, n: q.n, wrong });
         tests.set(q.testId, t);
     });
-    return [...tests.values()];
+    const list = [...tests.values()];
+    if (student) list.forEach(t => t.questions.sort((a, b) => naturalQSort(a.qNum, b.qNum)));
+    return list;
 }
 
 const qLabel = (qNum) => (/^q/i.test(String(qNum)) ? String(qNum) : `Q${qNum}`);
+const nQuestions = (data) => data.reduce((a, t) => a + t.questions.length, 0);
 
-export function renderWrongQuestions(data, { print = false } = {}) {
-    if (!data.length) return '<div class="ti-empty ti-ok">Every student got full marks on every question.</div>';
+/** studentName: set when the list is filtered to one student (no names or counts per question). */
+export function renderWrongQuestions(data, { print = false, studentName = '' } = {}) {
+    if (!data.length) return `<div class="ti-empty ti-ok">${studentName ? `${esc(studentName)} got` : 'Every student got'} full marks on every question.</div>`;
     const many = data.length > 1;
-    return data.map(t => `
+    const nQ = nQuestions(data);
+    return `${studentName ? `<h4 class="wq-student-h">${esc(studentName)} <span class="ti-sub">${nQ} question${nQ === 1 ? '' : 's'} to revise</span></h4>` : ''}`
+        + data.map(t => `
         <div class="wq-test">
             ${many ? `<h4 class="wq-test-h">${esc(t.testName || 'Test')} <span class="ti-sub">${t.questions.length} question${t.questions.length === 1 ? '' : 's'}</span></h4>` : ''}
             ${t.questions.map(q => `
             <div class="wq-item">
-                <div class="wq-q"><span class="wq-num">${esc(qLabel(q.qNum))}</span><span class="wq-text">${q.text ? esc(q.text) : '<span class="ti-sub">(question text not saved for this test)</span>'}</span><span class="wq-count" title="${q.wrong.length} of ${q.n} students lost marks">${q.wrong.length} wrong</span></div>
-                <div class="wq-meta ti-sub">${fmtMarks(q.max)} mark${q.max === 1 ? '' : 's'}${q.topic ? ' · ' + esc(q.topic) : ''} · ${q.wrong.length} of ${q.n} student${q.n === 1 ? '' : 's'} lost marks</div>
-                <div class="wq-names">${q.wrong.map(s => `<span class="wq-name">${esc(s.name)}</span>`).join(print ? ', ' : '')}</div>
+                <div class="wq-q"><span class="wq-num">${esc(qLabel(q.qNum))}</span><span class="wq-text">${q.text ? esc(q.text) : '<span class="ti-sub">(question text not saved for this test)</span>'}</span>${studentName ? '' : `<span class="wq-count" title="${q.wrong.length} of ${q.n} students lost marks">${q.wrong.length} wrong</span>`}</div>
+                <div class="wq-meta ti-sub">${fmtMarks(q.max)} mark${q.max === 1 ? '' : 's'}${q.topic ? ' · ' + esc(q.topic) : ''}${studentName ? '' : ` · ${q.wrong.length} of ${q.n} student${q.n === 1 ? '' : 's'} lost marks`}</div>
+                ${studentName ? '' : `<div class="wq-names">${q.wrong.map(s => `<span class="wq-name">${esc(s.name)}</span>`).join(print ? ', ' : '')}</div>`}
             </div>`).join('')}
         </div>`).join('');
 }
 
 /** Plain-text version for copying into WhatsApp etc. (exported for tests) */
-export function wrongQuestionsText(data) {
-    return data.map(t => [
+export function wrongQuestionsText(data, { studentName = '' } = {}) {
+    const body = data.map(t => [
         data.length > 1 ? `*${t.testName || 'Test'}*` : '',
-        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}\n${q.wrong.length} wrong: ${q.wrong.map(s => s.name).join(', ')}`)
-    ].filter(Boolean).join('\n\n')).join('\n\n');
+        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}${studentName ? '' : `\n${q.wrong.length} wrong: ${q.wrong.map(s => s.name).join(', ')}`}`)
+    ].filter(Boolean).join(studentName ? '\n' : '\n\n')).join('\n\n');
+    return studentName ? `*${studentName}* – questions to revise\n\n${body}` : body;
+}
+
+const wq = { student: '' }; // student key picked in the panel ('' = all students)
+
+function wrongQuestionsView() {
+    const m = state.model;
+    const students = wrongQuestionStudents(m);
+    if (wq.student && !students.some(s => s.key === wq.student)) wq.student = '';
+    const studentName = wq.student ? (students.find(s => s.key === wq.student)?.name || '') : '';
+    const data = buildWrongQuestionsData(m, state.sessions, { student: wq.student });
+    return { students, studentName, data };
+}
+
+function renderWrongPanel() {
+    const overlay = document.getElementById('tiWrongOverlay');
+    if (!overlay || !state.model) return;
+    const { students, studentName, data } = wrongQuestionsView();
+    const nQ = nQuestions(data);
+    overlay.querySelector('#tiWrongSub').textContent = studentName
+        ? `${nQ} question${nQ === 1 ? '' : 's'} · ${studentName} · question-paper order`
+        : `${nQ} question${nQ === 1 ? '' : 's'} · most wrong first · students who lost any marks`;
+    overlay.querySelector('#tiWrongStudent').innerHTML = `<option value="">All students (${students.length})</option>`
+        + students.map(s => `<option value="${esc(s.key)}" ${s.key === wq.student ? 'selected' : ''}>${esc(s.name)} (${s.count})</option>`).join('');
+    overlay.querySelector('#tiWrongBody').innerHTML = renderWrongQuestions(data, { studentName });
 }
 
 function openWrongQuestions() {
-    const m = state.model;
-    if (!m) return;
+    if (!state.model) return;
     closeWrongQuestions();
-    const data = buildWrongQuestionsData(m, state.sessions);
-    const nQ = data.reduce((a, t) => a + t.questions.length, 0);
+    wq.student = '';
     const overlay = document.createElement('div');
     overlay.id = 'tiWrongOverlay';
     overlay.className = 'ti-overlay';
     overlay.innerHTML = `
         <div class="ti-card tn-panel" role="dialog" aria-label="Questions students got wrong">
             <div class="tn-panel-head">
-                <div><b>❌ Questions students got wrong</b> <span class="ti-sub">${nQ} question${nQ === 1 ? '' : 's'} · most wrong first · students who lost any marks</span></div>
+                <div><b>❌ Questions students got wrong</b> <span class="ti-sub" id="tiWrongSub"></span></div>
                 <div class="tn-panel-actions">
                     <button type="button" class="ti-btn" data-wq-print="1">🖨️ Print / Save PDF</button>
                     <button type="button" class="ti-btn ti-btn-light" data-wq-copy="1">📋 Copy</button>
                     <button type="button" class="ti-btn ti-btn-light" data-wq-close="1">Close</button>
                 </div>
             </div>
-            ${renderWrongQuestions(data)}
+            <label class="wq-filter">Student <select id="tiWrongStudent"></select></label>
+            <div id="tiWrongBody"></div>
         </div>`;
+    overlay.addEventListener('change', (e) => {
+        if (e.target.id === 'tiWrongStudent') { wq.student = e.target.value; renderWrongPanel(); }
+    });
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay || e.target.closest('[data-wq-close]')) { closeWrongQuestions(); return; }
-        if (e.target.closest('[data-wq-print]')) { printWrongQuestions(data); return; }
+        if (e.target.closest('[data-wq-print]')) { printWrongQuestions(); return; }
         const cp = e.target.closest('[data-wq-copy]');
         if (cp) {
-            const text = wrongQuestionsText(data);
+            const { studentName, data } = wrongQuestionsView();
+            const text = wrongQuestionsText(data, { studentName });
             const done = () => { cp.textContent = '✅ Copied'; setTimeout(() => { cp.textContent = '📋 Copy'; }, 1500); };
             if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(() => window.prompt('Copy this list:', text));
             else window.prompt('Copy this list:', text);
         }
     });
     document.body.appendChild(overlay);
+    renderWrongPanel();
 }
 
 function closeWrongQuestions() {
@@ -1089,14 +1141,17 @@ function closeWrongQuestions() {
 }
 
 /** Printable document for the wrong-questions list. Exported for tests. */
-export function buildWrongQuestionsPrintHtml(data, info) {
-    return printDocShell('Questions Students Got Wrong',
-        `<div class="tip-wq">${brandHtml('Questions Students Got Wrong', info)}${renderWrongQuestions(data, { print: true })}</div>`);
+export function buildWrongQuestionsPrintHtml(data, info, { studentName = '' } = {}) {
+    const title = studentName ? `Questions to Revise - ${studentName}` : 'Questions Students Got Wrong';
+    return printDocShell(title,
+        `<div class="tip-wq">${brandHtml(studentName ? 'Questions to Revise' : 'Questions Students Got Wrong', info)}${renderWrongQuestions(data, { print: true, studentName })}</div>`);
 }
 
-function printWrongQuestions(data) {
+function printWrongQuestions() {
+    const { studentName, data } = wrongQuestionsView();
     const info = printScopeInfo(state.model);
-    printDocument(buildWrongQuestionsPrintHtml(data, info), `Questions Students Got Wrong - ${info.grade}${state.subject !== 'all' ? ' ' + state.subject : ''}`);
+    const what = studentName ? `Questions to Revise - ${studentName}` : 'Questions Students Got Wrong';
+    printDocument(buildWrongQuestionsPrintHtml(data, info, { studentName }), `${what} - ${info.grade}${state.subject !== 'all' ? ' ' + state.subject : ''}`);
 }
 
 // ---------- teaching notes for remedial groups ----------
@@ -1634,6 +1689,7 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 .tip-wq .wq-item { break-inside: avoid; padding: 8px 0; }
 .tip-wq .wq-test + .wq-test { break-before: page; }
 .tip-wq .wq-test-h { font-size: 19px; }
+.tip-wq .wq-student-h { font-size: 22px; margin: 0 0 6px; }
 .tip-wq .wq-q { font-size: 16px; }
 .tip-wq .wq-count { font-size: 14px; background: #fff; color: #991b1b; border: 2px solid #991b1b; } /* readable even with "Background graphics" off */
 .tip-wq .wq-names { font-size: 15px; display: block; }
@@ -1911,6 +1967,9 @@ const STYLES = `
 .tn-panel-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .ti-btn.ti-btn-wq { background: linear-gradient(135deg, #b91c1c, #dc2626); }
 .ti-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.wq-filter { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #334155; margin-bottom: 0.4rem; }
+.wq-filter select { padding: 0.35rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; min-width: 14rem; }
+.wq-student-h { margin: 0.4rem 0 0.2rem; color: #991b1b; font-size: 1.05rem; }
 .wq-test-h { margin: 0.9rem 0 0.3rem; color: #1e3c72; font-size: 1rem; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.25rem; }
 .wq-item { padding: 0.65rem 0; border-bottom: 1px solid #e2e8f0; }
 .wq-item:last-child { border-bottom: 0; }
