@@ -6,6 +6,7 @@
 //   C. Most-missed points & types   — knowledge gap vs answer-writing gap
 //   D. Per-student action card      — weak topics, missed points, trend, next steps
 //   E. Test-by-test comparison      — when 2+ tests are ticked: each student and topic per test
+//   F. Questions students got wrong — each question (text only, no answers) + who lost marks on it
 //
 // Everything is computed in the browser from results already loaded on the
 // dashboard. No AI calls, no extra cost.
@@ -95,6 +96,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
     const types = new Map();
     const points = new Map();
     const tests = new Map();
+    const qWrong = new Map(); // `${testId}|${qNum}` -> who lost marks on that question
     let hasPoints = false;
     let shortPapers = 0; // checked with "Short report": they have marks but no point list
     // Full-mark answers carry no point list (the grader writes points only where marks were lost).
@@ -186,6 +188,13 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
                 QR.mistakes.set(k2, e);
             });
             T.qRefs.set(qk, QR);
+
+            // per-question list of students who lost marks (for "Questions students got wrong")
+            const QW = qWrong.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, topic: q.topic, questionText: '', n: 0, wrong: new Map() };
+            QW.n += 1; QW.max = Math.max(QW.max, q.max);
+            if (!QW.questionText && q.questionText) QW.questionText = q.questionText;
+            if (q.max > 0 && q.score < q.max - 1e-9) QW.wrong.set(key, { key, name: st.name, score: q.score, max: q.max });
+            qWrong.set(qk, QW);
 
             // types (student + class)
             const sTy = st.types.get(type) || { got: 0, max: 0 };
@@ -281,6 +290,10 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         types: typeList,
         points: pointList,
         tests: [...tests.values()].map(t => ({ ...t, pct: overallPct(t.results) })).sort((a, b) => a.time - b.time),
+        wrongQuestions: [...qWrong.values()]
+            .filter(q => q.wrong.size)
+            .map(q => ({ ...q, wrong: [...q.wrong.values()].sort((a, b) => a.name.localeCompare(b.name)) }))
+            .sort((a, b) => (a.testTime - b.testTime) || String(a.testName).localeCompare(String(b.testName)) || naturalQSort(a.qNum, b.qNum)),
         hasPoints,
         shortPapers,
         classPct: overallPct(rows),
@@ -937,6 +950,7 @@ function render() {
         <div class="ti-printbar">
             <button type="button" class="ti-btn" data-ti-printpage="class">🖨️ Print class page</button>
             <button type="button" class="ti-btn ti-btn-light" data-ti-printpage="cards">🖨️ Print class page + student cards (${m.students.length})</button>
+            <button type="button" class="ti-btn ti-btn-wq" data-ti-wrongq="1" ${m.wrongQuestions.length ? '' : 'disabled'}>❌ Questions students got wrong (${m.wrongQuestions.length})</button>
             <span class="ti-sub">In the print window choose "Save as PDF" to get a file.</span>
         </div>
         ${renderKpis(m)}
@@ -986,6 +1000,100 @@ function openStudentCard(key) {
 
 function closeStudentCard() {
     document.getElementById('tiCardOverlay')?.remove();
+}
+
+// ---------- questions students got wrong ----------
+// One entry per question where at least one student lost marks: the question text
+// (from the test's question paper — never the answer or marking scheme) and the
+// names of those students. Grouped by test, in question-paper order.
+
+/** Data for the "Questions students got wrong" list (exported for tests). */
+export function buildWrongQuestionsData(m, sessions = []) {
+    const sessById = new Map((sessions || []).map(s => [s.id, s]));
+    const tests = new Map();
+    (m.wrongQuestions || []).forEach(q => {
+        const session = sessById.get(q.sessionId) || null;
+        const text = questionTextFor(session, q.qNum) || String(q.questionText || '').replace(/\s+/g, ' ').trim();
+        const t = tests.get(q.testId) || { testId: q.testId, testName: q.testName, questions: [] };
+        t.questions.push({ qNum: q.qNum, text, max: q.max, topic: q.topic, n: q.n, wrong: q.wrong });
+        tests.set(q.testId, t);
+    });
+    return [...tests.values()];
+}
+
+const qLabel = (qNum) => (/^q/i.test(String(qNum)) ? String(qNum) : `Q${qNum}`);
+
+export function renderWrongQuestions(data, { print = false } = {}) {
+    if (!data.length) return '<div class="ti-empty ti-ok">Every student got full marks on every question.</div>';
+    const many = data.length > 1;
+    return data.map(t => `
+        <div class="wq-test">
+            ${many ? `<h4 class="wq-test-h">${esc(t.testName || 'Test')} <span class="ti-sub">${t.questions.length} question${t.questions.length === 1 ? '' : 's'}</span></h4>` : ''}
+            ${t.questions.map(q => `
+            <div class="wq-item">
+                <div class="wq-q"><span class="wq-num">${esc(qLabel(q.qNum))}</span><span class="wq-text">${q.text ? esc(q.text) : '<span class="ti-sub">(question text not saved for this test)</span>'}</span></div>
+                <div class="wq-meta ti-sub">${fmtMarks(q.max)} mark${q.max === 1 ? '' : 's'}${q.topic ? ' · ' + esc(q.topic) : ''} · <b>${q.wrong.length} of ${q.n}</b> student${q.n === 1 ? '' : 's'} lost marks</div>
+                <div class="wq-names">${q.wrong.map(s => `<span class="wq-name">${esc(s.name)}</span>`).join(print ? ', ' : '')}</div>
+            </div>`).join('')}
+        </div>`).join('');
+}
+
+/** Plain-text version for copying into WhatsApp etc. (exported for tests) */
+export function wrongQuestionsText(data) {
+    return data.map(t => [
+        data.length > 1 ? `*${t.testName || 'Test'}*` : '',
+        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}\nStudents: ${q.wrong.map(s => s.name).join(', ')}`)
+    ].filter(Boolean).join('\n\n')).join('\n\n');
+}
+
+function openWrongQuestions() {
+    const m = state.model;
+    if (!m) return;
+    closeWrongQuestions();
+    const data = buildWrongQuestionsData(m, state.sessions);
+    const nQ = data.reduce((a, t) => a + t.questions.length, 0);
+    const overlay = document.createElement('div');
+    overlay.id = 'tiWrongOverlay';
+    overlay.className = 'ti-overlay';
+    overlay.innerHTML = `
+        <div class="ti-card tn-panel" role="dialog" aria-label="Questions students got wrong">
+            <div class="tn-panel-head">
+                <div><b>❌ Questions students got wrong</b> <span class="ti-sub">${nQ} question${nQ === 1 ? '' : 's'} · students who lost any marks</span></div>
+                <div class="tn-panel-actions">
+                    <button type="button" class="ti-btn" data-wq-print="1">🖨️ Print / Save PDF</button>
+                    <button type="button" class="ti-btn ti-btn-light" data-wq-copy="1">📋 Copy</button>
+                    <button type="button" class="ti-btn ti-btn-light" data-wq-close="1">Close</button>
+                </div>
+            </div>
+            ${renderWrongQuestions(data)}
+        </div>`;
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay || e.target.closest('[data-wq-close]')) { closeWrongQuestions(); return; }
+        if (e.target.closest('[data-wq-print]')) { printWrongQuestions(data); return; }
+        const cp = e.target.closest('[data-wq-copy]');
+        if (cp) {
+            const text = wrongQuestionsText(data);
+            const done = () => { cp.textContent = '✅ Copied'; setTimeout(() => { cp.textContent = '📋 Copy'; }, 1500); };
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(() => window.prompt('Copy this list:', text));
+            else window.prompt('Copy this list:', text);
+        }
+    });
+    document.body.appendChild(overlay);
+}
+
+function closeWrongQuestions() {
+    document.getElementById('tiWrongOverlay')?.remove();
+}
+
+/** Printable document for the wrong-questions list. Exported for tests. */
+export function buildWrongQuestionsPrintHtml(data, info) {
+    return printDocShell('Questions Students Got Wrong',
+        `<div class="tip-wq">${brandHtml('Questions Students Got Wrong', info)}${renderWrongQuestions(data, { print: true })}</div>`);
+}
+
+function printWrongQuestions(data) {
+    const info = printScopeInfo(state.model);
+    printDocument(buildWrongQuestionsPrintHtml(data, info), `Questions Students Got Wrong - ${info.grade}${state.subject !== 'all' ? ' ' + state.subject : ''}`);
 }
 
 // ---------- teaching notes for remedial groups ----------
@@ -1517,6 +1625,16 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 .tip-notes .tn-points li, .tip-notes .tn-ai li { break-inside: avoid; }
 .tip-notes .tn-sub-h, .tip-notes .tn-qh { break-after: avoid; }
 .ti-spark { break-before: avoid; page-break-before: avoid; }
+
+/* questions students got wrong: portrait A4 */
+.tip-wq { page: card; }
+.tip-wq .wq-item { break-inside: avoid; padding: 8px 0; }
+.tip-wq .wq-test + .wq-test { break-before: page; }
+.tip-wq .wq-test-h { font-size: 19px; }
+.tip-wq .wq-q { font-size: 16px; }
+.tip-wq .wq-names { font-size: 15px; display: block; }
+.tip-wq .wq-name { background: none; border: 0; padding: 0; color: #0f172a; font-size: 15px; font-weight: 700; }
+.tip-wq .wq-meta, .tip-wq .wq-names { margin-left: 0; }
 `;
 
 function printScopeInfo(m) {
@@ -1666,6 +1784,7 @@ function bindListeners() {
             return;
         }
         if (e.target.closest('[data-ti-test-clear]')) { state.sessionIds = []; state.testsOpen = true; render(); return; }
+        if (e.target.closest('[data-ti-wrongq]')) { openWrongQuestions(); return; }
         const pp = e.target.closest('[data-ti-printpage]');
         if (pp) { printInsights(pp.dataset.tiPrintpage === 'cards'); return; }
         const s = e.target.closest('[data-ti-sort]');
@@ -1710,7 +1829,7 @@ function bindListeners() {
         if (e.key === 'Escape') {
             const dd = document.getElementById('tiTests');
             if (dd && dd.open) { dd.open = false; state.testsOpen = false; }
-            closeStudentCard(); closeNotes();
+            closeStudentCard(); closeNotes(); closeWrongQuestions();
         }
     });
 }
@@ -1785,7 +1904,18 @@ const STYLES = `
 .tn-all { margin-bottom: 0.75rem; }
 .tn-overview { border-width: 2px; }
 .tn-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.6rem; margin-bottom: 0.8rem; font-size: 1.05rem; }
-.tn-panel-actions { display: flex; gap: 0.5rem; }
+.tn-panel-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.ti-btn.ti-btn-wq { background: linear-gradient(135deg, #b91c1c, #dc2626); }
+.ti-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.wq-test-h { margin: 0.9rem 0 0.3rem; color: #1e3c72; font-size: 1rem; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.25rem; }
+.wq-item { padding: 0.65rem 0; border-bottom: 1px solid #e2e8f0; }
+.wq-item:last-child { border-bottom: 0; }
+.wq-q { display: flex; gap: 0.55rem; align-items: baseline; font-size: 0.95rem; color: #0f172a; line-height: 1.45; }
+.wq-num { flex: 0 0 auto; font-weight: 800; color: #1e3c72; min-width: 2.6rem; }
+.wq-text { white-space: pre-line; }
+.wq-meta { margin: 0.2rem 0 0.35rem 3.15rem; }
+.wq-names { margin-left: 3.15rem; display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.wq-name { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.82rem; font-weight: 700; }
 .tn-topic { border: 1px solid #e2e8f0; border-left: 5px solid #4f46e5; border-radius: 10px; padding: 0.85rem 1rem; margin-bottom: 1rem; }
 .tn-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .tn-title { font-size: 1.15rem; font-weight: 800; color: #1e293b; }
