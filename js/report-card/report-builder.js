@@ -324,9 +324,20 @@ const stripInlineVi = (l) => VI_INLINE_RES.reduce((t, re) => t.replace(re, ''), 
  * to the end of the block.
  */
 export function getSchemeBlock(schemeText, qNum) {
-    if (!schemeText || typeof schemeText !== 'string') return '';
+    return findSchemeBlock(schemeText, qNum).text;
+}
+
+/**
+ * getSchemeBlock plus what it could not settle:
+ *   text:  the question's (or sub-part's) block
+ *   lines: the lines to search for alternatives
+ *   alt:   for "Q25(b)" when no "(b)" marker was found in the scheme: 1 (0 = first alternative), otherwise -1
+ */
+function findSchemeBlock(schemeText, qNum) {
+    const none = { text: '', lines: [], alt: -1 };
+    if (!schemeText || typeof schemeText !== 'string') return none;
     const digits = String(qNum || '').match(/\d+/);
-    if (!digits) return '';
+    if (!digits) return none;
     const target = parseInt(digits[0], 10);
     const lines = schemeText.split(/\r?\n/);
     const qHead = /^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*(\d+)(?!\d)/i;
@@ -350,7 +361,29 @@ export function getSchemeBlock(schemeText, qNum) {
         }
         return narrowToSubPart(block, qNum);
     }
-    return '';
+    return none;
+}
+
+const ROMANS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'];
+const partIndex = (part) => (/^[ivx]+$/.test(part) ? ROMANS.indexOf(part) : part.charCodeAt(0) - 97);
+
+/**
+ * Reads the sub-part marker at the start of a scheme line, as { part, rest }, or null.
+ * strict: "(b)", "b)", "Q25(B)", "25 (b)", "OR (b)"
+ * loose:  also "B. …", "Q25 B", "Option B:", "Part B", which could be ordinary text
+ */
+function readPartMarker(line, num, roman, loose) {
+    const id = roman ? '[ivx]+' : '[a-h]';
+    const lead = '^[\\s>#*•\\-–—\\[]*(?:\\(?OR\\)?[\\s:\\-–—]+)?';
+    const q = `(?:(?:Q|Question|Ans(?:wer)?)?\\s*\\.?\\s*${num}\\s*[.:)]?\\s*)`;
+    const strict = new RegExp(`${lead}${q}?(?:\\(\\s*(${id})\\s*\\)|(${id})\\s*\\))`, 'i');
+    let m = String(line).match(strict);
+    if (!m && loose) {
+        const end = '(?=\\s*(?:[.:)\\]\\-–—\\[(*]|$))';
+        m = String(line).match(new RegExp(`${lead}(?:${q}|(?:Option|Part|Alternative|Choice)\\s*[:.\\-]?\\s*)\\(?(${id})\\)?${end}`, 'i'))
+            || String(line).match(new RegExp(`${lead}(${id.replace('a-h', 'A-H')})[.:](?=\\s|\\*|$)`));
+    }
+    return m ? { part: (m[1] || m[2]).toLowerCase(), rest: String(line).slice(m[0].length).trim() } : null;
 }
 
 /**
@@ -360,31 +393,50 @@ export function getSchemeBlock(schemeText, qNum) {
  */
 function narrowToSubPart(blockLines, qNum) {
     const parts = (normQ(qNum).match(/\(([a-z]+)\)/g) || []).map(p => p.slice(1, -1));
-    if (!parts.length) return blockLines.join('\n');
+    const whole = blockLines.join('\n');
+    if (!parts.length) return { text: whole, lines: blockLines, alt: -1 };
+    const num = parseInt(String(qNum).match(/\d+/)[0], 10);
     const headLine = blockLines[0];
     const qPrefix = /^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\s*[.:)]?\s*/i;
     let current = [headLine.replace(qPrefix, ''), ...blockLines.slice(1)];
     let narrowed = false;
+    let alt = -1;
     for (const part of parts) {
-        const markerRe = /^[ivx]+$/.test(part) ? /^[\s>*\-•]*\(\s*([ivx]+)\s*\)|^[\s>*\-•]*([ivx]+)\s*\)/i : /^[\s>*\-•]*\(\s*([a-h])\s*\)|^[\s>*\-•]*([a-h])\s*\)/i;
-        const markerOf = (l) => { const m = String(l).match(markerRe); return m ? (m[1] || m[2]).toLowerCase() : null; };
-        if (!current.some(l => markerOf(l))) continue; // no sub-part markers at this level: keep everything
-        const out = [];
-        let collecting = false;
-        current.forEach(l => {
-            const mk = markerOf(l);
-            if (mk) collecting = mk === part;
-            else if (/^\s*OR\s*$/i.test(l)) { collecting = false; return; }
-            if (collecting) out.push(mk ? l.replace(markerRe, '').trim() : l);
-        });
-        if (!out.length) return ''; // the block has sub-parts but not this one: another part's answer would mislead
-        current = out;
+        const roman = /^[ivx]+$/.test(part);
+        const collect = (loose) => {
+            const marks = current.map(l => readPartMarker(l, num, roman, loose));
+            const seen = new Set(marks.filter(Boolean).map(m => m.part));
+            const out = [];
+            let collecting = false;
+            current.forEach((l, i) => {
+                if (marks[i]) collecting = marks[i].part === part;
+                else if (isOrLine(l)) { collecting = false; return; }
+                if (collecting) out.push(marks[i] ? marks[i].rest : l);
+            });
+            return { seen, out };
+        };
+        let found = collect(false);
+        if (!found.out.length) {
+            // "Option B:" or "B." is trusted only when the block marks at least two parts that way
+            const loose = collect(true);
+            if (loose.out.length && loose.seen.size > 1) found = loose;
+        }
+        alt = found.out.length ? -1 : partIndex(part);
+        if (!found.seen.size) continue; // no sub-part markers at this level: keep everything
+        if (!found.out.length) {
+            // The block has sub-parts but not this one: another part's answer would mislead.
+            // Only "(A) … OR …", where the second option has no label of its own, can still be told apart.
+            const secondUnlabelled = found.seen.size === 1 && alt === partIndex([...found.seen][0]) + 1 && alt === 1 && current.some(isOrLine);
+            return secondUnlabelled ? { text: '', lines: [headLine, ...current.slice(1)], alt } : { text: '', lines: [], alt };
+        }
+        current = found.out;
         narrowed = true;
     }
-    if (!narrowed) return blockLines.join('\n');
+    if (!narrowed) return { text: whole, lines: blockLines, alt };
     // Keep only the "Q8." label of the heading: the parent's question text is not this part's answer.
     const label = (headLine.match(qPrefix) || ['Q'])[0].trim();
-    return [label, ...current.filter(l => l !== '')].join('\n');
+    const lines = [label, ...current.filter(l => l !== '')];
+    return { text: lines.join('\n'), lines, alt };
 }
 
 /**
@@ -395,7 +447,9 @@ function narrowToSubPart(blockLines, qNum) {
 //   "P1 – Anti-defection law: …", "P1: …", "1. P1 – …", "- (P1) …", "P1 (1 mark) Joint ventures: …", "P1 Joint ventures: …"
 const POINT_LINE_RE = /^[\s\-*•·>]*(?:\d+[.)]\s+)?[[(]?P(?:oint)?\s*(\d+)(?!\d)[\])]?\s*(?:[([]\s*(?:\d*½|\d+(?:\.\d+)?)\s*(?:marks?|m)?\s*[)\]]\s*)?(?:[:.)\-–—|]\s*|\s+)(\S.*)$/i;
 // A line that starts an alternative answer: "OR", "OR question:", "(OR)"
-const OR_LINE_RE = /^[\s*#>\-(]*OR\b/;   // capital "OR" only, so "Or any correct example" does not split
+const OR_LINE_RE = /^[\s*#>\-–—=_(\[]*OR\b/;   // capital "OR" only, so "Or any correct example" does not split
+function isOrLine(l) { return /^[^a-z0-9]*or[^a-z0-9]*$/i.test(String(l)); }   // nothing but "OR": "**OR**", "--- OR ---", "[Or]"
+const splitsAlternatives = (l) => OR_LINE_RE.test(l) || isOrLine(l);
 
 const nameWords = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 2));
 function nameOverlap(a, b) {
@@ -411,36 +465,56 @@ function nameOverlap(a, b) {
  * Uses explicit "P1 ..." lines when the scheme has them; otherwise bullet / numbered lines.
  * pointNames (optional): the names the checker gave the points. When the question has
  * alternatives ("Main question" / "OR question"), the alternative whose point names match
- * best is returned; without names the first (main) one is.
+ * best is returned; without names, the one the label asks for ("Q25(b)" = the second), else the first.
+ * When the label asks for one part and the scheme does not show which lines are its own, nothing is
+ * returned: another part's answer would mislead the student.
  */
 export function getModelPoints(schemeText, qNum, pointNames = []) {
-    const block = getSchemeBlock(schemeText, qNum);
+    const { lines: blockLines, alt } = findSchemeBlock(schemeText, qNum);
     const result = [];
-    if (!block) return result;
-    const lines = block.split('\n').slice(1); // drop the heading line
-    const head = block.split('\n')[0];
+    if (!blockLines.length) return result;
+    let head = blockLines[0];
+    let lines = blockLines.slice(1); // drop the heading line
     const hasP = lines.some(l => POINT_LINE_RE.test(stripMarkdown(l)));
     if (hasP) {
         // Split into alternatives at "OR" lines; each keeps its own P1, P2 …
         const groups = [[]];
         lines.forEach(l => {
             const raw = stripMarkdown(l);
-            if (OR_LINE_RE.test(raw) && groups[groups.length - 1].length) { groups.push([]); return; }
+            if (splitsAlternatives(raw) && groups[groups.length - 1].length) { groups.push([]); return; }
             const m = raw.match(POINT_LINE_RE);
             if (!m) return;
             const text = cleanSchemeLine(m[2]);
             if (text && !isNoiseLine(text)) groups[groups.length - 1].push({ id: `P${parseInt(m[1], 10)}`, text });
         });
-        const filled = groups.filter(g => g.length);
+        let filled = groups.filter(g => g.length);
         if (!filled.length) return result;
+        if (alt >= 0 && filled.length === 1) {
+            // "Q25(b)", but the scheme marks neither "(b)" nor "OR": its points starting again at P1 show the parts
+            const runs = [];
+            filled[0].forEach(p => { if (p.id === 'P1' || !runs.length) runs.push([]); runs[runs.length - 1].push(p); });
+            if (runs.length > 1) {
+                if (runs.length !== 2 && !pointNames.some(Boolean)) return result;
+                filled = runs;
+            }
+        }
         // Sub-parts that restart at P1 (Q18.1 P1, Q18.2 P1, Q18.3 P1 …) are numbered on: P1, P2, P3 …
         filled.forEach(g => {
             const ids = g.map(p => p.id);
-            if (new Set(ids).size !== ids.length) g.forEach((p, i) => { p.id = `P${i + 1}`; });
+            if (new Set(ids).size !== ids.length) { g.forEach((p, i) => { p.id = `P${i + 1}`; }); g.renumbered = true; }
         });
-        const best = pickAlternative(filled, pointNames);
+        if (filled.length > 1 && alt >= filled.length && !pointNames.some(Boolean)) return result;
+        const best = pickAlternative(filled, pointNames, alt);
         best.explicit = true; // the scheme numbers its own points: they line up by P#
         return best;
+    }
+    if (alt >= 0) {
+        const sections = [[]];
+        lines.forEach(l => { if (splitsAlternatives(stripMarkdown(l))) sections.push([]); else sections[sections.length - 1].push(l); });
+        if (sections.length > 1) {
+            lines = sections[alt] || [];
+            if (alt > 0) head = ''; // the answer on the heading line belongs to the first option
+        }
     }
     const bulletRe = /^\s*(?:[-*•·]|\d+[.)]|\(?[ivx]+\)|\(?[a-h]\))\s+(.+)$/i;
     let n = 0;
@@ -469,14 +543,18 @@ export function getModelPoints(schemeText, qNum, pointNames = []) {
     return result;
 }
 
-/** Of several alternatives ("Main" / "OR"), the one whose lines best match the checker's point names. */
-function pickAlternative(groups, pointNames = []) {
-    let best = groups[0];
+/**
+ * Of several alternatives ("Main" / "OR"), the one whose lines best match the checker's point names.
+ * Without names, or when they do not decide it, the one the label asks for (alt), else the first.
+ */
+function pickAlternative(groups, pointNames = [], alt = -1) {
+    let best = groups[alt] || groups[0];
     const names = (pointNames || []).filter(Boolean);
     if (groups.length > 1 && names.length) {
-        let bestScore = -1;
+        const scoreOf = (g) => names.reduce((s, nm) => s + Math.max(0, ...g.map(p => nameOverlap(nm, p.text.split(':')[0]))), 0);
+        let bestScore = scoreOf(best);
         groups.forEach(g => {
-            const score = names.reduce((s, nm) => s + Math.max(0, ...g.map(p => nameOverlap(nm, p.text.split(':')[0]))), 0);
+            const score = scoreOf(g);
             if (score > bestScore + 1e-9) { bestScore = score; best = g; }
         });
     }
@@ -494,7 +572,13 @@ function alignModelPoints(schemeText, qNum, points) {
     const model = getModelPoints(schemeText, qNum, points.map(p => p.name));
     if (model.explicit) {
         const byId = new Map(model.map(m => [m.id, m.text]));
-        return points.map(p => byId.get(p.id) || p.name || '');
+        return points.map(p => {
+            const text = byId.get(p.id);
+            // The checker sometimes numbers its points differently from the scheme. When its own
+            // description clearly speaks of something else, that is the point it marked.
+            if (text && nameWords(p.name).size >= 4 && nameWords(text).size >= 2 && nameOverlap(p.name, text) < 0.2) return p.name;
+            return text || p.name || '';
+        });
     }
     return points.map(p => p.name || '');
 }
@@ -512,7 +596,9 @@ export function cleanModelPoints(schemeText, qNum, points = []) {
     }
     const model = getModelPoints(schemeText, qNum, []);
     // No point-wise data (older results): show the cleaned model points
-    return model.map(m => ({ id: m.id, status: 'missing', text: m.text }));
+    const out = model.map(m => ({ id: m.id, status: 'missing', text: m.text }));
+    out.schemeIds = Boolean(model.explicit && !model.renumbered); // the ids are the scheme's own P1, P2 …
+    return out;
 }
 
 /** Subjects whose report shows the scheme's whole worked solution instead of P1/P2 bullets. */
@@ -528,16 +614,16 @@ export function isFullSolutionSubject(subject) {
  * With alternatives ("OR"), the one whose lines match the checker's point names best.
  */
 export function getFullSolution(schemeText, qNum, pointNames = []) {
-    const block = getSchemeBlock(schemeText, qNum);
-    if (!block) return [];
-    const blockLines = block.split('\n');
+    const { lines, alt } = findSchemeBlock(schemeText, qNum);
+    if (!lines.length) return [];
+    const blockLines = [...lines];
     // The first step often sits on the heading line itself ("Q37. (i) Area = … (1)")
     blockLines[0] = blockLines[0].replace(/^[#*\s>\-•\[(]*(?:Q|Question|Ans(?:wer)?)\s*\.?\s*\d+\s*(?:\([a-z]{1,4}\))*\s*[.:)\]]?\s*/i, '');
     const groups = [[]];
     blockLines.forEach(l => {
         const line = stripMarkdown(l).replace(/^>\s*/, '').trim();
         if (!line) return;
-        if (/^\s*\(?OR\)?\s*:?\s*$/.test(line) || (OR_LINE_RE.test(line) && /^\s*\(?OR\)?\s*(?:question|method|alternative)/i.test(line))) {
+        if (isOrLine(line) || (OR_LINE_RE.test(line) && /^\s*\(?OR\)?\s*(?:question|method|alternative)/i.test(line))) {
             if (groups[groups.length - 1].length) groups.push([]);
             return;
         }
@@ -545,7 +631,9 @@ export function getFullSolution(schemeText, qNum, pointNames = []) {
         groups[groups.length - 1].push({ text: line });
     });
     const filled = groups.filter(g => g.length);
-    if (!filled.length) return [];
+    // The block marks its sub-parts, but not this one, and has no "OR" to tell them apart
+    if (!filled.length || (filled.length < 2 && !getSchemeBlock(schemeText, qNum))) return [];
+    if (filled.length > 1 && alt >= filled.length && !pointNames.some(Boolean)) return [];
     // Score each alternative on whole lines (words and numbers), not just the text before a ":"
     const names = (pointNames || []).filter(Boolean);
     const words = (s) => new Set(String(s || '').toLowerCase().replace(/[^a-z0-9.\s]/g, ' ').split(/\s+/).filter(w => w.length > 2 || /\d/.test(w)));
@@ -553,8 +641,8 @@ export function getFullSolution(schemeText, qNum, pointNames = []) {
         const A = words(nm);
         return sum + Math.max(0, ...g.map(x => { const B = words(x.text); let n = 0; A.forEach(w => { if (B.has(w)) n++; }); return A.size ? n / A.size : 0; }));
     }, 0);
-    let best = filled[0], bestScore = names.length ? score(best) : 0;
-    if (names.length) filled.slice(1).forEach(g => { const sc = score(g); if (sc > bestScore + 1e-9) { best = g; bestScore = sc; } });
+    let best = filled[alt] || filled[0], bestScore = names.length ? score(best) : 0;
+    if (names.length) filled.forEach(g => { const sc = score(g); if (sc > bestScore + 1e-9) { best = g; bestScore = sc; } });
     return best.map(x => x.text);
 }
 
@@ -807,6 +895,10 @@ export function resolveMeta(res = {}, session = null, schemeText = '') {
 export const CHAPTER_GROUPING_MIN = 4;
 
 const BLANK_RE = /\b(?:not\s+attempted|unattempted|did\s+not\s+attempt|left\s+blank|no\s+answer|not\s+answered|blank)\b/i;
+const POINT_CODE_RE = /\bP\d+\b/;
+/** "Missing diversity (P1, P2)." -> "Missing diversity." */
+const dropPointCodes = (s) => String(s || '').replace(/\s*\(\s*P\d+(?:\s*(?:,|\/|&|and)\s*P\d+)*\s*\)/g, '');
+
 /** What to show as the student's answer when a short report recorded no quote. */
 export function shortAnswerNote(q = {}) {
     if (q.studentOption) return `Option (${q.studentOption})`;
@@ -1082,6 +1174,11 @@ function renderQuestionCard(q, extras, schemeText, tag = '', fullSolution = fals
     const solution = fullSolution ? getFullSolution(schemeText, q.qNum, q.points.map(p => p.name)) : [];
     const modelPts = solution.length ? [] : cleanModelPoints(schemeText, q.qNum, q.points);
     const isMcq = q.max <= 1 && !q.points.length;
+    // A short report may name points by number ("missing P1, P3"): number the model points to match,
+    // or leave the numbers out of the sentence when the list cannot show the same ones
+    const namesPoints = q.shortReport && POINT_CODE_RE.test(q.feedback);
+    const showIds = q.points.length > 0 || Boolean(namesPoints && modelPts.schemeIds);
+    const feedback = namesPoints && !showIds ? dropPointCodes(q.feedback) : q.feedback;
 
     let body = '';
     if (q.points.length) {
@@ -1095,7 +1192,7 @@ function renderQuestionCard(q, extras, schemeText, tag = '', fullSolution = fals
         if (q.incorrectPhrases.length) {
             body += `<p class="q-mistake"><strong>Mistake:</strong> ${q.incorrectPhrases.map(ph => `<span class="wrong">"${escM(stripQuotes(ph && ph.wrongText))}"</span> — ${escM(ph && ph.explanation)}`).join('; ')}</p>`;
         }
-        if (q.feedback) body += `<p class="q-feedback"><strong>Why marks were lost:</strong> ${escM(stripMarkdown(q.feedback))}</p>`;
+        if (feedback) body += `<p class="q-feedback"><strong>Why marks were lost:</strong> ${escM(stripMarkdown(feedback))}</p>`;
     }
 
     if (extras.length) {
@@ -1112,7 +1209,7 @@ function renderQuestionCard(q, extras, schemeText, tag = '', fullSolution = fals
         body += `
             <div class="model-box">
                 <strong>🔑 ${q.points.length ? 'What you missed (model points)' : (isMcq ? 'Correct answer' : 'Model points')}:</strong>
-                <ul>${modelPts.map(m => `<li>${q.points.length ? `<b>${esc(m.id)}</b> ${m.status === 'half' ? '<span class="chip half mini">½</span> ' : ''}` : ''}${escM(m.text)}</li>`).join('')}</ul>
+                <ul>${modelPts.map(m => `<li>${showIds ? `<b>${esc(m.id)}</b> ${m.status === 'half' ? '<span class="chip half mini">½</span> ' : ''}` : ''}${escM(m.text)}</li>`).join('')}</ul>
             </div>`;
     }
 

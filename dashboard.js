@@ -15,11 +15,11 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=280';
-import { parseR14, shortAnswerNote } from './js/report-card/report-builder.js?v=12';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=13';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=24';
-import { renderWeaknessReport } from './js/weakness-report.js?v=11';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=281';
+import { parseR14, shortAnswerNote } from './js/report-card/report-builder.js?v=13';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=14';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=25';
+import { renderWeaknessReport } from './js/weakness-report.js?v=12';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';
 import { studentKey as nameKey, resultPct, resultMarks, overallPct as overallPct_, latestAttempts, bandOf, BAND_LABEL, BAND_COLOR, WEAK_BELOW, STRONG_FROM } from './js/analysis-rules.js?v=1';

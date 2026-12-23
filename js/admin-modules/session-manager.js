@@ -55,8 +55,8 @@ import {
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
 import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-extractor.js';
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
-import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=12';
-import { openWarningReview, warningCount } from './warning-review.js?v=8';
+import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=13';
+import { openWarningReview, warningCount } from './warning-review.js?v=9';
 import { ALL_GROUPS, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult } from '../group-utils.js?v=1';
 
 export async function createTestSession() {
@@ -919,6 +919,14 @@ window.downloadSingleStudentPdf = async function(resultId) {
 const HTML2PDF_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
 let bulkPdfDownloadRunning = false;
 
+// About 6 mm at the sides and 8 mm at the bottom. html2pdf spaces the content for a page height in whole
+// pixels but cuts the picture at the exact one. With round millimetres the two differ by over 1 px a page,
+// so lines at the top of later pages were sliced. These margins leave 748 x 1069 px, where both agree
+// (the small fractions keep its rounding on those numbers).
+const PDF_PX_MM = 25.4 / 96;
+const PDF_SIDE_MM = (210 - 747.99 * PDF_PX_MM) / 2;
+const PDF_MARGIN_MM = [6, PDF_SIDE_MM, 297 - 6 - 1069.2 * PDF_PX_MM, PDF_SIDE_MM];
+
 // output: 'save' (download the file) or 'data' (resolve with the PDF as a data-URI string, e.g. for a ZIP)
 function renderReportPdfInIframe(res, markingSchemeText, fileName, session = null, bodyHtmlOverride = null, output = 'save') {
     return new Promise((resolve, reject) => {
@@ -941,14 +949,14 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName, session = nul
         };
 
         const options = {
-            margin: [6, 6, 8, 6],
+            margin: PDF_MARGIN_MM,
             filename: fileName,
             image: { type: 'jpeg', quality: 0.95 },
             // Fixed capture window + no scroll offset: stops the right edge being cut off when the
             // browser is zoomed or the page is scrolled.
             html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, windowWidth: 794 },
             jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-            pagebreak: { mode: ['css', 'legacy'], avoid: ['.report-block', '.q-line', '.q-card-head', 'li', '.header', '.meta-grid', '.dashboard-split', 'tr'] }
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['.report-block', '.q-line', '.q-card-head', '.q-text', '.q-ans', '.q-mistake', '.q-feedback', '.q-extra', '.model-box > strong', '.sol-line', 'li', '.header', '.meta-grid', '.dashboard-split', 'tr'] }
         };
 
         const docHtml = `<!DOCTYPE html>
@@ -958,6 +966,7 @@ function renderReportPdfInIframe(res, markingSchemeText, fileName, session = nul
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&display=swap" rel="stylesheet">
     <style>
         html, body { margin: 0; padding: 0; background: #ffffff; }
+        html { overflow: hidden; } /* a scrollbar here shifts the picture and cuts off the right edge */
         body { font-family: 'Poppins', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #2d3748; line-height: 1.5; width: 740px; }
         ${getReportCardPrintCss()}
     </style>

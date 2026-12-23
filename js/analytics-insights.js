@@ -12,7 +12,7 @@
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=280';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=281';
 import { toTime, studentKey, resultPct, resultMarks, resultTime, testTypeOf, testKeyOf, latestAttempts, bandOf, isWeak, WEAK_BELOW, BAND_LABEL } from './analysis-rules.js?v=1';
 
 const ui = {

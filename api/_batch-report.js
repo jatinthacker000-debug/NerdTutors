@@ -14,7 +14,7 @@ export function normalizeReportStyle(v) {
 export const SHORT_REPORT_RULE = `SHORT REPORT: Mark exactly as strictly and as carefully as for a detailed report, checking every step and value point of the marking scheme. Only the written report is shorter. This replaces any other output schema or feedback instruction, including one in a cached prompt. For each question write only these fields:
    - Every question: "questionNumber", "score", "maxMarks".
    - MCQ / Assertion-Reason questions: also "studentOption" and "correctOption" (letters A-D). Write no "feedback" for them.
-   - Other questions where marks were lost (score < maxMarks): also "feedback": which scheme point is missing or wrong, max 15 words.
+   - Other questions where marks were lost (score < maxMarks): also "feedback": which scheme point is missing or wrong, in words the student understands (no point numbers such as P1), max 15 words.
    - Questions where the student wrote nothing at all: also "attempted": false.
    - Only if the student answered the visually impaired version: also "visuallyImpairedVersion": true. Otherwise leave that field out.
    Write no other fields: no points, quotes, tips, praise or summary.`;
