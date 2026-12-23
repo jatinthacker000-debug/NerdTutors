@@ -1635,7 +1635,7 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 .tip-wq .wq-test + .wq-test { break-before: page; }
 .tip-wq .wq-test-h { font-size: 19px; }
 .tip-wq .wq-q { font-size: 16px; }
-.tip-wq .wq-count { font-size: 14px; border: 1.5px solid #991b1b; }
+.tip-wq .wq-count { font-size: 14px; background: #fff; color: #991b1b; border: 2px solid #991b1b; } /* readable even with "Background graphics" off */
 .tip-wq .wq-names { font-size: 15px; display: block; }
 .tip-wq .wq-name { background: none; border: 0; padding: 0; color: #0f172a; font-size: 15px; font-weight: 700; }
 .tip-wq .wq-meta, .tip-wq .wq-names { margin-left: 0; }
