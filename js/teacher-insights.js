@@ -10,6 +10,7 @@
 //   G. Question analysis            — difficulty, strong-vs-weak separation, skipped, MCQ traps
 //   H. Skipped questions by student — who leaves questions blank, and whether near the end of the paper
 //   I. Marks changed by teachers    — where teachers changed the AI's marks, and in which direction
+//   J. Syllabus coverage            — every NCERT chapter of a subject: tested how often, class score
 //
 // Everything is computed in the browser from results already loaded on the
 // dashboard. No AI calls, no extra cost.
@@ -25,6 +26,7 @@
 
 import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD, isLeftBlank } from './report-card/report-builder.js?v=13';
 import { band, bandColor } from './analytics-insights.js?v=14';
+import { syllabusChapters, matchSyllabusChapter } from './syllabus.js?v=1';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
 
 const SUBJECTS_BY_GRADE = {
@@ -567,7 +569,11 @@ async function runTopicMatch(m, todo) {
                 const payload = {
                     subject,
                     classLevel: m.grade,
-                    knownChapters: [...new Set(state.topicChapter.values())],
+                    // official chapter names first, so the AI files topics under them exactly
+                    knownChapters: [...new Set([
+                        ...[...new Set(m.tests.map(t => t.subject).filter(Boolean))].flatMap(sub => syllabusChapters(m.grade, sub).map(c => c.name)),
+                        ...state.topicChapter.values()
+                    ])],
                     topics: [...keyOf.entries()].map(([key, t]) => ({
                         key,
                         name: t.topic,
@@ -999,6 +1005,11 @@ function render() {
             ${renderGroups(m)}
         </div>
         <div class="ti-sec">
+            <h4>📚 Syllabus coverage <span class="ti-sub">${state.subject !== 'all' ? esc(state.subject) + ' · ' : ''}NCERT chapters</span></h4>
+            <p class="ti-desc">Which chapters these tests have covered, how often, and how the class did, so chapters not tested yet stand out before the board exam.</p>
+            ${renderCoverage(m, state.subject)}
+        </div>
+        <div class="ti-sec">
             <h4>🧠 Knowledge gap or answer-writing gap?</h4>
             <p class="ti-desc">Accuracy by question type, and the marking-scheme points the class misses most.</p>
             ${renderPoints(m)}
@@ -1043,6 +1054,79 @@ function openStudentCard(key) {
 
 function closeStudentCard() {
     document.getElementById('tiCardOverlay')?.remove();
+}
+
+// ---------- syllabus coverage ----------
+// For one subject: every NCERT chapter of the syllabus (js/syllabus.js), how often it was
+// tested in the selected tests, how many questions and marks, the class score and when it
+// was last tested, so untested chapters stand out. Each tested topic goes to a chapter by
+// the AI's chapter match, the marking scheme's chapter, or the topic name itself.
+
+/** Coverage of a subject's syllabus by the tests in the model (exported for tests). */
+export function syllabusCoverage(m, chapters, chapterOf = () => null) {
+    const rows = new Map(chapters.map(c => [c.name, { name: c.name, book: c.book, tests: new Map(), questions: 0, marks: 0, got: 0, max: 0, topics: [], last: 0 }]));
+    const unmatched = [];
+    m.topics.forEach(t => {
+        const labels = [chapterOf(t.topic), ...(t.chapters || []), t.topic].filter(Boolean);
+        let hit = null;
+        for (const l of labels) { hit = matchSyllabusChapter(l, chapters); if (hit) break; }
+        const marks = [...(t.qRefs ? t.qRefs.values() : [])].reduce((a, qr) => a + (Number(qr.max) || 0), 0);
+        if (!hit) { unmatched.push({ topic: t.topic, marks }); return; }
+        const R = rows.get(hit.name);
+        R.got += t.got; R.max += t.max;
+        R.topics.push(t.topic);
+        (t.qRefs ? [...t.qRefs.values()] : []).forEach(qr => {
+            R.questions += 1;
+            R.marks += Number(qr.max) || 0;
+            R.tests.set(qr.testId, qr.testName);
+            R.last = Math.max(R.last, qr.testTime || 0);
+        });
+    });
+    const list = [...rows.values()].map(R => ({ ...R, times: R.tests.size, pct: pct(R.got, R.max), testNames: [...R.tests.values()] }));
+    const tested = list.filter(c => c.times);
+    return {
+        chapters: list,
+        tested: tested.length,
+        total: list.length,
+        untested: list.filter(c => !c.times),
+        unmatched: unmatched.sort((a, b) => b.marks - a.marks)
+    };
+}
+
+function coverageChapterOf(topic) {
+    return chapterOfTopic(topic);
+}
+
+export function renderCoverage(m, subject, { chapterOf = coverageChapterOf } = {}) {
+    if (!subject || subject === 'all') return '<div class="ti-empty">Pick a subject above to see how much of its syllabus these tests have covered.</div>';
+    const chapters = syllabusChapters(m.grade, subject);
+    if (!chapters.length) return `<div class="ti-empty">No chapter list for ${esc(m.grade)} ${esc(subject)} yet (add it in js/syllabus.js).</div>`;
+    const cov = syllabusCoverage(m, chapters, chapterOf);
+    const dateOf = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
+    const books = new Map();
+    cov.chapters.forEach(c => { const b = books.get(c.book) || []; b.push(c); books.set(c.book, b); });
+    const many = books.size > 1;
+    const rows = [...books.entries()].map(([book, list]) => `
+        ${many ? `<tr class="cov-book"><td colspan="5">${esc(book)} <span class="ti-sub">${list.filter(c => c.times).length} of ${list.length} tested</span></td></tr>` : ''}
+        ${list.map(c => `<tr class="${c.times ? '' : 'cov-none'}">
+            <td>${esc(c.name)}</td>
+            <td>${c.times ? `<span title="${esc(c.testNames.join(', '))}">${c.times} test${c.times === 1 ? '' : 's'}</span>` : '<span class="ti-pill ti-weak">Not tested yet</span>'}</td>
+            <td class="ti-num">${c.times ? `${c.questions} <span class="ti-sub">· ${fmtMarks(c.marks)} marks</span>` : ''}</td>
+            <td class="ti-num">${c.times ? scorePill(c.pct) : ''}</td>
+            <td class="ti-sub">${c.times ? esc(dateOf(c.last)) : ''}</td>
+        </tr>`).join('')}`).join('');
+    const share = cov.total ? Math.round((cov.tested / cov.total) * 100) : 0;
+    return `
+        <div class="sk-summary">
+            <span><b>${cov.tested}</b> of ${cov.total} chapters tested (${share}%)</span>
+            ${cov.untested.length ? `<span class="ti-pill ti-weak">${cov.untested.length} not tested yet</span>` : '<span class="ti-pill ti-good">✅ every chapter tested</span>'}
+            <span class="cov-bar"><span style="width:${share}%"></span></span>
+        </div>
+        <div class="ti-scroll"><table class="ti-table cov-table">
+            <thead><tr><th>Chapter</th><th>Tested in</th><th class="ti-num">Questions</th><th class="ti-num">Class score</th><th>Last tested</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table></div>
+        ${cov.unmatched.length ? `<div class="ti-hint">Not placed in a chapter: ${cov.unmatched.slice(0, 8).map(u => esc(u.topic)).join(', ')}${cov.unmatched.length > 8 ? ` and ${cov.unmatched.length - 8} more` : ''}. ${m.tests.length > 1 ? 'Topics are put under chapters by AI when two or more tests are ticked.' : 'Tick two or more tests to let AI put topics under their chapters.'}</div>` : ''}`;
 }
 
 // ---------- skipped questions by student ----------
@@ -2072,6 +2156,10 @@ export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
                 <h4>👥 Remedial groups <span class="ti-sub">students below ${WEAK_PCT}% in a topic, weakest topic first</span></h4>
                 ${renderGroups(m)}
             </div>
+            ${state.subject !== 'all' ? `<div class="ti-sec">
+                <h4>📚 Syllabus coverage <span class="ti-sub">${esc(state.subject)}</span></h4>
+                ${renderCoverage(m, state.subject)}
+            </div>` : ''}
             <div class="ti-sec">
                 <h4>🧠 Knowledge gap or answer-writing gap?</h4>
                 ${renderPoints(m, 10)}
@@ -2313,6 +2401,10 @@ const STYLES = `
 .qa-test-h { margin: 0.9rem 0 0.35rem; color: #1e3c72; }
 .qa-skip { display: inline-block; min-width: 1.6rem; text-align: center; background: #fef3c7; color: #92400e; border-radius: 999px; font-weight: 800; font-size: 0.78rem; padding: 0.05rem 0.4rem; cursor: help; }
 .sk-summary { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; font-size: 0.88rem; color: #334155; margin-bottom: 0.6rem; }
+.cov-table tr.cov-none td { color: #64748b; background: #fff7f7; }
+.cov-table tr.cov-book td { background: #eef2ff; color: #1e3c72; font-weight: 800; padding-top: 0.5rem; }
+.cov-bar { display: inline-block; width: 140px; height: 8px; border-radius: 999px; background: #fee2e2; overflow: hidden; vertical-align: middle; }
+.cov-bar span { display: block; height: 100%; background: #10b981; }
 .tc-up { color: #047857; font-weight: 800; }
 .tc-down { color: #b91c1c; font-weight: 800; }
 .sk-qs { font-size: 0.82rem; color: #334155; }
