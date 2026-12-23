@@ -42,6 +42,35 @@ function usableCacheId(session) {
     return id;
 }
 
+// "detailed" or "short" report for the next batch; the last choice is remembered on this device.
+const REPORT_STYLE_KEY = 'nt_bundle_report_style';
+function selectedReportStyle() {
+    return document.querySelector('input[name="bundleReportStyle"]:checked')?.value === 'short' ? 'short' : 'detailed';
+}
+function setupReportStyleChoice() {
+    let saved = '';
+    try { saved = localStorage.getItem(REPORT_STYLE_KEY) || ''; } catch (_) {}
+    document.querySelectorAll('input[name="bundleReportStyle"]').forEach(input => {
+        if (saved) input.checked = input.value === saved;
+        input.addEventListener('change', () => {
+            try { localStorage.setItem(REPORT_STYLE_KEY, selectedReportStyle()); } catch (_) {}
+            renderBundleQueue();
+        });
+    });
+}
+
+const batchMetaKey = (batchId) => 'nt_batch_job_' + String(batchId).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+/** Keeps the token cost Google reported for a finished batch, so its card can show it. */
+function rememberBatchUsage(batchId, syncData) {
+    if (!syncData?.usage) return;
+    try {
+        const key = batchMetaKey(batchId);
+        const meta = JSON.parse(localStorage.getItem(key) || '{}');
+        localStorage.setItem(key, JSON.stringify({ ...meta, batchId, usage: syncData.usage, reportStyle: syncData.reportStyle }));
+    } catch (_) {}
+}
+
 export function setupBundleEvaluator() {
     const sessionSelect = document.getElementById('bundleSessionSelect');
     const fileInput = document.getElementById('bundleFileInput');
@@ -51,6 +80,8 @@ export function setupBundleEvaluator() {
     const btnSubmitBatch = document.getElementById('btnSubmitBatchJob');
     const btnClearBundle = document.getElementById('btnClearBundle');
     const btnRefreshBatchJobs = document.getElementById('btnRefreshBatchJobs');
+
+    setupReportStyleChoice();
 
     // 1. Load Sessions into Dropdown & load active Batch Jobs
     loadBundleSessions();
@@ -472,7 +503,7 @@ function renderBundleQueue() {
             btnSubmitBatch.innerHTML = `⚠️ Payload Too Large (${totalMB} MB / Max 4.2 MB) - Split Into 2 Batches`;
             btnSubmitBatch.style.background = '#dc2626';
         } else {
-            btnSubmitBatch.innerHTML = `⚡ Submit Google Batch Job (${totalStudents} Students · ${totalPages} Pages · ~${totalMB} MB)`;
+            btnSubmitBatch.innerHTML = `⚡ Submit Google Batch Job (${totalStudents} Students · ${totalPages} Pages · ~${totalMB} MB${selectedReportStyle() === 'short' ? ' · Short report' : ''})`;
             btnSubmitBatch.style.background = 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)';
         }
     }
@@ -575,6 +606,7 @@ async function submitGoogleBatchJob() {
             btnSubmit.innerHTML = `⏳ Submitting Batch to Google Cloud...`;
         }
         isEvaluatingBundle = true;
+        const reportStyle = selectedReportStyle();
 
         try {
             showToast("⚡ Connecting to Google Gemini Batch API...", "info");
@@ -600,6 +632,7 @@ async function submitGoogleBatchJob() {
                 otherInstructions: selectedBundleSession.otherInstructions || "",
                 cachedContentId: usableCacheId(selectedBundleSession),
                 model: 'gemini-4-argon',
+                reportStyle,
                 students: studentsPayload
             };
 
@@ -658,6 +691,7 @@ async function submitGoogleBatchJob() {
                     subject: selectedBundleSession?.subject || '',
                     maxMarks: Number(selectedBundleSession?.maxMarks) || 30,
                     targetGroup: selectedBundleSession?.targetGroup || 'Both',
+                    reportStyle,
                     studentsMetadata: pendingStudents.map(st => ({ studentName: st.studentName || "Student" }))
                 };
                 localStorage.setItem('nt_batch_job_' + cleanDocId, JSON.stringify(jobMeta));
@@ -846,6 +880,8 @@ async function submitGoogleBatchJob() {
                     subject: job.subject || meta.subject || '',
                     maxMarks: job.maxMarks || meta.maxMarks || 30,
                     targetGroup: job.targetGroup || meta.targetGroup || 'Both',
+                    reportStyle: job.reportStyle || meta.reportStyle || undefined,
+                    usage: meta.usage || null,
                     studentsMetadata: (job.studentsMetadata && job.studentsMetadata.length) ? job.studentsMetadata : (meta.studentsMetadata || [])
                 };
             }).map(job => {
@@ -1020,6 +1056,18 @@ async function submitGoogleBatchJob() {
         return ['Student 1'];
     }
 
+    // Real cost of a finished batch, from the token counts Google returned
+    function batchCostHtml(usage) {
+        if (!usage || !usage.papers) return '';
+        const rs = (n) => '₹' + (Number(n) || 0).toFixed(2);
+        const each = (n) => Math.round((Number(n) || 0) / usage.papers).toLocaleString('en-IN');
+        return `
+                    <div class="batch-cost" style="color: #334155; font-size: 0.8rem; margin-top: 0.6rem; line-height: 1.55;">
+                        💰 <strong>${rs(usage.perPaperInr)} per paper</strong> (${rs(usage.totalInr)} for ${usage.papers} paper${usage.papers === 1 ? '' : 's'}, estimated from Google's token count)<br>
+                        <span style="color: #64748b;">Report ${rs(usage.reportInr)} · AI thinking ${rs(usage.thinkingInr)} · Reading pages and scheme ${rs(usage.inputInr)}. Per paper: ${each(usage.reportTokens)} report, ${each(usage.thinkingTokens)} thinking, ${each(usage.inputTokens)} input tokens.</span>
+                    </div>`;
+    }
+
     function renderBatchJobs(jobs) {
         const container = document.getElementById('batchJobsListContainer');
         if (!container) return;
@@ -1114,6 +1162,7 @@ async function submitGoogleBatchJob() {
                             ${escapeHtml(grade)}
                         </span>
                         ${statusPill}
+                        ${job.reportStyle === 'short' ? '<span style="background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; padding: 3px 9px; border-radius: 12px; font-size: 0.74rem; font-weight: 700;">📝 Short report</span>' : ''}
                         <span style="font-family: 'JetBrains Mono', monospace; font-size: 0.74rem; font-weight: 600; color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 2px 7px; border-radius: 6px; cursor: pointer;" 
                             onclick="navigator.clipboard.writeText('${escapeHtml(batchId)}'); showToast('Batch ID copied!', 'info');"
                             title="Click to copy full Batch ID: ${escapeHtml(batchId)}">
@@ -1160,6 +1209,7 @@ async function submitGoogleBatchJob() {
                         <span>🕒</span>
                         <span>Dispatched: <strong style="color: #334155; font-weight: 700;">${dateStr}</strong></span>
                     </div>
+                    ${batchCostHtml(job.usage)}
                 </div>
 
                 <!-- Action Buttons: Download JSON, Check & Sync, Delete -->
@@ -1382,6 +1432,7 @@ async function submitGoogleBatchJob() {
                         action: 'sync',
                         batchId: batchId,
                         maxMarks: batchJobData.maxMarks || 30,
+                        reportStyle: batchJobData.reportStyle,
                         studentsMetadata: batchJobData.studentsMetadata || []
                     })
                 });
@@ -1393,6 +1444,8 @@ async function submitGoogleBatchJob() {
                     throw new Error(syncData.error || "Failed to parse batch results from Google Cloud");
                 }
 
+                batchJobData.usage = syncData.usage || batchJobData.usage || null;
+                batchJobData.reportStyle = syncData.reportStyle || batchJobData.reportStyle;
                 const parsedResults = syncData.parsedResults || [];
                 console.log(`📑 Total Students Parsed from Batch: ${parsedResults.length}`);
 
@@ -1476,6 +1529,7 @@ async function submitGoogleBatchJob() {
                                 rawOutput: typeof item.rawOutput === 'string' ? item.rawOutput.slice(0, 200000) : '',
                                 modelUsed: 'gemini-4-argon',
                                 isBatchEvaluated: true,
+                                ...(syncData.reportStyle === 'short' ? { reportStyle: 'short' } : {}),
                                 batchId: batchId,
                                 createdAt: serverTimestamp()
                             };
@@ -1572,13 +1626,15 @@ async function submitGoogleBatchJob() {
                 headers: await getNerdAuthHeaders(),
                 body: JSON.stringify({
                     action: 'sync',
-                    batchId: batchId
+                    batchId: batchId,
+                    reportStyle: cachedBatchJobs.find(j => j.batchId === batchId)?.reportStyle
                 })
             });
             const data = await res.json();
             if (!res.ok) {
                 throw new Error(data.error || "Failed to fetch batch predictions from server");
             }
+            rememberBatchUsage(batchId, data);
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');

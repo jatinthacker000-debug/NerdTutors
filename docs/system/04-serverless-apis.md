@@ -222,6 +222,13 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 - `list`: Combines local `api/batch-jobs.json` with live Vertex AI `batchPredictionJobs`, resolving missing metadata via GCS manifests and filtering out IDs present in `api/deleted-batch-jobs.json`.
 - `delete`: Sends HTTP `DELETE` to Vertex AI, removes job from local file registry, and appends ID to deleted blacklists so it cannot reappear on future list refreshes.
 
+#### Report Styles (`reportStyle`)
+`create` accepts `reportStyle: "detailed" | "short"` (default `detailed`). The logic lives in `api/_batch-report.js`.
+- **Same marking**: rules, thinking level (`medium`) and image resolution are identical; only the written report differs.
+- **Short output**: `questionNumber`, `score`, `maxMarks`; option letters for MCQs; one `feedback` line (max 15 words) where marks were lost; `attempted: false` for blank answers. No points, quotes, tips or summary.
+- The style is stored in the job registry and the GCS manifest. `sync` reads it back and `fillShortQuestion()` adds the missing fields as empty values, so every page can read the result.
+- `sync` also returns `usage`: input, report and thinking tokens with estimated INR for the batch. The admin page keeps it in `localStorage` (not in Firestore) and shows it on the batch card.
+
 #### Batch Evaluation Economics
 
 | Stage | Token Footprint (6-Page Paper) | Cost per Paper (INR) | Primary Driver of Savings |

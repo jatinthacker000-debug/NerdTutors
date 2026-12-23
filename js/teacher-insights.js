@@ -19,8 +19,8 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=11';
-import { band, bandColor } from './analytics-insights.js?v=12';
+import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=12';
+import { band, bandColor } from './analytics-insights.js?v=13';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
 
 const SUBJECTS_BY_GRADE = {
@@ -96,6 +96,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
     const points = new Map();
     const tests = new Map();
     let hasPoints = false;
+    let shortPapers = 0; // checked with "Short report": they have marks but no point list
     // Full-mark answers carry no point list (the grader writes points only where marks were lost).
     // They still count as "got every point", so "missed by 3" stays out of the whole class.
     const fullNoPoints = new Map(); // `${testId}|${qNum}` -> students with full marks and no points
@@ -113,6 +114,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         const scheme = (session && session.markingScheme) || '';
         const parsed = parseR14(r, scheme, session);
         if (!parsed.questions.length) return;
+        if (parsed.shortReport) shortPapers += 1;
 
         const testId = r.sessionId || r.sessionName || 'none';
         const testName = (session && session.name) || r.sessionName || 'Test';
@@ -164,7 +166,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             const qk = `${testId}|${q.qNum}`;
             const QR = T.qRefs.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, n: 0, got: 0, points: new Map(), mistakes: new Map(), fullNoPoints: 0 };
             QR.n += 1; QR.got += q.score; QR.max = Math.max(QR.max, q.max);
-            if (!q.points.length && q.score >= q.max) {
+            if (!q.shortReport && !q.points.length && q.score >= q.max) {
                 QR.fullNoPoints += 1;
                 fullNoPoints.set(qk, (fullNoPoints.get(qk) || 0) + 1);
             }
@@ -280,6 +282,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         points: pointList,
         tests: [...tests.values()].map(t => ({ ...t, pct: overallPct(t.results) })).sort((a, b) => a.time - b.time),
         hasPoints,
+        shortPapers,
         classPct: overallPct(rows),
         needHelp: studentList.filter(s => (s.pct !== null && s.pct < HELP_PCT) || s.weakCount >= 2)
     };
@@ -814,7 +817,9 @@ function renderPoints(m, limit = 15) {
         </table></div>` : '';
 
     let pointsHtml;
-    if (!m.hasPoints) {
+    if (!m.hasPoints && m.shortPapers) {
+        pointsHtml = '<div class="ti-empty">These papers were checked with a short report, which has no point-by-point data. Use a detailed report to see the most-missed points.</div>';
+    } else if (!m.hasPoints) {
         pointsHtml = '<div class="ti-empty">Point-by-point data appears for tests evaluated after the R14 update (re-create the test cache before evaluating).</div>';
     } else if (!m.points.length) {
         pointsHtml = '<div class="ti-empty ti-ok">✅ No scheme points were missed.</div>';
@@ -829,6 +834,7 @@ function renderPoints(m, limit = 15) {
                 ${m.tests.length > 1 ? `<td class="ti-sub">${esc(p.test)}</td>` : ''}
             </tr>`).join('')}</tbody>
         </table></div>`;
+        if (m.shortPapers) pointsHtml += `<div class="ti-hint">${m.shortPapers} paper${m.shortPapers === 1 ? '' : 's'} checked with a short report ${m.shortPapers === 1 ? 'is' : 'are'} not counted here.</div>`;
     }
     return `<div class="ti-two">${typeTable ? `<div><h5>By question type</h5>${typeTable}</div>` : ''}<div><h5>Most-missed marking-scheme points</h5>${pointsHtml}</div></div>`;
 }

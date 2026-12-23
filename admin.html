@@ -606,6 +606,20 @@
                                 </span>
                             </div>
 
+                            <fieldset id="bundleReportStyle" style="flex: 1 1 100%; order: -1; border: none; margin: 0; padding: 0; min-width: 0;">
+                                <legend style="font-weight: 700; color: #1e293b; font-size: 0.92rem; margin-bottom: 0.5rem; padding: 0;">Report type for this batch</legend>
+                                <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                                    <label class="bundle-style-option">
+                                        <input type="radio" name="bundleReportStyle" value="detailed" checked>
+                                        <span><strong>📋 Detailed report</strong><small>Point-by-point marks, student's words, mistakes and tips.</small></span>
+                                    </label>
+                                    <label class="bundle-style-option">
+                                        <input type="radio" name="bundleReportStyle" value="short">
+                                        <span><strong>📝 Short report (lower cost)</strong><small>Marks and one line on why marks were lost. Cannot be made detailed later without checking again.</small></span>
+                                    </label>
+                                </div>
+                            </fieldset>
+
                             <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
                                 <button type="button" id="btnSubmitBatchJob" class="btn" style="background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%); color: white; border: none; padding: 0.75rem 1.6rem; border-radius: 8px; font-weight: 700; font-size: 0.95rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);">
                                     ⚡ Submit Google Batch Job (0 Students)
@@ -1209,7 +1223,8 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=278"></script>
+    <script type="module" src="admin.js?v=279"></script>
 </body>
 
-</html>
+</html>
+

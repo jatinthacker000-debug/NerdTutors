@@ -3,6 +3,7 @@ import path from 'path';
 import { getVertexAccessToken, getVertexCredentialsInfo } from './vertex-auth.js';
 import { parseModelJson, parseCacheResource, vertexHostForLocation, PLAIN_MATH_NOTATION_RULE } from './_model-json.js';
 import { SHARED_GRADING_RULES } from './_grading-rules.js';
+import { REPORT_STYLES, normalizeReportStyle, SHORT_REPORT_RULE, SHORT_GRADING_RULES, shortOutputSchema, fillShortQuestion, summarizeBatchUsage } from './_batch-report.js';
 import { handleCors, validateInvocation, verifyAuth, sendError } from './_security.js';
 
 // Force load .env.local if present locally
@@ -389,12 +390,14 @@ export default async function handler(req, res) {
                         maxMarks: Number(manifest?.maxMarks) || undefined,
                         studentCount: manifest?.studentCount || 1,
                         studentsMetadata: manifest?.studentsMetadata || [],
+                        reportStyle: manifest?.reportStyle || undefined,
                         status: gb.state || 'JOB_STATE_PENDING',
                         createdAt: gb.createTime || new Date().toISOString()
                     });
                 } else if (manifest) {
                     if (!existing.sessionId && manifest.sessionId) existing.sessionId = manifest.sessionId;
                     if (!existing.maxMarks && manifest.maxMarks) existing.maxMarks = Number(manifest.maxMarks);
+                    if (!existing.reportStyle && manifest.reportStyle) existing.reportStyle = manifest.reportStyle;
                     if (!existing.studentsMetadata || existing.studentsMetadata.length === 0) {
                         existing.studentsMetadata = manifest.studentsMetadata || [];
                         if (manifest.subject) existing.subject = manifest.subject;
@@ -539,6 +542,12 @@ export default async function handler(req, res) {
                 }
             }
 
+            // Which report the batch was submitted with. Jobs from before this option are detailed.
+            const reportStyle = normalizeReportStyle(
+                targetJ?.reportStyle || body.reportStyle || (await readGcsManifest(shortId))?.reportStyle
+            );
+            const usage = summarizeBatchUsage(responsesList, data.model || '');
+
             const parsedResults = [];
 
             for (let i = 0; i < responsesList.length; i++) {
@@ -611,6 +620,7 @@ export default async function handler(req, res) {
                                 resObj.studentAnswerText = "";
                                 resObj.incorrectPhrases = [];
                             }
+                            if (reportStyle === REPORT_STYLES.SHORT) fillShortQuestion(resObj);
 
                             runningSum += resObj.score;
                         });
@@ -642,6 +652,8 @@ export default async function handler(req, res) {
             return res.status(200).json({
                 success: true,
                 batchId: data.name,
+                reportStyle,
+                usage,
                 parsedResults
             });
         } catch (err) {
@@ -666,6 +678,8 @@ export default async function handler(req, res) {
             cachedContentId = null,
             model = process.env.GEMINI_MODEL || "gemini-4-argon"
         } = body;
+        const reportStyle = normalizeReportStyle(body.reportStyle);
+        const isShortReport = reportStyle === REPORT_STYLES.SHORT;
 
         if (!students || students.length === 0) {
             return res.status(400).json({ error: "At least one student with answer sheet pages is required to create a batch." });
@@ -692,17 +706,19 @@ export default async function handler(req, res) {
     // Streamlined prompt: if an explicit cachedContent resource exists, reference it.
     // Otherwise, include full static prompt prefix to trigger Vertex AI automatic implicit caching!
     let promptBase = "";
-    if (isExplicitCache) {
+    if (isExplicitCache && isShortReport) {
+        promptBase = `Evaluate this student's handwritten answer sheet against the pre-loaded Exam Questions, Marking Scheme and Subject Directives in your active cache (${cachedContentId}). Do NOT use the output schema in the cache; use the short report below.
+${SHORT_GRADING_RULES}
+${SHORT_REPORT_RULE}
+
+${shortOutputSchema(maxMarks)}`;
+    } else if (isExplicitCache) {
         promptBase = `Evaluate this student's handwritten answer sheet against the pre-loaded Exam Questions, Marking Scheme, Subject Directives, and Output Schema in your active cache (${cachedContentId}). Return STRICT JSON only.
 ${SHARED_GRADING_RULES}`;
     } else {
         const subjectDirectives = getSubjectDirectives(subject);
-        promptBase = `You are evaluating student handwritten answer sheets against the official exam questions and marking scheme below.
-${reasoningGuardrailPrompt}
-CRITICAL CONSTRAINTS:
-1. STRICT BINARY MCQ: 1 mark if correct option letter matches; 0 if wrong. Never award 0.5.
-2. DEFEND / REFUTE: Choosing incorrect stance caps question score to maximum 1.0 mark.
-3. ZERO-FEEDBACK MANDATE FOR FULL-MARK ANSWERS (CRITICAL TOKEN EFFICIENCY):
+        // Everything about HOW to mark is the same in both styles; only the report differs.
+        const reportRule = isShortReport ? `3. ${SHORT_REPORT_RULE}` : `3. ZERO-FEEDBACK MANDATE FOR FULL-MARK ANSWERS (CRITICAL TOKEN EFFICIENCY):
    - IF score === maxMarks (answer is 100% correct and earned full credit):
      * "feedback" MUST be exactly empty string: ""
      * "improvements" MUST be exactly empty array: []
@@ -714,20 +730,8 @@ CRITICAL CONSTRAINTS:
      * "improvements": State 1 actionable remedy (strictly under 15 words).
      * "studentAnswerText": Quote the student's own words where marks were lost (max 15 words; "" if the question was not attempted).
      * "incorrectPhrases": At most 1 item showing WHERE the student went wrong: "wrongText" = the exact wrong option/phrase/calculation the student wrote, "explanation" = why it is wrong (max 12 words). Use [] if the student only left out a point without writing anything wrong.
-     * These two fields only describe the mistake; they must NOT change the score awarded.
-4. UNIVERSAL QUESTION LABELS & WEIGHTS:
-   - Match the question numbers and maxMarks exactly as written in the Marking Scheme headers (e.g. if the scheme has Q1, Q2, Q3... or sub-parts like Q3(a), Q3(b), use those exact labels).
-   - Never invent unlisted question numbers, and never alter question maxMarks weights.
-   - Internal-choice (OR) questions are the one exception: always add the attempted alternative's label (see INTERNAL CHOICE rule below).
-5. MATH NOTATION IN OUTPUT: ${PLAIN_MATH_NOTATION_RULE}
-6. MCQ FIELDS: For every MCQ / Assertion-Reason question, fill "studentOption" and "correctOption" with the option letters (A-D); use null for other questions.
-7. ${SHARED_GRADING_RULES}
-${subjectDirectives}
-
-${markingScheme ? `--- OFFICIAL MARKING SCHEME & QUESTION RUBRIC ---\n${markingScheme}\n` : (questions ? `--- EXAM QUESTIONS ---\n${questions}\n` : "")}
-${otherInstructions ? `\n--- TEACHER OVERRIDE INSTRUCTIONS ---\n${otherInstructions}\n` : ""}
-
-Return STRICT JSON:
+     * These two fields only describe the mistake; they must NOT change the score awarded.`;
+        const outputSchema = isShortReport ? shortOutputSchema(maxMarks) : `Return STRICT JSON:
 {
   "studentName": "<exact student name from prompt>",
   "results": [
@@ -739,6 +743,25 @@ Return STRICT JSON:
   "overallFeedback": "<comprehensive 2-3 sentence performance summary>"
 }
 OUTPUT-ONLY NOTE: "points" (one entry per scheme point, ONLY for questions where marks were lost; [] for full-mark questions) and "extraPoints" ([] if none) only REPORT the marking already decided above; they must NOT change any score.`;
+        promptBase = `You are evaluating student handwritten answer sheets against the official exam questions and marking scheme below.
+${reasoningGuardrailPrompt}
+CRITICAL CONSTRAINTS:
+1. STRICT BINARY MCQ: 1 mark if correct option letter matches; 0 if wrong. Never award 0.5.
+2. DEFEND / REFUTE: Choosing incorrect stance caps question score to maximum 1.0 mark.
+${reportRule}
+4. UNIVERSAL QUESTION LABELS & WEIGHTS:
+   - Match the question numbers and maxMarks exactly as written in the Marking Scheme headers (e.g. if the scheme has Q1, Q2, Q3... or sub-parts like Q3(a), Q3(b), use those exact labels).
+   - Never invent unlisted question numbers, and never alter question maxMarks weights.
+   - Internal-choice (OR) questions are the one exception: always add the attempted alternative's label (see INTERNAL CHOICE rule below).
+5. MATH NOTATION IN OUTPUT: ${PLAIN_MATH_NOTATION_RULE}
+6. MCQ FIELDS: For every MCQ / Assertion-Reason question, fill "studentOption" and "correctOption" with the option letters (A-D)${isShortReport ? '.' : '; use null for other questions.'}
+7. ${isShortReport ? SHORT_GRADING_RULES : SHARED_GRADING_RULES}
+${subjectDirectives}
+
+${markingScheme ? `--- OFFICIAL MARKING SCHEME & QUESTION RUBRIC ---\n${markingScheme}\n` : (questions ? `--- EXAM QUESTIONS ---\n${questions}\n` : "")}
+${otherInstructions ? `\n--- TEACHER OVERRIDE INSTRUCTIONS ---\n${otherInstructions}\n` : ""}
+
+${outputSchema}`;
     }
 
     // Package each student into an inline GenerateContentRequest
@@ -867,6 +890,7 @@ ${promptBase}`;
                 pageCount: Array.isArray(s.pages) ? s.pages.length : 1 
             })),
             maxMarks: Number(maxMarks) || 40,
+            reportStyle,
             status: data.state || "JOB_STATE_PENDING",
             gcsInputUri: gcsInputUri,
             gcsOutputDirectory: outputPrefix,
@@ -890,6 +914,7 @@ ${promptBase}`;
             displayName: data.displayName || displayName,
             state: data.state || "JOB_STATE_PENDING",
             studentCount: students.length,
+            reportStyle,
             createTime: data.createTime || new Date().toISOString(),
             authAudit
         });

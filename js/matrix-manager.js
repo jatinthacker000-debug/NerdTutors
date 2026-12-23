@@ -1,6 +1,6 @@
 import { formatExamName } from './student-progress-chart.js';
 import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
-import { getQuestionTopic } from './report-card/report-builder.js?v=11';
+import { getQuestionTopic, shortAnswerNote } from './report-card/report-builder.js?v=12';
 import { studentKey, latestAttempts, bandOf, WEAK_BELOW, STRONG_FROM } from './analysis-rules.js?v=1';
 // ============================================
 // QUESTION PERFORMANCE MATRIX MODULE
@@ -397,7 +397,7 @@ export function buildQuestionIndex(studentResults) {
                 score: Number(qItem.score) || 0,
                 maxMarks: Number(qItem.maxMarks) || qRecord.maxMarks,
                 feedback: qItem.feedback || 'No remarks provided.',
-                studentAnswerText: qItem.studentAnswerText || qItem.studentAnswer || '(No written text recorded)',
+                studentAnswerText: qItem.studentAnswerText || qItem.studentAnswer || (studentResult.reportStyle === 'short' ? shortAnswerNote(qItem) : '(No written text recorded)'),
                 improvements: qItem.improvements || [],
                 questionText: qItem.questionText || qItem.text || ''
             });

@@ -161,6 +161,7 @@ erDiagram
 | `improvements` | `array<string>` | Yes | 1-2 high-impact actionable improvement tips (max 15 words each). |
 | `breakdown` / `results` | `array<object>` | Yes | Array of leaf-level question performance items (schema below). |
 | `modelUsed` | `string` | Yes | Model identifier: `'gemini-4-argon'` (primary) or `'gemini-3.8-flash'`. |
+| `reportStyle` | `string` | No | `"short"` when the batch was checked with a short report (no points, quotes or tips); absent for detailed reports. Short results also carry `breakdown[].attempted`. |
 | `tokenUsage` | `object` \| `null` | No | Audit ledger: `promptTokens`, `cachedTokens`, `completionTokens`, `totalTokens`, `costInr`, `costUsd`. |
 | `isBatchEvaluated` | `boolean` | No | `true` if generated via asynchronous Vertex AI Batch Prediction. |
 | `batchId` | `string` | No | Google Cloud Batch resource identifier if evaluated via batch. |
