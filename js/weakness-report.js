@@ -17,7 +17,7 @@
 //   Strong 75%+, Average 50–74%, Weak below 50%.
 // ============================================
 
-import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=11';
+import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=12';
 import { studentKey, resultPct, toTime, resultTime, resultMarks, latestAttempts, overallPct, bandOf, isWeak, isStrong, pointMarksLost } from './analysis-rules.js?v=1';
 
 

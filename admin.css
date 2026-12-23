@@ -3108,3 +3108,21 @@
 /* Bundle Evaluation: date-wise collapsible batch sections */
 .batch-date-section > summary::-webkit-details-marker { display: none; }
 .batch-date-section > summary:hover { background: #f1f5f9 !important; }
+
+/* Bundle evaluation: detailed / short report choice */
+.bundle-style-option {
+    flex: 1 1 260px;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.75rem 0.9rem;
+    background: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    cursor: pointer;
+}
+.bundle-style-option input { width: auto; margin: 0.2rem 0 0; accent-color: #4f46e5; flex: none; }
+.bundle-style-option strong { display: block; color: #0f172a; font-size: 0.9rem; }
+.bundle-style-option small { display: block; color: #64748b; font-size: 0.8rem; line-height: 1.4; margin-top: 0.15rem; }
+.bundle-style-option:has(input:checked) { border-color: #4f46e5; background: #eef2ff; }
+.bundle-style-option:has(input:focus-visible) { outline: 2px solid #4f46e5; outline-offset: 2px; }

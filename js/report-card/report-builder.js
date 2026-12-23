@@ -807,9 +807,16 @@ export function resolveMeta(res = {}, session = null, schemeText = '') {
 export const CHAPTER_GROUPING_MIN = 4;
 
 const BLANK_RE = /\b(?:not\s+attempted|unattempted|did\s+not\s+attempt|left\s+blank|no\s+answer|not\s+answered|blank)\b/i;
+/** What to show as the student's answer when a short report recorded no quote. */
+export function shortAnswerNote(q = {}) {
+    if (q.studentOption) return `Option (${q.studentOption})`;
+    return q.attempted === false ? 'Not attempted' : '(Not recorded in a short report)';
+}
 /** True when the student wrote nothing for a question (not just a wrong answer). */
 export function isLeftBlank(q) {
     if (!q || q.score > 0) return false;
+    // A short report has no quotes; the checker marks blank answers itself
+    if (q.shortReport) return q.attempted === false;
     // The checker quotes the student's words wherever marks were lost ("" only when nothing was written)
     const quoted = (t) => { const v = String(t || '').trim(); return Boolean(v) && !BLANK_RE.test(v); };
     return !(quoted(q.studentAnswer) || quoted(q.studentOption)
@@ -824,6 +831,8 @@ export function parseR14(res = {}, schemeText = '', session = null) {
     const textSource = typeof res.rawOutput === 'string' ? res.rawOutput : '';
     const textParsed = parseR14Text(textSource);
     const schemeTopics = parseSchemeTopicMap(schemeText);
+    // Checked with "Short report": marks and one line per question, no points or quotes
+    const shortReport = res.reportStyle === 'short';
 
     const questions = items.map((q, idx) => {
         const qNum = normQ(q.questionNumber || q.qNum || q.number || `Q${idx + 1}`) || `Q${idx + 1}`;
@@ -850,6 +859,8 @@ export function parseR14(res = {}, schemeText = '', session = null) {
             qNum,
             index: idx,
             teacherEdited: q.teacherEdited || null,
+            shortReport,
+            attempted: q.attempted,
             originalLabel: q.questionNumber || qNum,
             questionText: q.questionText || '',
             max,
@@ -892,7 +903,7 @@ export function parseR14(res = {}, schemeText = '', session = null) {
     const total = res.score !== undefined && res.score !== null && res.score !== '' ? toNum(res.score) : (textParsed.total !== null ? textParsed.total : sumQ);
     const maxTotal = toNum(res.maxMarks, 0) || maxQ || 1;
 
-    return { questions, extraPoints, total, maxTotal, sumQ, stated: textParsed.total };
+    return { questions, extraPoints, total, maxTotal, sumQ, stated: textParsed.total, shortReport };
 }
 
 // ---------- validation ----------
@@ -928,7 +939,7 @@ export function validateReportDetailed(parsed) {
                 const extraTxt = extra ? ` + extra ${fmtMarks(extra)}` : '';
                 add(q.qNum, 'sum', `${q.qNum}: point marks add to ${fmtMarks(pSum)}${extraTxt}, but the question was given ${fmtMarks(q.score)}.`);
             }
-        } else if (!teacherSetMarks && q.score > 0 && q.max > 1 && q.score < q.max - 0.001 && !near(extra, q.score)) {
+        } else if (!q.shortReport && !teacherSetMarks && q.score > 0 && q.max > 1 && q.score < q.max - 0.001 && !near(extra, q.score)) {
             // MCQs (1 mark) are a single answer key, so they need no P# breakdown.
             // Full-mark questions carry no points (the grader lists them only where marks were lost).
             const unlinked = q.score - extra;
@@ -1050,14 +1061,16 @@ function renderFullLine(q, extras, tag = '') {
 function renderMcqLine(q, schemeText, tag = '') {
     const key = cleanModelPoints(schemeText, q.qNum, []).map(m => m.text)[0] || '';
     const p = q.points[0];
-    const chose = p && p.quote ? p.quote : stripQuotes(q.studentAnswer || '');
+    const chose = p && p.quote ? p.quote : (stripQuotes(q.studentAnswer || '') || (q.shortReport && key ? q.studentOption : ''));
     const why = p && p.reason ? p.reason : (q.feedback ? stripMarkdown(q.feedback) : '');
+    // Without a quote, a wrong answer in a short report must not read as "Not attempted"
+    const noQuote = q.shortReport && !q.blank ? `— ${escM(why) || 'Wrong answer'}` : '— Not attempted';
     return `
         <div class="q-line wrong-line">
             <span class="q-line-num">${esc(q.qNum)}</span>
             <span class="q-line-tick">✗</span>
             <span class="q-line-score">${fmtMarks(q.score)}/${fmtMarks(q.max)}</span>
-            <span class="q-line-pts">${chose ? `— You wrote <em>"${escM(chose)}"</em>` : '— Not attempted'}${key ? ` · <strong>Correct: ${escM(key)}</strong>` : (why ? ` · ${escM(why)}` : '')}</span>${tag}
+            <span class="q-line-pts">${chose ? `— You wrote <em>"${escM(chose)}"</em>` : noQuote}${key ? ` · <strong>Correct: ${escM(key)}</strong>` : (why && (chose || !q.shortReport) ? ` · ${escM(why)}` : '')}</span>${tag}
             <span class="q-line-topic">${esc(q.topic)}</span>
         </div>`;
 }
@@ -1186,7 +1199,7 @@ export function buildReportHtml(res = {}, session = null, schemeText = '', optio
                 <table class="topic-table">
                     <thead><tr><th>Question</th><th>Student's words</th><th>Given</th></tr></thead>
                     <tbody>${parsed.extraPoints.map(e => `<tr><td>${esc(e.questionNumber || '?')}</td><td><em>"${esc(e.quote)}"</em></td><td>${fmtMarks(e.marks)}</td></tr>`).join('')}</tbody>
-                </table>` : '<p class="muted" style="margin:0.25rem 0 0;">None.</p>'}
+                </table>` : `<p class="muted" style="margin:0.25rem 0 0;">${parsed.shortReport ? 'Not listed: this paper was checked with a short report.' : 'None.'}</p>`}
         </div>
         <div class="report-block warn-box ${warnings.length ? 'has-warn' : 'ok'}">
             <h3 class="section-title compact teacher">${warnings.length ? '⚠️ Validation Warnings' : '✅ Validation Checks Passed'}</h3>
