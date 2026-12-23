@@ -15,6 +15,7 @@ export async function resolve(spec, ctx, next) {
 }`;
 register('data:text/javascript,' + encodeURIComponent(hooks));
 const { buildInsightsModel, buildWrongQuestionsData, renderWrongQuestions, wrongQuestionsText, buildWrongQuestionsPrintHtml } = await import('../js/teacher-insights.js');
+const { wrongQuestionStudents } = await import('../js/teacher-insights.js');
 
 const sessions = [{
     id: 's1', name: 'Unit Test 1', class: 'Class 10th', subject: 'Social Science', examDate: '2026-11-01',
@@ -66,6 +67,22 @@ for (const out of [html, print, text]) {
 }
 assert.match(text, /Q2\. Explain the causes of the French Revolution\.\n2 wrong: Riya, Zoya/);
 assert.match(html, /class="wq-count"[^>]*>2 wrong</, 'count badge next to the question');
+
+// Filter to one student: only their wrong questions, question-paper order, no names or counts
+assert.deepEqual(wrongQuestionStudents(m).map(s => `${s.name}:${s.count}`), ['aman:1', 'Riya:1', 'Zoya:1'], 'students with wrong questions, A–Z');
+const zoya = wrongQuestionStudents(m).find(s => s.name === 'Zoya').key;
+const one = buildWrongQuestionsData(m, sessions, { student: zoya });
+assert.deepEqual(one[0].questions.map(q => q.qNum), ['Q2'], 'only Zoya\'s wrong question');
+const oneHtml = renderWrongQuestions(one, { studentName: 'Zoya' });
+assert.match(oneHtml, /Zoya <span class="ti-sub">1 question to revise/);
+assert.ok(!oneHtml.includes('wq-count') && !oneHtml.includes('wq-name') && !oneHtml.includes('Riya'), 'no badge, no other names');
+assert.equal(wrongQuestionsText(one, { studentName: 'Zoya' }), '*Zoya* – questions to revise\n\nQ2. Explain the causes of the French Revolution.');
+assert.match(buildWrongQuestionsPrintHtml(one, { grade: 'Class 10th', subject: 'x', test: 'y', batch: 'z', date: 'd' }, { studentName: 'Zoya' }), /<title>Questions to Revise - Zoya<\/title>/);
+// Several wrong questions for one student come in paper order, not class frequency
+const multi = buildInsightsModel([row('x1', 'A', [0, 3, 0]), row('x2', 'B', [1, 3, 1]), row('x3', 'C', [1, 3, 0])], sessions, { grade: 'Class 10th' });
+const keyA = wrongQuestionStudents(multi).find(s => s.name === 'A').key;
+assert.deepEqual(buildWrongQuestionsData(multi, sessions)[0].questions.map(q => q.qNum), ['Q3', 'Q1'], 'class view: most wrong first');
+assert.deepEqual(buildWrongQuestionsData(multi, sessions, { student: keyA })[0].questions.map(q => q.qNum), ['Q1', 'Q3'], 'student view: paper order');
 
 // Question paper missing: still listed, with a note
 const noPaper = buildWrongQuestionsData(m, [{ ...sessions[0], questions: '' }]);
