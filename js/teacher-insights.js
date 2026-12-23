@@ -8,6 +8,7 @@
 //   E. Test-by-test comparison      — when 2+ tests are ticked: each student and topic per test
 //   F. Questions students got wrong — each question (text only, no answers) + who lost marks on it
 //   G. Question analysis            — difficulty, strong-vs-weak separation, skipped, MCQ traps
+//   H. Skipped questions by student — who leaves questions blank, and whether near the end of the paper
 //
 // Everything is computed in the browser from results already loaded on the
 // dashboard. No AI calls, no extra cost.
@@ -127,7 +128,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         tAgg.results.push(r);
 
         const key = studentKey(r.studentName);
-        if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), topicTests: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0 });
+        if (!students.has(key)) students.set(key, { key, name: String(r.studentName || 'Student').trim(), batch: batchOf(r), got: 0, max: 0, tests: [], results: [], topics: new Map(), topicTests: new Map(), types: new Map(), missed: new Map(), halfLost: 0, missingLost: 0, skips: [], qCount: 0 });
         const st = students.get(key);
 
         const testPct = resultPct(r);
@@ -135,7 +136,8 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         st.tests.push({ testId, name: testName, subject: subjectOf(r), time: tAgg.time || resultTime(r), pct: testPct, score: parsed.total, max: parsed.maxTotal, resultId: r.id });
         tAgg.n += 1;
 
-        parsed.questions.forEach(q => {
+        const nQ = parsed.questions.length;
+        parsed.questions.forEach((q, qi) => {
             const type = qTypeOf(q.max);
             st.got += q.score; st.max += q.max;
             tAgg.got += q.score; tAgg.max += q.max;
@@ -204,7 +206,11 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             QA.max = Math.max(QA.max, q.max);
             const correctOpt = optLetter(raw.correctOption);
             if (correctOpt && !QA.correct) QA.correct = correctOpt;
-            if (q.max > 0) QA.rows.push({ key, name: st.name, score: q.score, max: q.max, testPct, blank: isLeftBlank(q), opt: optLetter(q.studentOption) });
+            const blank = q.max > 0 && isLeftBlank(q);
+            if (q.max > 0) QA.rows.push({ key, name: st.name, score: q.score, max: q.max, testPct, blank, opt: optLetter(q.studentOption) });
+            // skipped questions by student; pos = where the question sits in the paper (0 = first, 1 = last)
+            if (q.max > 0) st.qCount += 1;
+            if (blank) st.skips.push({ testId, testName, qNum: q.qNum, max: q.max, pos: nQ > 1 ? qi / (nQ - 1) : 0 });
             qStats.set(qk, QA);
 
             // types (student + class)
@@ -346,6 +352,12 @@ export function nextStepsFor(st, model) {
     if (mcq && mcq.pct !== null && isWeak(mcq.pct)) {
         const cls = classType.get('MCQ');
         steps.push(`Revise key terms and re-check MCQ options — MCQ accuracy ${pctText(mcq.pct)}${cls !== undefined && cls !== null ? ` (class ${pctText(cls)})` : ''}.`);
+    }
+    const sk = skipSummaryFor(st);
+    if (sk.pattern === 'end') {
+        steps.push(`Practise timed papers — left ${sk.count} question(s) blank near the end of the paper (${fmtMarks(sk.marks)} marks).`);
+    } else if (sk.count >= 2) {
+        steps.push(`Attempt every question — left ${sk.count} blank (${fmtMarks(sk.marks)} marks); even a partial answer can earn marks.`);
     }
     if (st.trend !== null && st.trend <= -10) {
         steps.push(`Score dropped ${Math.round(-st.trend)} points in the latest test — check in with the student.`);
@@ -994,6 +1006,11 @@ function render() {
             <h4>🔬 Question analysis <span class="ti-sub">every question, in paper order</span></h4>
             <p class="ti-desc">How hard each question was, whether it separated strong from weak students, how many left it blank, and the wrong MCQ option most chosen.</p>
             ${renderQuestionAnalysis(m)}
+        </div>
+        <div class="ti-sec">
+            <h4>⏭️ Skipped questions by student <span class="ti-sub">left blank, not answered wrongly</span></h4>
+            <p class="ti-desc">Who leaves questions blank, how many marks that costs, and whether the blanks come at the end of the paper (time) or are spread out (didn't know).</p>
+            ${renderSkipped(m)}
         </div>`}
     `;
 }
@@ -1020,6 +1037,67 @@ function openStudentCard(key) {
 
 function closeStudentCard() {
     document.getElementById('tiCardOverlay')?.remove();
+}
+
+// ---------- skipped questions by student ----------
+// A question is "skipped" when the student left it blank (same rule as the report card),
+// not when they answered it wrongly. Where the blanks sit in the paper hints at the cause:
+//   - most of them in the last quarter of the paper  -> may be running out of time
+//   - spread through the paper                       -> likely did not know those answers
+// The pattern needs 2+ blanks; one blank says too little.
+
+export const SKIP_LATE_POS = 0.75;   // a blank in the last quarter of the paper is "late"
+export const SKIP_LATE_SHARE = 0.6;  // this share of late blanks reads as time trouble
+
+/** Skipped-question summary for one student (exported for tests). */
+export function skipSummaryFor(st) {
+    const skips = st.skips || [];
+    const marks = skips.reduce((a, s) => a + s.max, 0);
+    const late = skips.filter(s => s.pos >= SKIP_LATE_POS).length;
+    const pattern = skips.length < 2 ? '' : late / skips.length >= SKIP_LATE_SHARE ? 'end' : 'spread';
+    return { count: skips.length, of: st.qCount || 0, marks, late, pattern, skips };
+}
+
+export function skippedStudents(m) {
+    return m.students
+        .map(st => ({ st, s: skipSummaryFor(st) }))
+        .filter(x => x.s.count)
+        .sort((a, b) => b.s.count - a.s.count || b.s.marks - a.s.marks || a.st.name.localeCompare(b.st.name));
+}
+
+const PATTERN_TEXT = {
+    end: ['ti-avg', '⏱️ Near the end', 'Most blanks are in the last quarter of the paper: may be running out of time.'],
+    spread: ['ti-weak', '❓ Spread out', 'Blanks are spread through the paper: likely did not know these answers.']
+};
+
+export function renderSkipped(m) {
+    const list = skippedStudents(m);
+    if (!list.length) return '<div class="ti-empty ti-ok">✅ No student left a question blank.</div>';
+    const multi = m.tests.length > 1;
+    const nEnd = list.filter(x => x.s.pattern === 'end').length;
+    const nSpread = list.filter(x => x.s.pattern === 'spread').length;
+    return `
+        <div class="sk-summary">
+            <span><b>${list.length}</b> of ${m.students.length} student${m.students.length === 1 ? '' : 's'} left at least one question blank</span>
+            ${nEnd ? `<span class="ti-pill ti-avg">⏱️ ${nEnd} student${nEnd === 1 ? '' : 's'} may be running out of time</span>` : ''}
+            ${nSpread ? `<span class="ti-pill ti-weak">❓ ${nSpread} student${nSpread === 1 ? ' skips' : 's skip'} questions they may not know</span>` : ''}
+        </div>
+        <div class="ti-scroll"><table class="ti-table sk-table">
+            <thead><tr><th>Student</th><th class="ti-num">Skipped</th><th class="ti-num">Marks left blank</th><th>Where in the paper</th><th>Questions left blank</th></tr></thead>
+            <tbody>${list.map(({ st, s }) => {
+                const p = PATTERN_TEXT[s.pattern];
+                const byTest = new Map();
+                s.skips.forEach(k => { const e = byTest.get(k.testId) || { name: k.testName, qs: [] }; e.qs.push(k.qNum); byTest.set(k.testId, e); });
+                const qs = [...byTest.values()].map(e => `${multi ? `<span class="ti-sub">${esc(e.name)}:</span> ` : ''}${e.qs.slice().sort(naturalQSort).map(esc).join(', ')}`).join('<br>');
+                return `<tr>
+                    <td class="ti-name"><button type="button" class="ti-link" data-ti-student="${esc(st.key)}">${esc(st.name)}</button><div class="ti-sub">${esc(st.batch)}</div></td>
+                    <td class="ti-num"><b>${s.count}</b> <span class="ti-sub">of ${s.of}</span></td>
+                    <td class="ti-num">${fmtMarks(s.marks)}</td>
+                    <td>${p ? `<span class="ti-pill ${p[0]}" title="${esc(p[2])}">${p[1]}</span>` : '<span class="ti-sub">—</span>'}</td>
+                    <td class="sk-qs">${qs}</td>
+                </tr>`; }).join('')}</tbody>
+        </table></div>
+        <div class="ti-hint">⏱️ Near the end: most blanks are in the last quarter of the paper, so give timed practice papers. ❓ Spread out: likely did not know those answers, so revise those topics and encourage a partial answer, which can still earn marks.</div>`;
 }
 
 // ---------- question analysis ----------
@@ -1883,6 +1961,10 @@ export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
                 <h4>🔬 Question analysis</h4>
                 ${renderQuestionAnalysis(m)}
             </div>
+            <div class="ti-sec">
+                <h4>⏭️ Skipped questions by student</h4>
+                ${renderSkipped(m)}
+            </div>
         </div>`;
     if (withCards) {
         m.students.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach(st => {
@@ -2111,6 +2193,8 @@ const STYLES = `
 .qa-chip { background: #fff; border: 1px solid #cbd5e1; border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.78rem; color: #334155; }
 .qa-test-h { margin: 0.9rem 0 0.35rem; color: #1e3c72; }
 .qa-skip { display: inline-block; min-width: 1.6rem; text-align: center; background: #fef3c7; color: #92400e; border-radius: 999px; font-weight: 800; font-size: 0.78rem; padding: 0.05rem 0.4rem; cursor: help; }
+.sk-summary { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; font-size: 0.88rem; color: #334155; margin-bottom: 0.6rem; }
+.sk-qs { font-size: 0.82rem; color: #334155; }
 .wq-filter { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #334155; margin-bottom: 0.4rem; }
 .wq-filter select { padding: 0.35rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; min-width: 14rem; }
 .wq-student-h { margin: 0.4rem 0 0.2rem; color: #991b1b; font-size: 1.05rem; }
