@@ -1034,8 +1034,8 @@ export function renderWrongQuestions(data, { print = false } = {}) {
             ${many ? `<h4 class="wq-test-h">${esc(t.testName || 'Test')} <span class="ti-sub">${t.questions.length} question${t.questions.length === 1 ? '' : 's'}</span></h4>` : ''}
             ${t.questions.map(q => `
             <div class="wq-item">
-                <div class="wq-q"><span class="wq-num">${esc(qLabel(q.qNum))}</span><span class="wq-text">${q.text ? esc(q.text) : '<span class="ti-sub">(question text not saved for this test)</span>'}</span></div>
-                <div class="wq-meta ti-sub">${fmtMarks(q.max)} mark${q.max === 1 ? '' : 's'}${q.topic ? ' · ' + esc(q.topic) : ''} · <b>${q.wrong.length} of ${q.n}</b> student${q.n === 1 ? '' : 's'} lost marks</div>
+                <div class="wq-q"><span class="wq-num">${esc(qLabel(q.qNum))}</span><span class="wq-text">${q.text ? esc(q.text) : '<span class="ti-sub">(question text not saved for this test)</span>'}</span><span class="wq-count" title="${q.wrong.length} of ${q.n} students lost marks">${q.wrong.length} wrong</span></div>
+                <div class="wq-meta ti-sub">${fmtMarks(q.max)} mark${q.max === 1 ? '' : 's'}${q.topic ? ' · ' + esc(q.topic) : ''} · ${q.wrong.length} of ${q.n} student${q.n === 1 ? '' : 's'} lost marks</div>
                 <div class="wq-names">${q.wrong.map(s => `<span class="wq-name">${esc(s.name)}</span>`).join(print ? ', ' : '')}</div>
             </div>`).join('')}
         </div>`).join('');
@@ -1045,7 +1045,7 @@ export function renderWrongQuestions(data, { print = false } = {}) {
 export function wrongQuestionsText(data) {
     return data.map(t => [
         data.length > 1 ? `*${t.testName || 'Test'}*` : '',
-        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}\nStudents: ${q.wrong.map(s => s.name).join(', ')}`)
+        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}\n${q.wrong.length} wrong: ${q.wrong.map(s => s.name).join(', ')}`)
     ].filter(Boolean).join('\n\n')).join('\n\n');
 }
 
@@ -1635,6 +1635,7 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 .tip-wq .wq-test + .wq-test { break-before: page; }
 .tip-wq .wq-test-h { font-size: 19px; }
 .tip-wq .wq-q { font-size: 16px; }
+.tip-wq .wq-count { font-size: 14px; border: 1.5px solid #991b1b; }
 .tip-wq .wq-names { font-size: 15px; display: block; }
 .tip-wq .wq-name { background: none; border: 0; padding: 0; color: #0f172a; font-size: 15px; font-weight: 700; }
 .tip-wq .wq-meta, .tip-wq .wq-names { margin-left: 0; }
@@ -1915,7 +1916,8 @@ const STYLES = `
 .wq-item:last-child { border-bottom: 0; }
 .wq-q { display: flex; gap: 0.55rem; align-items: baseline; font-size: 0.95rem; color: #0f172a; line-height: 1.45; }
 .wq-num { flex: 0 0 auto; font-weight: 800; color: #1e3c72; min-width: 2.6rem; }
-.wq-text { white-space: pre-line; }
+.wq-text { flex: 1 1 auto; white-space: pre-line; }
+.wq-count { flex: 0 0 auto; margin-left: auto; background: #dc2626; color: #fff; border-radius: 999px; padding: 0.1rem 0.65rem; font-size: 0.8rem; font-weight: 800; white-space: nowrap; }
 .wq-meta { margin: 0.2rem 0 0.35rem 3.15rem; }
 .wq-names { margin-left: 3.15rem; display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .wq-name { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.82rem; font-weight: 700; }

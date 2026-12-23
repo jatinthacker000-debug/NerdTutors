@@ -64,7 +64,8 @@ for (const out of [html, print, text]) {
     assert.ok(!out.includes('Financial crisis'), 'no marking-scheme points');
     assert.ok(out.includes('Zoya'), 'names shown');
 }
-assert.match(text, /Q2\. Explain the causes of the French Revolution\.\nStudents: Riya, Zoya/);
+assert.match(text, /Q2\. Explain the causes of the French Revolution\.\n2 wrong: Riya, Zoya/);
+assert.match(html, /class="wq-count"[^>]*>2 wrong</, 'count badge next to the question');
 
 // Question paper missing: still listed, with a note
 const noPaper = buildWrongQuestionsData(m, [{ ...sessions[0], questions: '' }]);
