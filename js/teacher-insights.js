@@ -7,6 +7,7 @@
 //   D. Per-student action card      — weak topics, missed points, trend, next steps
 //   E. Test-by-test comparison      — when 2+ tests are ticked: each student and topic per test
 //   F. Questions students got wrong — each question (text only, no answers) + who lost marks on it
+//   G. Question analysis            — difficulty, strong-vs-weak separation, skipped, MCQ traps
 //
 // Everything is computed in the browser from results already loaded on the
 // dashboard. No AI calls, no extra cost.
@@ -20,7 +21,7 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=13';
+import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD, isLeftBlank } from './report-card/report-builder.js?v=13';
 import { band, bandColor } from './analytics-insights.js?v=14';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
 
@@ -97,6 +98,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
     const points = new Map();
     const tests = new Map();
     const qWrong = new Map(); // `${testId}|${qNum}` -> who lost marks on that question
+    const qStats = new Map(); // `${testId}|${qNum}` -> every student's marks on it (question analysis)
     let hasPoints = false;
     let shortPapers = 0; // checked with "Short report": they have marks but no point list
     // Full-mark answers carry no point list (the grader writes points only where marks were lost).
@@ -195,6 +197,15 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             if (!QW.questionText && q.questionText) QW.questionText = q.questionText;
             if (q.max > 0 && q.score < q.max - 1e-9) QW.wrong.set(key, { key, name: st.name, score: q.score, max: q.max });
             qWrong.set(qk, QW);
+
+            // question analysis: one row per student
+            const raw = (r.breakdown || r.results)[q.index] || {};
+            const QA = qStats.get(qk) || { testId, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, topic: q.topic, correct: '', rows: [] };
+            QA.max = Math.max(QA.max, q.max);
+            const correctOpt = optLetter(raw.correctOption);
+            if (correctOpt && !QA.correct) QA.correct = correctOpt;
+            if (q.max > 0) QA.rows.push({ key, name: st.name, score: q.score, max: q.max, testPct, blank: isLeftBlank(q), opt: optLetter(q.studentOption) });
+            qStats.set(qk, QA);
 
             // types (student + class)
             const sTy = st.types.get(type) || { got: 0, max: 0 };
@@ -296,6 +307,8 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             .sort((a, b) => (a.testTime - b.testTime) || String(a.testName).localeCompare(String(b.testName))
                 // most students wrong first; ties: higher share wrong, then question-paper order
                 || (b.wrong.length - a.wrong.length) || (b.wrong.length / b.n - a.wrong.length / a.n) || naturalQSort(a.qNum, b.qNum)),
+        questionStats: [...qStats.values()].filter(Q => Q.rows.length).map(analyseQuestion)
+            .sort((a, b) => (a.testTime - b.testTime) || String(a.testName).localeCompare(String(b.testName)) || naturalQSort(a.qNum, b.qNum)),
         hasPoints,
         shortPapers,
         classPct: overallPct(rows),
@@ -976,6 +989,11 @@ function render() {
             <h4>🧠 Knowledge gap or answer-writing gap?</h4>
             <p class="ti-desc">Accuracy by question type, and the marking-scheme points the class misses most.</p>
             ${renderPoints(m)}
+        </div>
+        <div class="ti-sec">
+            <h4>🔬 Question analysis <span class="ti-sub">every question, in paper order</span></h4>
+            <p class="ti-desc">How hard each question was, whether it separated strong from weak students, how many left it blank, and the wrong MCQ option most chosen.</p>
+            ${renderQuestionAnalysis(m)}
         </div>`}
     `;
 }
@@ -1002,6 +1020,120 @@ function openStudentCard(key) {
 
 function closeStudentCard() {
     document.getElementById('tiCardOverlay')?.remove();
+}
+
+// ---------- question analysis ----------
+// For every question of every selected test:
+//   - class score and difficulty, on the shared bands (Easy 75%+, Medium 50–74%, Hard below 50%)
+//   - does it separate strong and weak students? Top ~27% of the class (by test score)
+//     minus bottom ~27%, on this question, in percentage points. Needs 6+ students.
+//     Negative = weak students did better: the question or its marking may be off.
+//   - how many students left it blank (skipped), not just got it wrong
+//   - MCQs: the wrong option most students chose (a common misconception)
+
+export const QA_HARD_PCT = WEAK_BELOW;              // same bands as every other page
+export const QA_EASY_PCT = STRONG_THRESHOLD * 100;
+export const QA_MIN_STUDENTS = 6;
+
+const optLetter = (v) => { const m = String(v || '').trim().match(/^\(?([A-Da-d])\)?(?![a-z])/); return m ? m[1].toUpperCase() : ''; };
+
+/** Per-question statistics from the rows collected in buildInsightsModel (exported for tests). */
+export function analyseQuestion(Q) {
+    const rows = Q.rows;
+    const n = rows.length;
+    const got = rows.reduce((a, r) => a + r.score, 0);
+    const max = rows.reduce((a, r) => a + r.max, 0);
+    const qPct = pct(got, max);
+    const difficulty = qPct === null ? '' : qPct >= QA_EASY_PCT ? 'Easy' : qPct >= QA_HARD_PCT ? 'Medium' : 'Hard';
+
+    let separation = null, strongPct = null, weakPct = null;
+    const ranked = rows.filter(r => r.testPct !== null && r.testPct !== undefined).sort((a, b) => b.testPct - a.testPct);
+    if (ranked.length >= QA_MIN_STUDENTS) {
+        const k = Math.max(2, Math.round(ranked.length * 0.27));
+        const avg = (list) => pct(list.reduce((a, r) => a + r.score, 0), list.reduce((a, r) => a + r.max, 0)) || 0;
+        strongPct = avg(ranked.slice(0, k));
+        weakPct = avg(ranked.slice(-k));
+        separation = strongPct - weakPct;
+    }
+    const separates = separation === null ? '' : separation < 0 ? 'reverse' : separation < 15 ? 'low' : separation < 30 ? 'ok' : 'good';
+
+    const skipped = rows.filter(r => r.blank).map(r => r.name).sort((a, b) => a.localeCompare(b));
+
+    let trap = null;
+    const isMcq = Boolean(Q.correct) || rows.some(r => r.opt);
+    if (isMcq) {
+        const tally = new Map();
+        rows.forEach(r => {
+            if (!r.opt || r.score >= r.max || (Q.correct && r.opt === Q.correct)) return;
+            tally.set(r.opt, (tally.get(r.opt) || 0) + 1);
+        });
+        const top = [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+        if (top) trap = { opt: top[0], count: top[1] };
+    }
+    return {
+        testId: Q.testId, testName: Q.testName, testTime: Q.testTime, qNum: Q.qNum, topic: Q.topic, max: Q.max,
+        n, pct: qPct, difficulty, separation, strongPct, weakPct, separates, skipped, isMcq, correct: Q.correct || '', trap
+    };
+}
+
+/** Short "what to look at" lists for the top of the section (exported for tests). */
+export function questionFlags(list) {
+    const many = new Set(list.map(q => q.testId)).size > 1;
+    const lbl = (q) => `${q.qNum}${many ? ` (${q.testName})` : ''}`;
+    return {
+        hard: list.filter(q => q.difficulty === 'Hard').sort((a, b) => a.pct - b.pct).map(q => ({ q, label: lbl(q), note: pctText(q.pct) })),
+        reverse: list.filter(q => q.separates === 'reverse').sort((a, b) => a.separation - b.separation).map(q => ({ q, label: lbl(q), note: `strong ${pctText(q.strongPct)} · weak ${pctText(q.weakPct)}` })),
+        skipped: list.filter(q => q.skipped.length >= Math.max(2, Math.ceil(q.n * 0.2))).sort((a, b) => b.skipped.length - a.skipped.length).map(q => ({ q, label: lbl(q), note: `${q.skipped.length} of ${q.n}` })),
+        traps: list.filter(q => q.trap && q.trap.count >= Math.max(2, Math.ceil(q.n * 0.3))).sort((a, b) => b.trap.count - a.trap.count).map(q => ({ q, label: lbl(q), note: `${q.trap.count} chose (${q.trap.opt})` }))
+    };
+}
+
+const SEP_TEXT = {
+    good: ['ti-good', '✓ Yes'],
+    ok: ['ti-avg', 'Somewhat'],
+    low: ['ti-neutral', 'Hardly'],
+    reverse: ['ti-weak', '⚠ Reverse']
+};
+const DIFF_CLS = { Easy: 'ti-good', Medium: 'ti-avg', Hard: 'ti-weak' };
+
+function renderFlagList(title, hint, items, max = 6) {
+    if (!items.length) return '';
+    const shown = items.slice(0, max);
+    return `<div class="qa-flag"><div class="qa-flag-h">${title}</div><div class="qa-flag-items">${shown.map(f => `<span class="qa-chip"><b>${esc(f.label)}</b> ${esc(f.note)}</span>`).join('')}${items.length > max ? `<span class="ti-sub">+${items.length - max} more</span>` : ''}</div><div class="ti-sub">${hint}</div></div>`;
+}
+
+export function renderQuestionAnalysis(m) {
+    const list = m.questionStats || [];
+    if (!list.length) return '<div class="ti-empty">No question data for this choice.</div>';
+    const f = questionFlags(list);
+    const flags = [
+        renderFlagList('🧗 Hardest questions', `Class scored below ${QA_HARD_PCT}%. Re-teach these first.`, f.hard),
+        renderFlagList('⚠ Check these questions', 'Weak students did better than strong ones. The question may be unclear, or the marking may be off.', f.reverse),
+        renderFlagList('⏭️ Often skipped', 'Left blank by many students. Often a time-management or confidence problem, not just a knowledge gap.', f.skipped),
+        renderFlagList('🪤 MCQ traps', 'Many students chose the same wrong option. Talk through why that option is wrong.', f.traps)
+    ].filter(Boolean).join('');
+    const tests = new Map();
+    list.forEach(q => { const t = tests.get(q.testId) || { name: q.testName, qs: [] }; t.qs.push(q); tests.set(q.testId, t); });
+    const many = tests.size > 1;
+    const anyMcq = list.some(q => q.isMcq);
+    const tables = [...tests.values()].map(t => `
+        ${many ? `<h5 class="qa-test-h">${esc(t.name)}</h5>` : ''}
+        <div class="ti-scroll"><table class="ti-table qa-table">
+            <thead><tr><th>Q</th><th>Topic</th><th class="ti-num">Marks</th><th class="ti-num">Class score</th><th>Difficulty</th><th title="Did the strongest students score more on it than the weakest?">Separates strong &amp; weak?</th><th class="ti-num">Skipped</th>${anyMcq ? '<th>Most-chosen wrong option</th>' : ''}</tr></thead>
+            <tbody>${t.qs.slice().sort((a, b) => naturalQSort(a.qNum, b.qNum)).map(q => {
+                const sep = SEP_TEXT[q.separates];
+                return `<tr>
+                <td><b>${esc(q.qNum)}</b></td>
+                <td>${esc(q.topic)}</td>
+                <td class="ti-num">${fmtMarks(q.max)}</td>
+                <td class="ti-num">${scorePill(q.pct)}</td>
+                <td>${q.difficulty ? `<span class="ti-pill ${DIFF_CLS[q.difficulty]}">${q.difficulty}</span>` : '—'}</td>
+                <td>${sep ? `<span class="ti-pill ${sep[0]}" title="Strongest students scored ${pctText(q.strongPct)} on it, weakest ${pctText(q.weakPct)}">${sep[1]}</span>` : `<span class="ti-sub" title="Needs ${QA_MIN_STUDENTS}+ students">—</span>`}</td>
+                <td class="ti-num">${q.skipped.length ? `<span class="qa-skip" title="${esc(q.skipped.join(', '))}">${q.skipped.length}</span>` : '<span class="ti-sub">0</span>'}</td>
+                ${anyMcq ? `<td>${q.trap ? `<b>(${esc(q.trap.opt)})</b> <span class="ti-sub">${q.trap.count} student${q.trap.count === 1 ? '' : 's'}${q.correct ? ` · correct (${esc(q.correct)})` : ''}</span>` : (q.isMcq ? '<span class="ti-sub">—</span>' : '')}</td>` : ''}
+            </tr>`; }).join('')}</tbody>
+        </table></div>`).join('');
+    return `${flags ? `<div class="qa-flags">${flags}</div>` : '<div class="ti-empty ti-ok">✅ No problem questions: none too hard, none reversed, none often skipped.</div>'}${tables}`;
 }
 
 // ---------- questions students got wrong ----------
@@ -1747,6 +1879,10 @@ export function buildInsightsPrintHtml(m, info, { withCards = false } = {}) {
                 <h4>🧠 Knowledge gap or answer-writing gap?</h4>
                 ${renderPoints(m, 10)}
             </div>
+            <div class="ti-sec">
+                <h4>🔬 Question analysis</h4>
+                ${renderQuestionAnalysis(m)}
+            </div>
         </div>`;
     if (withCards) {
         m.students.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach(st => {
@@ -1967,6 +2103,14 @@ const STYLES = `
 .tn-panel-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .ti-btn.ti-btn-wq { background: linear-gradient(135deg, #b91c1c, #dc2626); }
 .ti-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ti-neutral { background: #e2e8f0; color: #334155; }
+.qa-flags { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.6rem; margin-bottom: 0.9rem; }
+.qa-flag { border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.6rem 0.75rem; background: #f8fafc; display: flex; flex-direction: column; gap: 0.35rem; }
+.qa-flag-h { font-weight: 800; color: #0f172a; font-size: 0.9rem; }
+.qa-flag-items { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.qa-chip { background: #fff; border: 1px solid #cbd5e1; border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.78rem; color: #334155; }
+.qa-test-h { margin: 0.9rem 0 0.35rem; color: #1e3c72; }
+.qa-skip { display: inline-block; min-width: 1.6rem; text-align: center; background: #fef3c7; color: #92400e; border-radius: 999px; font-weight: 800; font-size: 0.78rem; padding: 0.05rem 0.4rem; cursor: help; }
 .wq-filter { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #334155; margin-bottom: 0.4rem; }
 .wq-filter select { padding: 0.35rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; min-width: 14rem; }
 .wq-student-h { margin: 0.4rem 0 0.2rem; color: #991b1b; font-size: 1.05rem; }
