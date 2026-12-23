@@ -225,7 +225,7 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 #### Report Styles (`reportStyle`)
 `create` accepts `reportStyle: "detailed" | "short"` (default `detailed`). The logic lives in `api/_batch-report.js`.
 - **Same marking**: rules, thinking level (`medium`) and image resolution are identical; only the written report differs.
-- **Short output**: `questionNumber`, `score`, `maxMarks`; option letters for MCQs; one `feedback` line (max 15 words) where marks were lost; `attempted: false` for blank answers. No points, quotes, tips or summary.
+- **Short output**: `questionNumber`, `score`, `maxMarks`; option letters for MCQs; one `feedback` line (max 15 words, no point numbers such as P1) where marks were lost; `attempted: false` for blank answers. No points, quotes, tips or summary.
 - The style is stored in the job registry and the GCS manifest. `sync` reads it back and `fillShortQuestion()` adds the missing fields as empty values, so every page can read the result.
 - `sync` also returns `usage`: input, report and thinking tokens with estimated INR for the batch. The admin page keeps it in `localStorage` (not in Firestore) and shows it on the batch card.
 

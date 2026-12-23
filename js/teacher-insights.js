@@ -19,8 +19,8 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=12';
-import { band, bandColor } from './analytics-insights.js?v=13';
+import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD } from './report-card/report-builder.js?v=13';
+import { band, bandColor } from './analytics-insights.js?v=14';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
 
 const SUBJECTS_BY_GRADE = {
