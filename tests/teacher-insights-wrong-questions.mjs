@@ -46,11 +46,15 @@ const data = buildWrongQuestionsData(m, sessions);
 
 assert.equal(data.length, 1, 'one test');
 const qs = data[0].questions;
-assert.deepEqual(qs.map(q => q.qNum), ['Q1', 'Q2'], 'Q3 (everyone full marks) is left out, paper order kept');
-assert.deepEqual(qs[0].wrong.map(s => s.name), ['aman'], 'Q1 wrong: aman');
-assert.deepEqual(qs[1].wrong.map(s => s.name), ['Riya', 'Zoya'], 'Q2: half marks count, names sorted');
-assert.equal(qs[1].n, 3, 'latest attempt per student only');
-assert.match(qs[1].text, /causes of the French Revolution/, 'question text from the question paper');
+assert.deepEqual(qs.map(q => q.qNum), ['Q2', 'Q1'], 'most wrong first (Q2: 2 students, Q1: 1); Q3 (everyone full marks) left out');
+assert.deepEqual(qs[1].wrong.map(s => s.name), ['aman'], 'Q1 wrong: aman');
+assert.deepEqual(qs[0].wrong.map(s => s.name), ['Riya', 'Zoya'], 'Q2: half marks count, names sorted');
+assert.equal(qs[0].n, 3, 'latest attempt per student only');
+assert.match(qs[0].text, /causes of the French Revolution/, 'question text from the question paper');
+
+// Ties keep question-paper order
+const tie = buildInsightsModel([row('t1', 'A', [0, 3, 0]), row('t2', 'B', [1, 3, 2])], sessions, { grade: 'Class 10th' });
+assert.deepEqual(buildWrongQuestionsData(tie, sessions)[0].questions.map(q => q.qNum), ['Q1', 'Q3'], 'equal counts: paper order');
 
 const html = renderWrongQuestions(data);
 const print = buildWrongQuestionsPrintHtml(data, { grade: 'Class 10th', subject: 'All subjects', test: 'Unit Test 1', batch: 'All batches', date: 'today' });

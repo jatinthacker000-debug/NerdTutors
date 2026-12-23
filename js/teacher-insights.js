@@ -293,7 +293,9 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         wrongQuestions: [...qWrong.values()]
             .filter(q => q.wrong.size)
             .map(q => ({ ...q, wrong: [...q.wrong.values()].sort((a, b) => a.name.localeCompare(b.name)) }))
-            .sort((a, b) => (a.testTime - b.testTime) || String(a.testName).localeCompare(String(b.testName)) || naturalQSort(a.qNum, b.qNum)),
+            .sort((a, b) => (a.testTime - b.testTime) || String(a.testName).localeCompare(String(b.testName))
+                // most students wrong first; ties: higher share wrong, then question-paper order
+                || (b.wrong.length - a.wrong.length) || (b.wrong.length / b.n - a.wrong.length / a.n) || naturalQSort(a.qNum, b.qNum)),
         hasPoints,
         shortPapers,
         classPct: overallPct(rows),
@@ -1005,7 +1007,8 @@ function closeStudentCard() {
 // ---------- questions students got wrong ----------
 // One entry per question where at least one student lost marks: the question text
 // (from the test's question paper — never the answer or marking scheme) and the
-// names of those students. Grouped by test, in question-paper order.
+// names of those students. Grouped by test; in each test the question most students
+// got wrong comes first (ties in question-paper order).
 
 /** Data for the "Questions students got wrong" list (exported for tests). */
 export function buildWrongQuestionsData(m, sessions = []) {
@@ -1058,7 +1061,7 @@ function openWrongQuestions() {
     overlay.innerHTML = `
         <div class="ti-card tn-panel" role="dialog" aria-label="Questions students got wrong">
             <div class="tn-panel-head">
-                <div><b>❌ Questions students got wrong</b> <span class="ti-sub">${nQ} question${nQ === 1 ? '' : 's'} · students who lost any marks</span></div>
+                <div><b>❌ Questions students got wrong</b> <span class="ti-sub">${nQ} question${nQ === 1 ? '' : 's'} · most wrong first · students who lost any marks</span></div>
                 <div class="tn-panel-actions">
                     <button type="button" class="ti-btn" data-wq-print="1">🖨️ Print / Save PDF</button>
                     <button type="button" class="ti-btn ti-btn-light" data-wq-copy="1">📋 Copy</button>
