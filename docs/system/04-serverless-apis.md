@@ -219,7 +219,7 @@ Normalizes `topicMap` keys using regular expressions (`/^(?:question|q)?\s*\.?\s
 - Returns HTTP 200 with `parsedResults`.
 
 #### Action 4: Registry Listing & Deletion (`list`, `delete`)
-- `list`: Combines local `api/batch-jobs.json` with live Vertex AI `batchPredictionJobs`, resolving missing metadata via GCS manifests and filtering out IDs present in `api/deleted-batch-jobs.json`.
+- `list`: Google returns jobs in pages. The response's `nextPageToken` (null on the last page) is passed back as `pageToken` to get the next, older page; the admin page loads all of them. The first page also combines local `api/batch-jobs.json` with live Vertex AI `batchPredictionJobs`, resolving missing metadata via GCS manifests and filtering out IDs present in `api/deleted-batch-jobs.json`.
 - `delete`: Sends HTTP `DELETE` to Vertex AI, removes job from local file registry, and appends ID to deleted blacklists so it cannot reappear on future list refreshes.
 
 #### Report Styles (`reportStyle`)

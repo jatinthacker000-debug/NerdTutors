@@ -325,20 +325,29 @@ export default async function handler(req, res) {
     // ==========================================
     // ACTION: LIST (Fetch batch jobs from Vertex AI)
     // ==========================================
+    // Google returns the jobs in pages, newest first. Without "pageToken" this is the newest page;
+    // the response's nextPageToken asks for the next, older one.
     if (action === "list") {
         try {
-            const savedJobs = loadSavedBatchJobs();
+            const pageToken = typeof body.pageToken === 'string' ? body.pageToken : '';
+            // The saved list belongs to the newest page; an older page holds only Google's jobs
+            const savedJobs = pageToken ? [] : loadSavedBatchJobs();
             const deletedIds = loadDeletedJobIds();
 
             let googleBatches = [];
+            let nextPageToken = null;
+            let listed = false;
             try {
                 const { url: listUrl, headers: listHeaders } = getEndpoint("list");
-                const gRes = await fetch(listUrl, { headers: listHeaders });
+                const gRes = await fetch(`${listUrl}${pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : ''}`, { headers: listHeaders });
                 const rawText = await gRes.text();
                 let gData = {};
                 try { gData = JSON.parse(rawText); } catch (_) {}
                 googleBatches = gData.batchPredictionJobs || gData.batches || [];
+                nextPageToken = gData.nextPageToken || null;
+                listed = gRes.ok;
             } catch (_) {}
+            if (pageToken && !listed) return res.status(502).json({ error: "Google did not return the older batches." });
 
             // Exclude jobs that have been deleted by user
             googleBatches = googleBatches.filter(gb => {
@@ -358,13 +367,24 @@ export default async function handler(req, res) {
                 return j;
             });
 
+            const findSaved = (gb) => updatedJobs.find(j => j.batchId === gb.name || j.id === gb.name.split('/').pop());
+            // Read the missing manifests several at a time: one by one, a full page could run out of time
+            const manifests = new Map();
+            const toRead = googleBatches.filter(gb => {
+                const e = findSaved(gb);
+                return !e || !e.sessionId || !e.studentsMetadata || e.studentsMetadata.length === 0;
+            }).map(gb => gb.name.split('/').pop());
+            await Promise.all(Array.from({ length: 10 }, async () => {
+                while (toRead.length) {
+                    const id = toRead.shift();
+                    manifests.set(id, await readGcsManifest(id));
+                }
+            }));
+
             for (const gb of googleBatches) {
                 const shortId = gb.name.split('/').pop();
-                let existing = updatedJobs.find(j => j.batchId === gb.name || j.id === shortId);
-                let manifest = null;
-                if (!existing || !existing.sessionId || !existing.studentsMetadata || existing.studentsMetadata.length === 0) {
-                    manifest = await readGcsManifest(shortId);
-                }
+                let existing = findSaved(gb);
+                const manifest = manifests.get(shortId) || null;
 
                 if (!existing) {
                     const disp = gb.displayName || '';
@@ -407,8 +427,8 @@ export default async function handler(req, res) {
                 }
             }
 
-            saveBatchJobsList(updatedJobs);
-            return res.status(200).json({ success: true, jobs: updatedJobs });
+            if (!pageToken) saveBatchJobsList(updatedJobs);
+            return res.status(200).json({ success: true, jobs: updatedJobs, nextPageToken });
         } catch (err) {
             console.error("Batch list error:", err);
             return res.status(500).json({ error: err.message });

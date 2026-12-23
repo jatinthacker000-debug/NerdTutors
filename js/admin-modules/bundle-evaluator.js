@@ -802,25 +802,62 @@ async function submitGoogleBatchJob() {
         }
     });
 
+    // Google lists batches in pages, newest first. The newest page is fetched on every load and poll;
+    // the older pages once per visit, and again with "Refresh All Jobs".
+    let knownBatchJobs = new Map();        // short id -> job, from every page fetched so far
+    let batchMetadata = {};                // names and sessions kept in the browser and Firestore
+    let olderBatches = 'none';             // 'none' | 'loading' | 'done' | 'failed'
+    const shortBatchId = (j) => String(j.batchId || j.name || j.id || '').split('/').pop();
+    const isWaiting = (j) => ['JOB_STATE_PENDING', 'JOB_STATE_RUNNING', 'JOB_STATE_QUEUED'].includes(j.status || j.state || '');
+
+    async function fetchBatchPage(pageToken = '') {
+        const res = await fetch(`/api/batch-evaluate?action=list${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, { headers: await getNerdAuthHeaders() });
+        const data = await res.json();
+        return { ok: res.ok && Array.isArray(data.jobs), jobs: Array.isArray(data.jobs) ? data.jobs : [], next: data.nextPageToken || '' };
+    }
+
+    function addBatchJobs(map, jobs) {
+        jobs.forEach(j => {
+            const old = map.get(shortBatchId(j));
+            // A finished batch never goes back to waiting: that would be an outdated copy
+            if (!(old && !isWaiting(old) && isWaiting(j))) map.set(shortBatchId(j), j);
+        });
+        return map;
+    }
+
+    async function loadOlderBatchJobs(firstToken, fresh) {
+        olderBatches = 'loading';
+        showBatchJobs();
+        const seen = new Set();
+        try {
+            for (let token = firstToken; token && !seen.has(token);) {
+                seen.add(token);
+                const page = await fetchBatchPage(token);
+                if (!page.ok) throw new Error('older batches page failed');
+                addBatchJobs(fresh, page.jobs);
+                addBatchJobs(knownBatchJobs, page.jobs);
+                showBatchJobs();
+                token = page.next;
+            }
+            // Every page is in: drop batches Google no longer has, keep any submitted meanwhile
+            const newest = Math.max(0, ...[...fresh.values()].map(j => new Date(j.createdAt || 0).getTime() || 0));
+            knownBatchJobs.forEach((j, id) => { if (!fresh.has(id) && new Date(j.createdAt || 0).getTime() <= newest) knownBatchJobs.delete(id); });
+            olderBatches = 'done';
+        } catch (err) {
+            console.warn('Older batches:', err.message);
+            olderBatches = 'failed';
+        }
+        showBatchJobs();
+    }
+
     export async function loadBatchJobs(forceToast = false) {
         const container = document.getElementById('batchJobsListContainer');
         if (!container) return;
 
         try {
             console.log("🔄 Fetching batch jobs from Google Cloud Vertex AI...");
-            const res = await fetch('/api/batch-evaluate?action=list', { headers: await getNerdAuthHeaders() });
-            const data = await res.json();
-            let liveJobs = (res.ok && Array.isArray(data.jobs)) ? data.jobs : [];
-
-            // Exclude client-side deleted blacklisted batch IDs
-            let clientDeletedIds = [];
-            try {
-                clientDeletedIds = JSON.parse(localStorage.getItem('nt_deleted_batch_ids') || '[]');
-            } catch (_) {}
-            liveJobs = liveJobs.filter(j => {
-                const sId = (j.batchId || j.name || j.id || '').split('/').pop();
-                return !clientDeletedIds.includes(sId) && !clientDeletedIds.includes(j.batchId) && !clientDeletedIds.includes(j.id);
-            });
+            const newestPage = await fetchBatchPage();
+            addBatchJobs(knownBatchJobs, newestPage.jobs);
 
             // Fetch persistent session metadata from localStorage
             let fsMetadataMap = {};
@@ -868,6 +905,29 @@ async function submitGoogleBatchJob() {
                 console.warn("Notice: testResults batch sync check:", fsErr.message);
             }
 
+            batchMetadata = fsMetadataMap;
+            showBatchJobs();
+            if (newestPage.next && olderBatches !== 'loading' && (forceToast || olderBatches === 'none')) {
+                loadOlderBatchJobs(newestPage.next, addBatchJobs(new Map(), newestPage.jobs));
+            }
+            if (forceToast) showToast("Batch jobs registry refreshed.", "info");
+        } catch (err) {
+            console.warn("Batch jobs fetch error:", err.message);
+            container.innerHTML = `<div style="text-align: center; color: #ef4444; padding: 1rem;">Failed to load batch jobs: ${escapeHtml(err.message)}</div>`;
+        }
+    }
+
+    /** Draws every batch fetched so far, completed with the names and sessions kept in the browser and Firestore. */
+    function showBatchJobs() {
+            const fsMetadataMap = batchMetadata;
+            // Exclude client-side deleted blacklisted batch IDs
+            let clientDeletedIds = [];
+            try {
+                clientDeletedIds = JSON.parse(localStorage.getItem('nt_deleted_batch_ids') || '[]');
+            } catch (_) {}
+            const liveJobs = [...knownBatchJobs.values()].filter(j =>
+                !clientDeletedIds.includes(shortBatchId(j)) && !clientDeletedIds.includes(j.batchId) && !clientDeletedIds.includes(j.id));
+
             // Merge Firestore metadata so sessionId and sessionName are NEVER lost
             cachedBatchJobs = liveJobs.map(job => {
                 const shortId = (job.batchId || job.id || '').split('/').pop();
@@ -906,11 +966,10 @@ async function submitGoogleBatchJob() {
 
             console.log("📋 Current Batch Jobs with Firestore Metadata:", cachedBatchJobs);
             renderBatchJobs(cachedBatchJobs);
-            if (forceToast) showToast("Batch jobs registry refreshed.", "info");
-        } catch (err) {
-            console.warn("Batch jobs fetch error:", err.message);
-            container.innerHTML = `<div style="text-align: center; color: #ef4444; padding: 1rem;">Failed to load batch jobs: ${escapeHtml(err.message)}</div>`;
-        }
+            const note = olderBatches === 'loading' ? '⏳ Loading older batches…'
+                : olderBatches === 'failed' ? '⚠️ Some older batches could not be loaded. Click "Refresh All Jobs" to try again.' : '';
+            if (note) document.getElementById('batchJobsListContainer')?.insertAdjacentHTML('beforeend',
+                `<div style="text-align: center; color: #64748b; padding: 0.75rem; font-size: 0.85rem;">${note}</div>`);
     }
 
     function parseBatchSessionDetails(job) {
