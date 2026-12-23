@@ -9,6 +9,7 @@
 //   F. Questions students got wrong — each question (text only, no answers) + who lost marks on it
 //   G. Question analysis            — difficulty, strong-vs-weak separation, skipped, MCQ traps
 //   H. Skipped questions by student — who leaves questions blank, and whether near the end of the paper
+//   I. Marks changed by teachers    — where teachers changed the AI's marks, and in which direction
 //
 // Everything is computed in the browser from results already loaded on the
 // dashboard. No AI calls, no extra cost.
@@ -207,7 +208,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             const correctOpt = optLetter(raw.correctOption);
             if (correctOpt && !QA.correct) QA.correct = correctOpt;
             const blank = q.max > 0 && isLeftBlank(q);
-            if (q.max > 0) QA.rows.push({ key, name: st.name, score: q.score, max: q.max, testPct, blank, opt: optLetter(q.studentOption) });
+            if (q.max > 0) QA.rows.push({ key, name: st.name, score: q.score, max: q.max, testPct, blank, opt: optLetter(q.studentOption), edit: editOf(q) });
             // skipped questions by student; pos = where the question sits in the paper (0 = first, 1 = last)
             if (q.max > 0) st.qCount += 1;
             if (blank) st.skips.push({ testId, testName, qNum: q.qNum, max: q.max, pos: nQ > 1 ? qi / (nQ - 1) : 0 });
@@ -1011,6 +1012,11 @@ function render() {
             <h4>⏭️ Skipped questions by student <span class="ti-sub">left blank, not answered wrongly</span></h4>
             <p class="ti-desc">Who leaves questions blank, how many marks that costs, and whether the blanks come at the end of the paper (time) or are spread out (didn't know).</p>
             ${renderSkipped(m)}
+        </div>
+        <div class="ti-sec">
+            <h4>✏️ Marks changed by teachers <span class="ti-sub">after AI checking</span></h4>
+            <p class="ti-desc">Questions where a teacher changed the AI's marks. If marks were mostly raised, the AI marked that question too strictly; if mostly lowered, too generously. Questions changed on many papers need a clearer marking scheme.</p>
+            ${renderTeacherChanges(m)}
         </div>`}
     `;
 }
@@ -1150,7 +1156,9 @@ export function analyseQuestion(Q) {
     }
     return {
         testId: Q.testId, testName: Q.testName, testTime: Q.testTime, qNum: Q.qNum, topic: Q.topic, max: Q.max,
-        n, pct: qPct, difficulty, separation, strongPct, weakPct, separates, skipped, isMcq, correct: Q.correct || '', trap
+        n, pct: qPct, difficulty, separation, strongPct, weakPct, separates, skipped, isMcq, correct: Q.correct || '', trap,
+        paperKeys: rows.map(r => r.key), editedKeys: rows.filter(r => r.edit).map(r => r.key),
+        ...editStats(rows)
     };
 }
 
@@ -1212,6 +1220,117 @@ export function renderQuestionAnalysis(m) {
             </tr>`; }).join('')}</tbody>
         </table></div>`).join('');
     return `${flags ? `<div class="qa-flags">${flags}</div>` : '<div class="ti-empty ti-ok">✅ No problem questions: none too hard, none reversed, none often skipped.</div>'}${tables}`;
+}
+
+// ---------- marks changed by teachers ----------
+// When a teacher changes a question's marks after AI checking (Test Results or Review
+// Warnings), the AI's mark is kept on the question (teacherEdited.originalScore).
+// Here: how often that happened, on which questions, and in which direction —
+// raised most of the time = the AI marked that question too strictly; lowered = too
+// generously. Questions changed on many papers need a clearer marking scheme.
+// Edits to a paper's total alone keep no per-question record and are not counted.
+
+export const TC_FLAG_SHARE = 0.3;   // changed on 30%+ of papers (and 2+) = look at its marking scheme
+
+const editOf = (q) => {
+    const te = q.teacherEdited;
+    if (!te) return null;
+    const from = Number(te.originalScore);
+    return { from: Number.isFinite(from) ? from : null, to: q.score };
+};
+
+/** Teacher changes on one question's rows (part of analyseQuestion; exported for tests). */
+export function editStats(rows) {
+    const edited = rows.filter(r => r.edit);
+    const known = edited.filter(r => r.edit.from !== null);
+    const raised = known.filter(r => r.edit.to > r.edit.from);
+    const lowered = known.filter(r => r.edit.to < r.edit.from);
+    const avg = (list, f) => (list.length ? list.reduce((a, r) => a + f(r), 0) / list.length : null);
+    // two-thirds or more of the changes one way decides it
+    const moved = raised.length + lowered.length;
+    const direction = !moved ? '' : raised.length / moved >= 2 / 3 ? 'strict' : lowered.length / moved >= 2 / 3 ? 'generous' : 'mixed';
+    return {
+        edits: edited.length,
+        raised: raised.length,
+        lowered: lowered.length,
+        marksUp: raised.reduce((a, r) => a + (r.edit.to - r.edit.from), 0),
+        marksDown: lowered.reduce((a, r) => a + (r.edit.from - r.edit.to), 0),
+        aiAvg: avg(known, r => r.edit.from),
+        teacherAvg: avg(known, r => r.edit.to),
+        direction,
+        editedNames: edited.map(r => r.name).sort((a, b) => a.localeCompare(b))
+    };
+}
+
+/** Summary of teacher changes across the selection (exported for tests). */
+export function teacherChanges(m) {
+    const qs = (m.questionStats || []).filter(q => q.edits);
+    const papersByTest = new Map();
+    (m.questionStats || []).forEach(q => {
+        const t = papersByTest.get(q.testId) || { testId: q.testId, name: q.testName, time: q.testTime, papers: new Set(), edited: new Set(), questions: 0, net: 0 };
+        q.paperKeys.forEach(k => t.papers.add(k));
+        q.editedKeys.forEach(k => t.edited.add(k));
+        if (q.edits) { t.questions += 1; t.net += q.marksUp - q.marksDown; }
+        papersByTest.set(q.testId, t);
+    });
+    const tests = [...papersByTest.values()].sort((a, b) => a.time - b.time)
+        .map(t => ({ testId: t.testId, name: t.name, papers: t.papers.size, edited: t.edited.size, questions: t.questions, net: t.net }));
+    return {
+        questions: qs.slice().sort((a, b) => b.edits - a.edits || (b.edits / b.n) - (a.edits / a.n) || naturalQSort(a.qNum, b.qNum)),
+        flagged: qs.filter(q => q.edits >= 2 && q.edits / q.n >= TC_FLAG_SHARE),
+        tests,
+        papers: tests.reduce((a, t) => a + t.papers, 0),
+        papersEdited: tests.reduce((a, t) => a + t.edited, 0),
+        raised: qs.reduce((a, q) => a + q.raised, 0),
+        lowered: qs.reduce((a, q) => a + q.lowered, 0),
+        marksUp: qs.reduce((a, q) => a + q.marksUp, 0),
+        marksDown: qs.reduce((a, q) => a + q.marksDown, 0)
+    };
+}
+
+const DIRECTION_TEXT = {
+    strict: ['ti-avg', 'Too strict', 'Teachers mostly raised the AI\'s marks here'],
+    generous: ['ti-weak', 'Too generous', 'Teachers mostly lowered the AI\'s marks here'],
+    mixed: ['ti-neutral', 'Mixed', 'Teachers raised some marks and lowered others']
+};
+
+export function renderTeacherChanges(m) {
+    const tc = teacherChanges(m);
+    if (!tc.questions.length) return '<div class="ti-empty ti-ok">✅ No marks were changed by teachers in these tests.</div>';
+    const multi = tc.tests.length > 1;
+    const fmtSigned = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtMarks(Math.abs(v));
+    const qLbl = (q) => `${q.qNum}${multi ? ` (${q.testName})` : ''}`;
+    return `
+        <div class="sk-summary">
+            <span>Teachers changed marks on <b>${tc.questions.length}</b> question${tc.questions.length === 1 ? '' : 's'}, in <b>${tc.papersEdited}</b> of ${tc.papers} paper${tc.papers === 1 ? '' : 's'}</span>
+            ${tc.raised ? `<span class="ti-pill ti-good">▲ raised ${tc.raised}× (+${fmtMarks(tc.marksUp)} marks)</span>` : ''}
+            ${tc.lowered ? `<span class="ti-pill ti-weak">▼ lowered ${tc.lowered}× (−${fmtMarks(tc.marksDown)} marks)</span>` : ''}
+        </div>
+        ${tc.flagged.length ? `<div class="qa-flags"><div class="qa-flag">
+            <div class="qa-flag-h">📝 Look at these marking schemes</div>
+            <div class="qa-flag-items">${tc.flagged.map(q => `<span class="qa-chip"><b>${esc(qLbl(q))}</b> changed on ${q.edits} of ${q.n}</span>`).join('')}</div>
+            <div class="ti-sub">Teachers changed the AI's marks on ${Math.round(TC_FLAG_SHARE * 100)}%+ of papers. Make the scheme's points and their marks clearer, then re-create the test cache.</div>
+        </div></div>` : ''}
+        <div class="ti-scroll"><table class="ti-table">
+            <thead><tr><th>Q</th><th>Topic</th>${multi ? '<th>Test</th>' : ''}<th class="ti-num">Changed on</th><th class="ti-num">AI → teacher (average)</th><th class="ti-num">Raised / lowered</th><th>AI was…</th></tr></thead>
+            <tbody>${tc.questions.map(q => {
+                const d = DIRECTION_TEXT[q.direction];
+                return `<tr>
+                <td><b>${esc(q.qNum)}</b></td>
+                <td>${esc(q.topic)}</td>
+                ${multi ? `<td class="ti-sub">${esc(q.testName)}</td>` : ''}
+                <td class="ti-num" title="${esc(q.editedNames.join(', '))}"><b>${q.edits}</b> <span class="ti-sub">of ${q.n}</span></td>
+                <td class="ti-num">${q.aiAvg === null ? '—' : `${fmtMarks(Math.round(q.aiAvg * 10) / 10)} → <b>${fmtMarks(Math.round(q.teacherAvg * 10) / 10)}</b> <span class="ti-sub">/ ${fmtMarks(q.max)}</span>`}</td>
+                <td class="ti-num">${q.raised ? `<span class="tc-up">▲${q.raised}</span>` : ''} ${q.lowered ? `<span class="tc-down">▼${q.lowered}</span>` : ''}${!q.raised && !q.lowered ? '<span class="ti-sub">points only</span>' : ''}</td>
+                <td>${d ? `<span class="ti-pill ${d[0]}" title="${esc(d[2])}">${d[1]}</span>` : '<span class="ti-sub">—</span>'}</td>
+            </tr>`; }).join('')}</tbody>
+        </table></div>
+        ${multi ? `<h5 class="qa-test-h">By test</h5>
+        <div class="ti-scroll"><table class="ti-table">
+            <thead><tr><th>Test</th><th class="ti-num">Papers changed</th><th class="ti-num">Questions changed</th><th class="ti-num">Net marks change</th></tr></thead>
+            <tbody>${tc.tests.map(t => `<tr><td>${esc(t.name)}</td><td class="ti-num">${t.edited} <span class="ti-sub">of ${t.papers}</span></td><td class="ti-num">${t.questions}</td><td class="ti-num">${t.questions ? fmtSigned(t.net) : '—'}</td></tr>`).join('')}</tbody>
+        </table></div>` : ''}
+        <div class="ti-hint">Hover "Changed on" for the students. Only question marks changed after AI checking are counted; a change to a paper's total alone is not recorded per question.</div>`;
 }
 
 // ---------- questions students got wrong ----------
@@ -2194,6 +2313,8 @@ const STYLES = `
 .qa-test-h { margin: 0.9rem 0 0.35rem; color: #1e3c72; }
 .qa-skip { display: inline-block; min-width: 1.6rem; text-align: center; background: #fef3c7; color: #92400e; border-radius: 999px; font-weight: 800; font-size: 0.78rem; padding: 0.05rem 0.4rem; cursor: help; }
 .sk-summary { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; font-size: 0.88rem; color: #334155; margin-bottom: 0.6rem; }
+.tc-up { color: #047857; font-weight: 800; }
+.tc-down { color: #b91c1c; font-weight: 800; }
 .sk-qs { font-size: 0.82rem; color: #334155; }
 .wq-filter { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 700; color: #334155; margin-bottom: 0.4rem; }
 .wq-filter select { padding: 0.35rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; min-width: 14rem; }
