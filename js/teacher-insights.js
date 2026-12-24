@@ -6,7 +6,7 @@
 //   C. Most-missed points & types   — knowledge gap vs answer-writing gap
 //   D. Per-student action card      — weak topics, missed points, trend, next steps
 //   E. Test-by-test comparison      — when 2+ tests are ticked: each student and topic per test
-//   F. Questions students got wrong — each question (text only, no answers) + who lost marks on it
+//   F. Questions students got wrong — each question (text only, no answers) + class average + who lost marks on it
 //   G. Question analysis            — difficulty, strong-vs-weak separation, skipped, MCQ traps
 //   H. Skipped questions by student — who leaves questions blank, and whether near the end of the paper
 //   I. Marks changed by teachers    — where teachers changed the AI's marks, and in which direction
@@ -197,8 +197,8 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             T.qRefs.set(qk, QR);
 
             // per-question list of students who lost marks (for "Questions students got wrong")
-            const QW = qWrong.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, topic: q.topic, questionText: '', n: 0, wrong: new Map() };
-            QW.n += 1; QW.max = Math.max(QW.max, q.max);
+            const QW = qWrong.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, topic: q.topic, questionText: '', n: 0, got: 0, wrong: new Map() };
+            QW.n += 1; QW.got += q.score; QW.max = Math.max(QW.max, q.max);
             if (!QW.questionText && q.questionText) QW.questionText = q.questionText;
             if (q.max > 0 && q.score < q.max - 1e-9) QW.wrong.set(key, { key, name: st.name, score: q.score, max: q.max });
             qWrong.set(qk, QW);
@@ -1448,7 +1448,7 @@ export function buildWrongQuestionsData(m, sessions = [], { student = '' } = {})
         const session = sessById.get(q.sessionId) || null;
         const text = questionTextFor(session, q.qNum) || String(q.questionText || '').replace(/\s+/g, ' ').trim();
         const t = tests.get(q.testId) || { testId: q.testId, testName: q.testName, questions: [] };
-        t.questions.push({ qNum: q.qNum, text, max: q.max, topic: q.topic, n: q.n, wrong });
+        t.questions.push({ qNum: q.qNum, text, max: q.max, topic: q.topic, n: q.n, avg: q.n ? q.got / q.n : 0, wrong });
         tests.set(q.testId, t);
     });
     const list = [...tests.values()];
@@ -1457,6 +1457,8 @@ export function buildWrongQuestionsData(m, sessions = [], { student = '' } = {})
 }
 
 const qLabel = (qNum) => (/^q/i.test(String(qNum)) ? String(qNum) : `Q${qNum}`);
+/** Class average on one question, e.g. "1.53 / 3 (51%)". Counts every student who took the test, blanks as 0. */
+const avgText = (q) => `${fmtMarks(Math.round(q.avg * 100) / 100)} / ${fmtMarks(q.max)} (${pctText(pct(q.avg, q.max))})`;
 const nQuestions = (data) => data.reduce((a, t) => a + t.questions.length, 0);
 
 /** studentName: set when the list is filtered to one student (no names or counts per question). */
@@ -1471,6 +1473,7 @@ export function renderWrongQuestions(data, { print = false, studentName = '' } =
             ${t.questions.map(q => `
             <div class="wq-item">
                 <div class="wq-q"><span class="wq-num">${esc(qLabel(q.qNum))}</span><span class="wq-text">${q.text ? esc(q.text) : '<span class="ti-sub">(question text not saved for this test)</span>'}</span>${studentName ? '' : `<span class="wq-count" title="${q.wrong.length} of ${q.n} students lost marks">${q.wrong.length} wrong</span>`}</div>
+                ${studentName ? '' : `<div class="wq-avg" title="Average marks of all ${q.n} students who took this test">Class average: <b style="color:${bandColor(pct(q.avg, q.max))}">${avgText(q)}</b></div>`}
                 <div class="wq-meta ti-sub">${fmtMarks(q.max)} mark${q.max === 1 ? '' : 's'}${q.topic ? ' · ' + esc(q.topic) : ''}${studentName ? '' : ` · ${q.wrong.length} of ${q.n} student${q.n === 1 ? '' : 's'} lost marks`}</div>
                 ${studentName ? '' : `<div class="wq-names">${q.wrong.map(s => `<span class="wq-name">${esc(s.name)}</span>`).join(print ? ', ' : '')}</div>`}
             </div>`).join('')}
@@ -1481,7 +1484,7 @@ export function renderWrongQuestions(data, { print = false, studentName = '' } =
 export function wrongQuestionsText(data, { studentName = '' } = {}) {
     const body = data.map(t => [
         data.length > 1 ? `*${t.testName || 'Test'}*` : '',
-        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}${studentName ? '' : `\n${q.wrong.length} wrong: ${q.wrong.map(s => s.name).join(', ')}`}`)
+        ...t.questions.map(q => `${qLabel(q.qNum)}. ${q.text || '(question text not saved)'}${studentName ? '' : `\nClass average: ${avgText(q)}\n${q.wrong.length} wrong: ${q.wrong.map(s => s.name).join(', ')}`}`)
     ].filter(Boolean).join(studentName ? '\n' : '\n\n')).join('\n\n');
     return studentName ? `*${studentName}* – questions to revise\n\n${body}` : body;
 }
@@ -2107,7 +2110,8 @@ h5, .ti-sec h4, .tip-brand { break-after: avoid; page-break-after: avoid; }
 .tip-wq .wq-count { font-size: 14px; background: #fff; color: #991b1b; border: 2px solid #991b1b; } /* readable even with "Background graphics" off */
 .tip-wq .wq-names { font-size: 15px; display: block; }
 .tip-wq .wq-name { background: none; border: 0; padding: 0; color: #0f172a; font-size: 15px; font-weight: 700; }
-.tip-wq .wq-meta, .tip-wq .wq-names { margin-left: 0; }
+.tip-wq .wq-avg { font-size: 15px; }
+.tip-wq .wq-meta, .tip-wq .wq-names, .tip-wq .wq-avg { margin-left: 0; }
 `;
 
 function printScopeInfo(m) {
@@ -2419,6 +2423,7 @@ const STYLES = `
 .wq-text { flex: 1 1 auto; white-space: pre-line; }
 .wq-count { flex: 0 0 auto; margin-left: auto; background: #dc2626; color: #fff; border-radius: 999px; padding: 0.1rem 0.65rem; font-size: 0.8rem; font-weight: 800; white-space: nowrap; }
 .wq-meta { margin: 0.2rem 0 0.35rem 3.15rem; }
+.wq-avg { margin: 0.2rem 0 0 3.15rem; font-size: 0.88rem; color: #334155; }
 .wq-names { margin-left: 3.15rem; display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .wq-name { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.82rem; font-weight: 700; }
 .tn-topic { border: 1px solid #e2e8f0; border-left: 5px solid #4f46e5; border-radius: 10px; padding: 0.85rem 1rem; margin-bottom: 1rem; }

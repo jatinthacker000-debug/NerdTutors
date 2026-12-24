@@ -18,7 +18,7 @@ import {
 import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=281';
 import { parseR14, shortAnswerNote } from './js/report-card/report-builder.js?v=13';
 import { renderAnalyticsPage } from './js/analytics-insights.js?v=14';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=34';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=35';
 import { renderWeaknessReport } from './js/weakness-report.js?v=12';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';

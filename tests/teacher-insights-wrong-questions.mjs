@@ -65,7 +65,12 @@ for (const out of [html, print, text]) {
     assert.ok(!out.includes('Financial crisis'), 'no marking-scheme points');
     assert.ok(out.includes('Zoya'), 'names shown');
 }
-assert.match(text, /Q2\. Explain the causes of the French Revolution\.\n2 wrong: Riya, Zoya/);
+assert.match(text, /Q2\. Explain the causes of the French Revolution\.\nClass average: 1\.5 \/ 3 \(50%\)\n2 wrong: Riya, Zoya/);
+assert.equal(qs[0].avg, 1.5, 'Q2 average over all 3 students: (1.5 + 3 + 0) / 3');
+for (const out of [html, print]) {
+    assert.match(out, /Class average: <b[^>]*>1\.5 \/ 3 \(50%\)</, 'class average on Q2');
+    assert.match(out, /Class average: <b[^>]*>0\.67 \/ 1 \(67%\)</, 'class average on Q1');
+}
 assert.match(html, /class="wq-count"[^>]*>2 wrong</, 'count badge next to the question');
 
 // Filter to one student: only their wrong questions, question-paper order, no names or counts
@@ -75,7 +80,7 @@ const one = buildWrongQuestionsData(m, sessions, { student: zoya });
 assert.deepEqual(one[0].questions.map(q => q.qNum), ['Q2'], 'only Zoya\'s wrong question');
 const oneHtml = renderWrongQuestions(one, { studentName: 'Zoya' });
 assert.match(oneHtml, /Zoya <span class="ti-sub">1 question to revise/);
-assert.ok(!oneHtml.includes('wq-count') && !oneHtml.includes('wq-name') && !oneHtml.includes('Riya'), 'no badge, no other names');
+assert.ok(!oneHtml.includes('wq-count') && !oneHtml.includes('wq-name') && !oneHtml.includes('Class average') && !oneHtml.includes('Riya'), 'no badge, no other names');
 assert.equal(wrongQuestionsText(one, { studentName: 'Zoya' }), '*Zoya* – questions to revise\n\nQ2. Explain the causes of the French Revolution.');
 assert.match(buildWrongQuestionsPrintHtml(one, { grade: 'Class 10th', subject: 'x', test: 'y', batch: 'z', date: 'd' }, { studentName: 'Zoya' }), /<title>Questions to Revise - Zoya<\/title>/);
 // Several wrong questions for one student come in paper order, not class frequency
