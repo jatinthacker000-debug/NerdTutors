@@ -67,6 +67,6 @@ assert.deepEqual(['2026-12-01', '2027-01-01', '2027-02-01'].map(d => groupAt(twi
 assert.deepEqual(sameSpelling(list, { institute: ' velocity', subGroup: 'lakshya' }), { institute: 'Velocity', subGroup: 'Lakshya' });
 assert.deepEqual(sameSpelling(list, { institute: 'New Place', subGroup: '' }), { institute: 'New Place', subGroup: 'New Place' });
 assert.equal(newStudentKey({ id: '1001' }, new Set(['1001'])), '1001_2');
-assert.equal(newStudentKey({ name: 'Parth J.' }), 'n_parth_j_');
+assert.equal(newStudentKey({ name: 'Test K.' }), 'n_test_k_');
 
 console.log('✅ student list tests passed');
