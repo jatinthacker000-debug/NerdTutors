@@ -1,7 +1,7 @@
 // Reading the student list from Excel, and moving students between groups.
 // Run: node tests/student-list.mjs
 import assert from 'node:assert/strict';
-import { readStudentRows, planImport, newStudentKey, studentRecord, movedStudent, groupAt, groupTree, groupKey, groupLabel, readClass, sameSpelling } from '../js/student-list.js';
+import { readStudentRows, planImport, newStudentKey, studentRecord, movedStudent, groupAt, groupTree, groupKey, groupLabel, readClass, sameSpelling, matchStudent, sameNameStudent, studentResultFields } from '../js/student-list.js';
 
 const HEAD = ['#', 'Student Name', 'Class / Institute', 'Group (Batch)', 'Subjects', 'Student ID', 'Password', 'Status'];
 const file = [
@@ -68,5 +68,20 @@ assert.deepEqual(sameSpelling(list, { institute: ' velocity', subGroup: 'lakshya
 assert.deepEqual(sameSpelling(list, { institute: 'New Place', subGroup: '' }), { institute: 'New Place', subGroup: 'New Place' });
 assert.equal(newStudentKey({ id: '1001' }, new Set(['1001'])), '1001_2');
 assert.equal(newStudentKey({ name: 'Test K.' }), 'n_test_k_');
+
+// Papers find their student by name: the test's groups first, then everyone
+const all = [
+    { key: 'a', name: 'Asha', institute: 'IGNITE', subGroup: 'NEPS' }, { key: 'b', name: 'Asha', institute: 'Epsilon', subGroup: 'NEPS' },
+    { key: 'c', name: 'Ravi Kumar', institute: 'IGNITE', subGroup: 'NEPS' }, { key: 'd', name: 'Meena', institute: 'Velocity', subGroup: 'Prayas' }
+];
+const ignite = [{ institute: 'IGNITE', subGroup: 'NEPS' }];
+assert.equal(matchStudent(' asha ', all, ignite).student.key, 'a');
+assert.equal(matchStudent('Asha', all, [...ignite, { institute: 'Epsilon', subGroup: 'NEPS' }]).status, 'many');
+assert.deepEqual([matchStudent('Ravi', all, ignite).status, matchStudent('Ravi', all, ignite).student.key], ['maybe', 'c']);
+assert.equal(matchStudent('Meena', all, ignite).student.key, 'd');
+assert.deepEqual(['Student 3', '', null].map(n => matchStudent(n, all, ignite).status), ['none', 'none', 'none']);
+assert.equal(sameNameStudent(all, 'ASHA', 'a').key, 'b');
+assert.equal(sameNameStudent(all, 'Meena', 'd'), null);
+assert.deepEqual(studentResultFields(all[0]), { studentName: 'Asha', studentRef: 'a', institute: 'IGNITE', subGroup: 'NEPS', batch: 'IGNITE → NEPS' });
 
 console.log('✅ student list tests passed');

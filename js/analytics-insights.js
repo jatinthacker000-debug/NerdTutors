@@ -1,6 +1,6 @@
 // ============================================
 // ANALYTICS & INSIGHTS PAGE
-// Student comparison, class trend, batch comparison, students needing
+// Student comparison, class trend, institute and group comparison, students needing
 // attention, student growth, weakest topics, submissions per test,
 // score distribution, test-type breakdown, leaderboard and detailed results.
 //
@@ -12,8 +12,10 @@
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=281';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=282';
 import { toTime, studentKey, resultPct, resultMarks, resultTime, testTypeOf, testKeyOf, latestAttempts, bandOf, isWeak, WEAK_BELOW, BAND_LABEL } from './analysis-rules.js?v=1';
+import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups } from './group-utils.js?v=2';
+import { groupLabel } from './student-list.js?v=2';
 
 const ui = {
     charts: {},
@@ -21,6 +23,7 @@ const ui = {
     growthSort: { key: 'avg', dir: -1 },
     detailSort: { key: 'date', dir: -1 },
     detailShowAll: false,
+    compareBy: 'group',          // comparison chart: 'institute' | 'group'
     ctx: null,
     listenersBound: false
 };
@@ -28,7 +31,7 @@ const ui = {
 const PAGE_SIZE = 25;
 const COLORS = {
     good: '#10b981', avg: '#f59e0b', weak: '#ef4444',
-    series: ['#4f46e5', '#0ea5e9', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
+    series: ['#4f46e5', '#0ea5e9', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b', '#84cc16', '#7c2d12', '#0f172a']
 };
 
 // ---------- small helpers ----------
@@ -101,7 +104,7 @@ function applyFilters(results, f) {
         (f.cls === 'all' || r.class === f.cls) &&
         (f.subject === 'all' || r.subject === f.subject) &&
         (f.session === 'all' || r.sessionId === f.session) &&
-        (f.batch === 'all' || batchOf(r) === f.batch)
+        inGroup(batchOf(r), f.batch)
     );
 }
 
@@ -163,7 +166,7 @@ function buildStudents(results) {
 
 // ---------- main entry ----------
 
-export function renderAnalyticsPage({ results = [], sessions = [] } = {}) {
+export function renderAnalyticsPage({ results = [], sessions = [], students: studentList = [] } = {}) {
     injectStyles();
     bindListeners();
 
@@ -174,7 +177,7 @@ export function renderAnalyticsPage({ results = [], sessions = [] } = {}) {
     const students = buildStudents(latest);
     const singleTest = f.session !== 'all';
 
-    ui.ctx = { f, filtered, latest, superseded, tests, students, sessions, singleTest };
+    ui.ctx = { f, filtered, latest, superseded, tests, students, sessions, singleTest, studentList, expected: expectedTests(results, studentList) };
 
     const safe = (fn) => { try { fn(); } catch (e) { console.error('Analytics section failed:', e); } };
     safe(renderKpis);
@@ -329,7 +332,70 @@ function renderTrendChart() {
     });
 }
 
-// ---------- 3. Batch comparison ----------
+// ---------- 3. Institute and group comparison ----------
+
+/**
+ * Institutes with their sub-groups, for the tests in view:
+ * { name, value (filter value), sub, n (students), avg, weak, took, due }.
+ * `due` counts only tests given to ticked groups that the group has already taken; null = not known.
+ * Exported for tests.
+ */
+export function compareGroups(tests, studentList = [], filter = 'all') {
+    const rows = new Map();
+    const row = (label) => {
+        if (!rows.has(label)) rows.set(label, { label, pcts: [], names: new Set(), took: 0, due: 0, known: false });
+        return rows.get(label);
+    };
+    tests.forEach(t => {
+        const here = new Map();
+        t.results.forEach(r => {
+            const g = row(batchOf(r));
+            g.pcts.push(resultPct(r));
+            g.names.add(studentKey(r.studentName));
+            here.set(g.label, (here.get(g.label) || 0) + 1);
+        });
+        if (!testGroups(t.session).length || !studentList.length) return;
+        const due = countBy(studentList.map(s => dueGroup(t.session, s)).filter(Boolean), groupLabel);
+        here.forEach((took, label) => {
+            if (!due.has(label)) return;
+            const g = rows.get(label);
+            g.known = true;
+            g.took += took;
+            g.due += Math.max(due.get(label), took);
+        });
+    });
+    const sum = (list, name, value, sub) => {
+        const pcts = list.flatMap(g => g.pcts), known = list.filter(g => g.known);
+        return {
+            name, value, sub, n: new Set(list.flatMap(g => [...g.names])).size,
+            avg: pcts.reduce((a, b) => a + b, 0) / pcts.length, weak: pcts.filter(isWeak).length, papers: pcts.length,
+            took: known.reduce((a, g) => a + g.took, 0), due: known.length ? known.reduce((a, g) => a + g.due, 0) : null
+        };
+    };
+    const byInstitute = new Map();
+    [...rows.values()].filter(g => inGroup(g.label, filter)).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })).forEach(g => {
+        const { institute } = splitGroup(g.label);
+        byInstitute.set(institute, [...(byInstitute.get(institute) || []), g]);
+    });
+    return [...byInstitute].map(([institute, list]) => {
+        const alone = list.length === 1 && list[0].label === institute;
+        return { ...sum(list, institute, alone ? institute : wholeInstitute(institute), false), subs: alone ? [] : list.map(g => sum([g], splitGroup(g.label).subGroup, g.label, true)) };
+    });
+}
+
+function renderGroupTable(groups) {
+    const el = document.getElementById('aiGroupTable');
+    if (!el) return;
+    if (!groups.length) { setEmpty(el, 'No scheduled tests in view.'); return; }
+    const line = (g) => `<tr${g.sub ? '' : ' class="ai-inst"'}>
+        <td><button type="button" class="ai-group-link${g.sub ? ' sub' : ''}" data-ai-group="${escapeHtml(g.value)}" title="Show only this group">${escapeHtml(g.name === 'Both' ? 'Both / no group' : g.name)}</button></td>
+        <td>${g.n}</td><td><b style="color:${bandColor(g.avg)}">${pctText(g.avg)}</b></td><td>${g.weak} of ${g.papers}</td>
+        <td>${g.due === null ? '—' : `${g.took} of ${g.due}`}</td></tr>`;
+    el.innerHTML = `<div class="ai-scroll"><table class="data-table ai-table">
+        <thead><tr><th>Institute and sub-group</th><th>Students</th><th>Average</th><th>Papers below ${WEAK_BELOW}%</th><th>Papers received</th></tr></thead>
+        <tbody>${groups.map(g => line(g) + g.subs.map(line).join('')).join('')}</tbody></table></div>
+        <p class="ai-desc">Click a group to see only its students on this page.${groups.some(g => g.due !== null) ? '' : ' “Papers received” is shown for tests given to ticked groups.'}</p>`;
+}
 
 function renderBatchChart() {
     const canvas = document.getElementById('aiBatchChart');
@@ -338,7 +404,18 @@ function renderBatchChart() {
     destroyChart('batch');
     const { tests } = ui.ctx;
 
-    const batches = [...new Set(tests.flatMap(t => t.results.map(batchOf)))].sort();
+    const groups = compareGroups(tests, ui.ctx.studentList, ui.ctx.f.batch);
+    renderGroupTable(groups);
+    const canCompare = groups.length > 1 && groups.some(g => g.subs.length);
+    const by = canCompare ? ui.compareBy : 'group';
+    const mode = document.getElementById('aiCompareBy');
+    if (mode) {
+        mode.innerHTML = canCompare ? [['group', 'Sub-groups'], ['institute', 'Institutes']].map(([v, text]) =>
+            `<button type="button" data-ai-compare="${v}" aria-pressed="${v === by}">${text}</button>`).join('') : '';
+    }
+    const nameOf = by === 'institute' ? (r) => splitGroup(batchOf(r)).institute : batchOf;
+
+    const batches = [...new Set(tests.flatMap(t => t.results.map(nameOf)))].sort();
     if (!tests.length) {
         canvas.style.display = 'none';
         setEmpty(empty, 'No scheduled tests in view.');
@@ -346,7 +423,7 @@ function renderBatchChart() {
     }
     if (batches.length < 2) {
         canvas.style.display = 'none';
-        setEmpty(empty, `All students in view are in one batch ("${batches[0] || '—'}"), so there is nothing to compare. Batch is the group chosen when the answer sheet is submitted.`);
+        setEmpty(empty, `All students in view are in one group ("${batches[0] || '—'}"), so there is nothing to compare.`);
         return;
     }
     canvas.style.display = '';
@@ -355,10 +432,10 @@ function renderBatchChart() {
     const datasets = batches.map((b, i) => ({
         label: b,
         data: tests.map(t => {
-            const ps = t.results.filter(r => batchOf(r) === b).map(resultPct);
+            const ps = t.results.filter(r => nameOf(r) === b).map(resultPct);
             return ps.length ? Math.round(ps.reduce((x, y) => x + y, 0) / ps.length * 10) / 10 : null;
         }),
-        counts: tests.map(t => t.results.filter(r => batchOf(r) === b).length),
+        counts: tests.map(t => t.results.filter(r => nameOf(r) === b).length),
         backgroundColor: COLORS.series[i % COLORS.series.length],
         borderRadius: 4, maxBarThickness: 36
     }));
@@ -380,7 +457,7 @@ function renderBatchChart() {
 // ---------- 4. Students who need attention ----------
 
 function computeAttention() {
-    const { tests, students } = ui.ctx;
+    const { tests, students, expected } = ui.ctx;
     const testsBySubject = new Map();
     tests.forEach(t => {
         if (!testsBySubject.has(t.subject)) testsBySubject.set(t.subject, []);
@@ -412,7 +489,7 @@ function computeAttention() {
                 reasons.push(`Weak in the latest test: ${pctText(last)}`);
                 severity += 2;
             }
-            const missed = subTests.filter(t => !taken.some(x => x.t === t));
+            const missed = subTests.filter(t => !taken.some(x => x.t === t) && expected(t.session, st.key));
             if (missed.length) {
                 reasons.push(`Missed ${missed.length} test${missed.length > 1 ? 's' : ''}: ${missed.map(t => escapeHtml(t.name)).join(', ')}`);
                 severity += missed.length;
@@ -752,6 +829,17 @@ function bindListeners() {
     });
 
     document.getElementById('analyticsPage')?.addEventListener('click', e => {
+        const by = e.target.closest('[data-ai-compare]');
+        if (by) { ui.compareBy = by.dataset.aiCompare; renderBatchChart(); return; }
+        const only = e.target.closest('[data-ai-group]');
+        const groupFilter = document.getElementById('analyticsBatchFilter');
+        if (only && groupFilter) {
+            groupFilter.value = only.dataset.aiGroup;
+            if (groupFilter.value !== only.dataset.aiGroup) groupFilter.value = 'all';
+            groupFilter.dispatchEvent(new Event('change'));
+            groupFilter.scrollIntoView({ block: 'center' });
+            return;
+        }
         const g = e.target.closest('[data-growth-sort]');
         if (g) {
             const k = g.dataset.growthSort;
@@ -815,6 +903,14 @@ function injectStyles() {
 .ai-bar-fill { height: 100%; border-radius: 6px; opacity: 0.85; }
 .ai-bar span { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-weight: 800; font-size: 0.78rem; color: #1e293b; }
 .ai-absent-count { display: inline-block; background: #fee2e2; color: #b91c1c; font-weight: 800; border-radius: 10px; padding: 0 7px; font-size: 0.78rem; margin-right: 4px; }
+.ai-inst td { background: #f8fafc; font-weight: 600; }
+.ai-group-link { border: 0; background: none; padding: 0.15rem 0; font: inherit; color: #3730a3; cursor: pointer; text-align: left; }
+.ai-group-link:hover { text-decoration: underline; }
+.ai-group-link.sub { padding-left: 1.1rem; }
+#aiCompareBy { display: flex; gap: 0.35rem; margin: 0 0 0.6rem; }
+#aiCompareBy:empty { display: none; }
+#aiCompareBy button { border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; padding: 0.25rem 0.8rem; font: inherit; font-size: 0.8rem; cursor: pointer; color: #334155; }
+#aiCompareBy button[aria-pressed="true"] { background: #4f46e5; border-color: #4f46e5; color: #fff; }
 .ai-batch { background: #e0f2fe; color: #0369a1; padding: 0.15rem 0.45rem; border-radius: 4px; font-weight: 700; font-size: 0.78rem; }
 .ai-old td { opacity: 0.6; }
 .ai-old-badge { font-size: 0.68rem; background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 4px; font-weight: 600; }

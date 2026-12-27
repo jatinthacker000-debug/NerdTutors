@@ -112,6 +112,9 @@ The NerdTutors Dashboard provides an institutional-grade, cross-sectional evalua
   - Class Filter: `#analyticsClassFilter` (`all`, `Class 10th`, `Class 12th`).
   - Subject Filter: `#analyticsSubjectFilter` (dynamically synced to Class).
   - Session Filter: `#analyticsSessionFilter` (dynamically populated with sessions matching class and subject).
+- **Groups**: every group filter lists sub-groups under their institute, with "All of …" for a whole institute (value `Institute → *`, matched by `inGroup()`).
+- **Institute and Group Comparison**: `#aiBatchChart` by sub-group or by institute (`#aiCompareBy`); `#aiGroupTable` lists institutes with their sub-groups: students, average, papers below 50%, papers received. Clicking a group filters the page.
+- **Missed tests** (here and in Teacher Insights): `expectedTests()` counts a test only for students whose group was given it and has already taken it, never for suspended students. Tests for "Both" count for everyone, as before.
 - **Student Marks Comparison Card**:
   - Toggle Metric Button: `#btnToggleChartMetric` (switches Y-axis between Percentage `%` and Raw Marks Obtained).
   - Canvas: `#studentPerformanceChart`.

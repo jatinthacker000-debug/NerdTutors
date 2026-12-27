@@ -125,7 +125,8 @@ export function studentRecord(s) {
     return {
         name: clean(s.name), id: clean(s.id), institute: clean(s.institute), subGroup: clean(s.subGroup) || clean(s.institute),
         class: STUDENT_CLASSES.includes(s.class) ? s.class : '', status: s.status === 'suspended' ? 'suspended' : 'active',
-        history: Array.isArray(s.history) ? s.history : []
+        history: Array.isArray(s.history) ? s.history : [],
+        ...(s.added ? { added: String(s.added) } : {})   // when the student was put in the list
     };
 }
 
@@ -145,6 +146,41 @@ export function groupAt(s, when) {
     const t = new Date(when).getTime();
     const past = (s.history || []).filter(h => new Date(h.until).getTime() > t).sort((a, b) => new Date(a.until) - new Date(b.until))[0];
     return past ? { institute: past.institute, subGroup: past.subGroup } : { institute: s.institute, subGroup: s.subGroup };
+}
+
+const nameKey = (s) => lower(s?.name ?? s);
+
+/** Another student with the same name (analysis goes by name, so their results would mix). */
+export function sameNameStudent(list, name, exceptKey = null) {
+    return list.find(s => s.key !== exceptKey && nameKey(s) === nameKey(name)) || null;
+}
+
+/**
+ * Finds the student a paper belongs to by the name written on it.
+ * Looks in the test's groups first, then in the whole list.
+ *   { status: 'match', student }  exactly one student has this name
+ *   { status: 'maybe', student }  one student's name is close ("Ashish" / "Ashish Rai"): ask
+ *   { status: 'many', students }  more than one student has this name: ask
+ *   { status: 'none' }            nobody
+ */
+export function matchStudent(name, list, groups = []) {
+    const wanted = nameKey(name);
+    if (!wanted) return { status: 'none' };
+    const keys = new Set(groups.map(groupKey));
+    const inTest = list.filter(s => keys.has(groupKey(s)));
+    for (const pool of [inTest, list]) {
+        const exact = pool.filter(s => nameKey(s) === wanted);
+        if (exact.length === 1) return { status: 'match', student: exact[0] };
+        if (exact.length > 1) return { status: 'many', students: exact };
+    }
+    const close = inTest.filter(s => nameKey(s).startsWith(`${wanted} `) || wanted.startsWith(`${nameKey(s)} `));
+    return close.length === 1 ? { status: 'maybe', student: close[0] } : { status: 'none' };
+}
+
+/** What a result saves about its student. */
+export function studentResultFields(student) {
+    const { institute, subGroup } = student;
+    return { studentName: student.name, studentRef: student.key, institute, subGroup, batch: groupLabel(student) };
 }
 
 /** Institutes with their sub-groups and how many students are in each, in alphabetical order. */

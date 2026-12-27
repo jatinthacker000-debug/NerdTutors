@@ -17,13 +17,14 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=281';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=282';
 import { parseR14, shortAnswerNote } from './js/report-card/report-builder.js?v=13';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=14';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=35';
-import { renderWeaknessReport } from './js/weakness-report.js?v=12';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=15';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=36';
+import { renderWeaknessReport } from './js/weakness-report.js?v=13';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
-import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect } from './js/group-utils.js?v=1';
+import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect, inGroup } from './js/group-utils.js?v=2';
+import { loadStudents } from './js/student-store.js?v=1';
 import { studentKey as nameKey, resultPct, resultMarks, overallPct as overallPct_, latestAttempts, bandOf, BAND_LABEL, BAND_COLOR, WEAK_BELOW, STRONG_FROM } from './js/analysis-rules.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=264';
 
@@ -40,6 +41,7 @@ if (typeof window !== 'undefined') {
 // ==================== APP STATE ==================== 
 const appState = {
     testResults: [],
+    students: [],            // the student list ([] when it cannot be read)
     filteredResults: [],
     charts: {},
     sortField: 'date',
@@ -177,7 +179,8 @@ async function loadTestResults() {
 
         const resultsRef = collection(db, 'testResults');
         const q = query(resultsRef);
-        const snapshot = await getDocs(q);
+        const [snapshot, students] = await Promise.all([getDocs(q), loadStudents()]);
+        appState.students = students;
 
         newestSaved.createdAt = null;
         newestSaved.submittedAt = null;
@@ -285,7 +288,7 @@ function assignResultGroups() {
     appState.testResults.forEach(r => {
         if (r.storedBatch === undefined) r.storedBatch = r.batch ?? null;
         const sess = r.sessionId ? sessById.get(r.sessionId) : null;
-        r.batch = canon(groupOfResult({ batch: r.storedBatch, targetGroup: r.targetGroup }, sess)) || ALL_GROUPS;
+        r.batch = canon(groupOfResult({ ...r, batch: r.storedBatch }, sess)) || ALL_GROUPS;
     });
     refreshGroupFilters();
 }
@@ -453,14 +456,7 @@ function applyFilters() {
         }
 
         // Batch filter
-        if (batchFilter !== 'all') {
-            const studentBatch = result.batch || result.targetGroup || 'Both';
-            if (batchFilter === 'Nerd Tutors Nalanda') {
-                if (studentBatch !== 'Nerd Tutors Nalanda' && studentBatch !== 'Nalanda') return false;
-            } else if (studentBatch !== batchFilter) {
-                return false;
-            }
-        }
+        if (!inGroup(result.batch || result.targetGroup || 'Both', batchFilter)) return false;
 
         // Test type filter
         if (typeFilter === 'mcq' && result.testType !== 'mcq') return false;
@@ -728,6 +724,7 @@ function renderInsightsPage() {
     try {
         renderTeacherInsights({
             results: appState.testResults,
+            students: appState.students,
             sessions: appState.sessions || analyticsSessions || [],
             // "✨ Simple explanation" for a remedial topic: low-cost Flash model, once per topic per test
             generateNotes: async (payload) => {
@@ -1152,7 +1149,7 @@ function renderStudentsPage() {
     }
     if (groupVal !== 'all') {
         // A student is in a group when any of their tests is for that group
-        filtered = filtered.filter(s => s.batch === groupVal || (s.tests && s.tests.some(t => t.batch === groupVal)));
+        filtered = filtered.filter(s => inGroup(s.batch, groupVal) || (s.tests && s.tests.some(t => inGroup(t.batch, groupVal))));
     }
     if (subjectVal !== 'all') {
         filtered = filtered.filter(s => 
@@ -1688,7 +1685,7 @@ function initAnalyticsCharts() {
         console.warn('Chart.js not loaded, skipping analytics');
         return;
     }
-    renderAnalyticsPage({ results: appState.testResults, sessions: analyticsSessions });
+    renderAnalyticsPage({ results: appState.testResults, sessions: analyticsSessions, students: appState.students });
 }
 
 // ==================== SETUP EXPORT BUTTONS ====================
@@ -1737,13 +1734,7 @@ function executeFilteredExport() {
     let filtered = [...appState.testResults];
 
     if (batchVal !== 'all') {
-        filtered = filtered.filter(r => {
-            const b = r.batch || r.targetGroup || 'Both';
-            if (batchVal === 'Nerd Tutors Nalanda') {
-                return b === 'Nerd Tutors Nalanda' || b === 'Nalanda';
-            }
-            return b === batchVal;
-        });
+        filtered = filtered.filter(r => inGroup(r.batch || r.targetGroup || 'Both', batchVal));
     }
     if (classVal !== 'all') {
         filtered = filtered.filter(r => r.class === classVal);

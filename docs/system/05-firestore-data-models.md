@@ -112,7 +112,9 @@ erDiagram
 | `examGroup` | `string` | Yes | Exam grouping alias; defaults to `name`. |
 | `class` | `string` | Yes | Academic grade: strictly `'Class 10th'` or `'Class 12th'`. |
 | `subject` | `string` | Yes | Aligned subject: `'Social Science'` for 10th; `'Economics'`, `'Business Studies'`, or `'Accountancy'` for 12th. |
-| `targetGroup` | `string` | No | Group the test is for: `'Both'` (every group) or any group name. Built-in: `'Nerd Tutors OSEM'`, `'Nerd Tutors Nalanda'`, `'Others'`; new groups are typed in when making a test (no separate group collection). Defaults to `'Both'`. See `js/group-utils.js`. |
+| `targetGroup` | `string` | No | Group the test is for: `'Both'` (every group) or any group name. Built-in: `'Nerd Tutors OSEM'`, `'Nerd Tutors Nalanda'`, `'Others'`; new groups are typed in when making a test (no separate group collection). Defaults to `'Both'`. For a test with `targetGroups` it is that one group's text, or `'Both'` when there are several. See `js/group-utils.js`. |
+| `targetGroups` | `array` | No | Groups ticked from the student list: `{ institute, subGroup, at }`, `at` = when the group was given the test (ms). Missing on tests made with one typed group name. |
+| `earlierGroups` | `array` | No | `{ name, until }`: the test's only group before its groups were changed. Results without their own group that were saved before `until` stay in it, so no result is rewritten. |
 | `examYear` | `string` | No | Exam academic year: `'2023'`, `'2024'`, `'2026'`, or `'Standard'`. |
 | `examSet` | `string` | No | Question set variant: `'Standard / All'`, `'Set 1'`, `'Set 2'`, or custom name. |
 | `maxMarks` | `number` | Yes | Total maximum paper marks (e.g. `100`, `80`, `40`, `30`). Invariant: `maxMarks > 0`. |
@@ -151,6 +153,8 @@ erDiagram
 | `class` | `string` | Yes | Academic grade: `'Class 10th'` or `'Class 12th'`. |
 | `subject` | `string` | Yes | Exam subject. |
 | `batch` / `targetGroup` | `string` | No | Student's group. `targetGroup` copies the test's group; `batch` is the group the result belongs to (the test's group when the test is for one group, else what the student picked). Readers use `groupOfResult()` in `js/group-utils.js`, which also lets a test's current group override old stored values. |
+| `institute`, `subGroup`, `studentRef` | `string` | No | Tests given to ticked groups only: the student's own group when the paper was checked, and the student's key in `studentList`. `studentRef` is missing or `null` until the paper is linked to a student. |
+| `paperName` | `string` | No | Bulk papers: the name the paper came back with. A second sync finds the saved result by it, even after a rename. |
 | `examYear` | `string` | No | Snapshot of session exam year. |
 | `examSet` | `string` | No | Snapshot of question paper set. |
 | `score` | `number` | Yes | Final awarded score. **Hard-clamped:** `0 <= score <= maxMarks`. |
@@ -238,6 +242,7 @@ One document, `studentList/main`, holds every student, so reading the list costs
 | `students.<key>` | `map` | One student. The key is the Student ID, or a made-up key when there is none. |
 | `students.<key>.name`, `id`, `class`, `status` | `string` | `class` is `'Class 10th'`, `'Class 12th'` or `''` (not set). `status` is `'active'` or `'suspended'`. |
 | `students.<key>.institute`, `subGroup` | `string` | A sub-group belongs to its institute: NEPS in two institutes is two groups. Compare both with `groupKey()`; do not use `normalizeGroup()`, which turns "Nalanda" into "Nerd Tutors Nalanda". |
+| `students.<key>.added` | `string` | When the student was put in the list (ISO date; missing for the first import). A test given before this date is not counted as missed. |
 | `students.<key>.history` | `array` | Earlier groups: `{ institute, subGroup, until }`. `groupAt()` gives the group on any date. |
 | `updatedAt` | `timestamp` | Last change. |
 
@@ -387,8 +392,11 @@ export function syncClassSubjects(classElement, subjectElement, targetSubject = 
 | `admin.js` / `session-manager.js` | `testSessions` | ✅ | ✅ | ✅ | ✅ | `createTestSession`, `editSession`, `deleteSession`, `toggleSessionStatus` |
 | `admin.js` / `session-manager.js` | `testResults` | ✅ | ✅ (Mock) | ✅ | ✅ | `loadResultsForSession`, `deleteResult`, `editStudentScore`, `editQuestionScore`, `cleanOrphanedResults` |
 | `bundle-evaluator.js` | `testSessions` | ✅ | ❌ | ❌ | ❌ | `loadBundleSessions`, session cache status inspection |
+| `test-groups.js` | `testSessions` | ❌ | ❌ | ✅ | ❌ | `openGroupsDialog` saves `targetGroup`, `targetGroups`, `earlierGroups` |
+| `test-groups.js` | `testResults` | ❌ | ❌ | ✅ | ❌ | Links papers to students (`renderResultsGroupPanel`) |
+| `student-store.js` | `studentList` | ✅ | ❌ | ❌ | ❌ | `readStudents`, `loadStudents` (once per page visit; `[]` when it cannot be read) |
 | `bundle-evaluator.js` | `testResults` | ✅ | ✅ | ❌ | ❌ | `checkAndSyncBatch` (Idempotent batch evaluation ingestion) |
-| `student-list-manager.js` | `studentList` | ✅ | ✅ | ✅ | ❌ | `getDoc` on opening the tab, `setDoc` with `merge` for the changed students only |
+| `student-list-manager.js` | `studentList` | ✅ | ✅ | ✅ | ❌ | Read through `student-store.js`; `setDoc` with `merge` for the changed students only |
 | `gate-manager.js` | `gateCredentials` | ✅ | ✅ | ✅ | ✅ | `loadGateCredentials`, `shiftCredentialsToFirebase`, `setDoc` |
 | `ocr-scan.html` | `testSessions` | ✅ | ❌ | ✅ | ❌ | Fetch active sessions, update `cachedContentId` |
 | `ocr-scan.html` | `testResults` | ✅ | ✅ | ✅ | ❌ | Initial grading `addDoc`, in-place re-evaluation `updateDoc` |

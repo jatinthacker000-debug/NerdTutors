@@ -6,15 +6,15 @@
 // Nothing here reads or changes tests or results.
 // ============================================
 
-import { db, ADMIN_EMAILS } from '../../firebase-config.js';
-import { doc, getDoc, setDoc, deleteField, serverTimestamp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+import { ADMIN_EMAILS } from '../../firebase-config.js';
+import { setDoc, deleteField, serverTimestamp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
 import {
     STUDENT_CLASSES, readStudentRows, planImport, newStudentKey, studentRecord, movedStudent,
-    groupTree, groupKey, groupLabel, sameSpelling
-} from '../student-list.js?v=1';
+    groupTree, groupKey, groupLabel, sameSpelling, sameNameStudent
+} from '../student-list.js?v=2';
+import { readStudents, studentListRef } from '../student-store.js?v=1';
 
-const listRef = () => doc(db, 'studentList', 'main');
 const NEW_GROUP = '__new__';
 const esc = (v) => escapeHtml(String(v ?? ''));
 const plural = (n, word = 'student') => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -38,11 +38,7 @@ async function loadStudents() {
     if (!box) return;
     if (!state.loaded) box.innerHTML = '<p class="sl-note">Loading the student list…</p>';
     try {
-        const snap = await getDoc(listRef());
-        const saved = snap.exists() ? (snap.data().students || {}) : {};
-        state.students = Object.entries(saved)
-            .map(([key, s]) => ({ key, ...studentRecord(s) }))
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        state.students = await readStudents();
         const keys = new Set(state.students.map(s => s.key));
         state.picked = new Set([...state.picked].filter(k => keys.has(k)));
         state.loaded = true;
@@ -61,7 +57,7 @@ async function loadStudents() {
 async function saveStudents(changes, message) {
     const students = Object.fromEntries(Object.entries(changes).map(([key, s]) => [key, s ? studentRecord(s) : deleteField()]));
     try {
-        await setDoc(listRef(), { students, updatedAt: serverTimestamp() }, { merge: true });
+        await setDoc(studentListRef(), { students, updatedAt: serverTimestamp() }, { merge: true });
     } catch (err) {
         if (err.code === 'permission-denied') { state.blocked = true; render(); }
         showToast('Not saved: ' + err.message, 'error');
@@ -75,6 +71,7 @@ async function saveStudents(changes, message) {
 function ruleText() {
     return `match /studentList/{docId} {
   allow read, write: if request.auth != null
+    && request.auth.token.email_verified == true
     && request.auth.token.email in [${ADMIN_EMAILS.map(e => `'${e}'`).join(', ')}];
 }`;
 }
@@ -85,7 +82,7 @@ function render() {
     const box = root();
     if (!box) return;
     if (state.blocked) { box.innerHTML = blockedHtml(); return; }
-    box.innerHTML = state.import ? importHtml() : `${toolbarHtml()}${state.editing ? formHtml() : ''}${state.students.length ? `${groupsHtml()}${filtersHtml()}<div id="slTable">${tableHtml()}</div>` : emptyHtml()}`;
+    box.innerHTML = state.import ? importHtml() : `${toolbarHtml()}${state.editing ? formHtml() : ''}${state.students.length ? `${groupsHtml()}${sameNamesHtml()}${filtersHtml()}<div id="slTable">${tableHtml()}</div>` : emptyHtml()}`;
     syncTicks();
 }
 
@@ -127,6 +124,12 @@ function groupsHtml() {
                 return `<button type="button" class="sl-chip${f.group === k ? ' on' : ''}" data-sl="pick-group" data-v="${esc(k)}" data-i="${esc(i.name)}">${esc(s.name)} <b>${s.count}</b></button>`;
             }).join('')}</div>
         </div>`).join('')}</div>`;
+}
+
+/** Students who share a name: their results would mix, because analysis goes by name. */
+function sameNamesHtml() {
+    const twins = state.students.filter(s => s.status === 'active' && sameNameStudent(state.students.filter(o => o.status === 'active'), s.name, s.key));
+    return twins.length ? `<div class="sl-bulk"><div><b>Same name:</b> ${twins.map(s => `${esc(s.name)} (${esc(groupLabel(s))})`).join(', ')}. <span class="sl-note">Add a surname or initial to each, so their results do not mix.</span></div></div>` : '';
 }
 
 function filtersHtml() {
@@ -267,7 +270,7 @@ async function saveImport() {
     state.import.rows.filter(r => r.on).forEach(r => {
         const key = newStudentKey(r, taken);
         taken.add(key);
-        changes[key] = { ...r, ...sameSpelling(state.students, r), history: [] };
+        changes[key] = { ...r, ...sameSpelling(state.students, r), history: [], added: new Date().toISOString() };
     });
     const n = Object.keys(changes).length;
     const kept = state.import;
@@ -301,8 +304,10 @@ async function saveForm(form) {
         return;
     }
     const old = state.students.find(s => s.key === state.editing);
+    const twin = sameNameStudent(state.students, f.name, state.editing);
+    if (twin && !confirm(`${twin.name} (${groupLabel(twin)}) has the same name.\n\nTheir results would mix in the analysis. Press Cancel and add a surname or initial, or press OK to save it anyway.`)) return;
     const to = sameSpelling(state.students.filter(s => s !== old), f);
-    const edited = { ...(old || { history: [] }), name: f.name, id, class: f.class, status: f.status };
+    const edited = { ...(old || { history: [], added: new Date().toISOString() }), name: f.name, id, class: f.class, status: f.status };
     const key = old ? old.key : newStudentKey(edited, new Set(state.students.map(s => s.key)));
     const before = state.editing;
     state.editing = null;
