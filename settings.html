@@ -946,13 +946,10 @@
         async function fetchMyTestResults(user) {
             const listEl = document.getElementById('resultsList');
             try {
-                // Only this student's own results are downloaded: saved under their login or their name
-                const resultsRef = collection(db, 'testResults');
-                const lookups = [getDocs(query(resultsRef, where('studentId', '==', user.uid)))];
-                if (user.displayName) lookups.push(getDocs(query(resultsRef, where('studentName', '==', user.displayName))));
-                const mine = new Map();
-                (await Promise.all(lookups)).forEach(snap => snap.forEach(d => mine.set(d.id, { id: d.id, ...d.data() })));
-                const results = [...mine.values()];
+                // Only results saved under this login. Never look results up by name: anyone can
+                // change their display name to another student's name on this page.
+                const mine = await getDocs(query(collection(db, 'testResults'), where('studentId', '==', user.uid)));
+                const results = mine.docs.map(d => ({ id: d.id, ...d.data() }));
 
                 if (results.length === 0) {
                     listEl.innerHTML = '<div style="text-align: center; color: var(--gray); padding: 2rem;">No test results found.</div>';

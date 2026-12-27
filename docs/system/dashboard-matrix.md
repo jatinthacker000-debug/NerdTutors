@@ -24,7 +24,7 @@ The NerdTutors Dashboard is an institutional-grade evaluation, cross-sectional i
 ### 1.2 Technology Stack
 - **Frontend Core**: Vanilla ES Modules (`<script type="module">`), modern semantic HTML5, and CSS3 Custom Properties.
 - **Data Persistence & Ingestion**: Google Firebase Firestore SDK v9.22.0 (`getDocs`, `onSnapshot`, `updateDoc`, `query`, `where`, `orderBy`).
-- **Authentication**: Firebase Auth v9.22.0 (`signInAnonymously`, `onAuthStateChanged`).
+- **Authentication**: Firebase Auth v9.22.0. Only admin emails can open the dashboard (`setupAuth`).
 - **Visual Analytics**: Chart.js v3.x (doughnut score distribution, student comparison bar charts, 7-day test frequency) + custom vector SVG DOM charting for longitudinal trendlines.
 - **AI Diagnostics**: Google Cloud Vertex AI / Gemini 3.8 Flash integration via `/api/analyze-topics` for curriculum blueprinting and leaf-level NCERT topic attribution.
 
@@ -78,7 +78,7 @@ The NerdTutors Dashboard is an institutional-grade evaluation, cross-sectional i
 ```
 
 ### 1.4 Data Flow & Lifecycle
-1. **Bootstrapping**: On document load, `dashboard.js` invokes `init()`, establishing anonymous Firebase authentication (`setupAuth()`).
+1. **Bootstrapping**: On document load, `dashboard.js` invokes `init()`, which waits in `setupAuth()` until an admin is signed in. Until then `body.dash-locked` hides everything except the login box, and no results are read.
 2. **Data Hydration**: `loadTestResults()` reads all documents from `testResults` into `appState.testResults`, standardizing OCR score fields (`pct`, `totScore`, `submittedAt`).
 3. **Session Metadata Sync**: `loadSessionsForAnalyticsFilter()` queries `testSessions` ordered by creation date, populating session dropdowns in analytics, export, and matrix views.
 4. **Sub-Module Initialization**:
@@ -721,6 +721,7 @@ function executeFilteredExport() {
 Per system requirement R3, application code must remain untouched in Phase 1. The following security-sensitive surfaces, authorization vulnerabilities, and architectural risks were uncovered during inspection and are formally cataloged for Phase 2 remediation.
 
 ### Finding 1: Unauthenticated Anonymous Firebase Auth & Missing RBAC
+- **Status: fixed.** The dashboard needs an admin login, and the Firestore rules let only administrators list results (see `docs/firestore-rules-deployment.md`). The text below describes the old behaviour.
 - **Location**: `dashboard.js` lines 94–112 (`setupAuth()`).
 - **Mechanism**: The dashboard automatically calls `signInAnonymously(auth)` if no authenticated user session exists.
 - **Risk**: Any user navigating to `dashboard.html` receives an anonymous Firebase user credential. Because `gate-guard.js` has been turned into a permanent no-op per user directive (Gate restrictions removed), there is zero role-based access control (RBAC). Any student or external actor can view all administrative records, cohort grades, and teacher feedback without logging in.

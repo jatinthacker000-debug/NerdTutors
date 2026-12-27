@@ -1757,4 +1757,22 @@
 
         .progress-exam-chip .check-icon {
             font-size: 0.74rem;
-        }
+        }
+/* ==================== TEACHER LOGIN ==================== */
+.dash-login { display: none; }
+.dash-locked > *:not(.dash-login) { display: none !important; }
+.dash-locked .dash-login { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 1.5rem; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+.dash-login-card { background: #fff; border-radius: 16px; padding: 2rem; width: 100%; max-width: 400px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25); }
+.dash-login-card h1 { font-size: 1.5rem; color: #1e293b; margin-bottom: 0.5rem; }
+.dash-login-card p { color: #475569; margin-bottom: 1.2rem; overflow-wrap: anywhere; }
+.dash-login-card form { display: flex; flex-direction: column; gap: 0.6rem; text-align: left; margin-bottom: 1.2rem; }
+.dash-login-card form[hidden] { display: none; }
+.dash-login-card form .btn { width: 100%; justify-content: center; }
+.dash-login-card label { font-size: 0.88rem; font-weight: 600; color: #334155; }
+.dash-login-card input { padding: 0.65rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
+.dash-login-or { text-align: center; color: #64748b; font-size: 0.85rem; margin: 0.3rem 0; }
+.dash-login-card a { color: #4f46e5; font-size: 0.9rem; }
+@media (max-width: 480px) {
+    .header-actions { gap: 0.5rem; }
+    .header-actions .btn { padding: 0.6rem 0.8rem; font-size: 0.85rem; }
+}

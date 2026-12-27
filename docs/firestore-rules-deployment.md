@@ -148,7 +148,11 @@ service cloud.firestore {
      * diagnostic feedback, and token audit ledgers.
      * Threat Model: Score tampering, grade spoofing, unauthorized result deletion.
      * Rules:
-     *  - Read: Authenticated users can read test results (for dashboard & report cards).
+     *  - Get: Any signed-in user can open one result by its ID. Share links
+     *    (`ocr-scan.html?resultId=...`) need this; the IDs cannot be guessed.
+     *  - List: Administrators can list all results (admin page, dashboard). Students can list
+     *    only results saved under their own login. Never allow a lookup by student name:
+     *    anyone can change their display name.
      *  - Create: Authenticated users can create an evaluation result, provided the score
      *    satisfies `isValidScore(score, maxMarks)`.
      *  - Update: Document owner (student) or administrator can update (e.g. in-place re-evaluation),
@@ -156,7 +160,8 @@ service cloud.firestore {
      *  - Delete: Document owner (student) or administrator can delete.
      */
     match /testResults/{resultId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if isAdmin() || (isSignedIn() && resource.data.studentId == request.auth.uid);
       allow create: if isSignedIn() && isValidScore(request.resource.data.score, request.resource.data.maxMarks);
       allow update: if (isOwner(resource.data.studentId) || isAdmin()) && isValidScore(request.resource.data.score, request.resource.data.maxMarks);
       allow delete: if isOwner(resource.data.studentId) || isAdmin();

@@ -1,8 +1,10 @@
 // Firebase imports
-import { auth, db } from './firebase-config.js';
+import { auth, db, googleProvider, isAdmin } from './firebase-config.js';
 import {
-    signInAnonymously,
-    onAuthStateChanged
+    onAuthStateChanged,
+    signInWithEmailAndPassword,
+    signInWithPopup,
+    signOut
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
 import {
     collection,
@@ -113,22 +115,57 @@ const elements = {
 let currentPage = 'dashboard';
 
 // ==================== AUTHENTICATION ====================
-async function setupAuth() {
-    return new Promise((resolve, reject) => {
-        onAuthStateChanged(auth, async (user) => {
-            if (user) {
-                console.log('✅ Admin authenticated');
+const LOGIN_ERRORS = {
+    'auth/popup-closed-by-user': 'The Google window was closed. Please try again.',
+    'auth/cancelled-popup-request': 'The Google window was closed. Please try again.',
+    'auth/popup-blocked': 'Your browser blocked the Google window. Allow popups for this site and try again.',
+    'auth/unauthorized-domain': 'Google login is not allowed on this web address. Add the address in Firebase → Authentication → Settings → Authorized domains.',
+    'auth/wrong-password': 'Wrong email or password.',
+    'auth/user-not-found': 'Wrong email or password.',
+    'auth/invalid-login-credentials': 'Wrong email or password.',
+    'auth/network-request-failed': 'No internet connection. Please try again.'
+};
+
+/**
+ * Waits until an admin is signed in, and shows the login box until then. A teacher already
+ * signed in on the admin page goes straight through. This only decides what the page shows:
+ * the Firestore rules are what stop other people from reading the results.
+ */
+function setupAuth() {
+    const message = document.getElementById('dashLoginMessage');
+    const form = document.getElementById('dashLoginForm');
+
+    const signIn = async (method) => {
+        message.textContent = 'Signing in…';
+        try {
+            await method();
+        } catch (error) {
+            console.error('❌ Login error:', error);
+            message.textContent = LOGIN_ERRORS[error.code] || `Login failed: ${error.message}`;
+        }
+    };
+    document.getElementById('dashGoogleLogin').addEventListener('click', () => signIn(() => signInWithPopup(auth, googleProvider)));
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        signIn(() => signInWithEmailAndPassword(auth, document.getElementById('dashEmail').value.trim(), document.getElementById('dashPassword').value));
+    });
+    document.getElementById('logoutBtn').addEventListener('click', () => signOut(auth));
+
+    return new Promise((resolve) => {
+        let open = false;
+        onAuthStateChanged(auth, (user) => {
+            if (user && isAdmin(user.email)) {
+                open = true;
+                document.body.classList.remove('dash-locked');
                 resolve(user);
-            } else {
-                try {
-                    const credential = await signInAnonymously(auth);
-                    console.log('✅ Admin signed in');
-                    resolve(credential.user);
-                } catch (error) {
-                    console.error('❌ Auth error:', error);
-                    reject(error);
-                }
+                return;
             }
+            // Signed out (here or in another tab): reload, so no marks stay on the page
+            if (open) { window.location.reload(); return; }
+            message.textContent = user?.email
+                ? `${user.email} is not a teacher account. Please sign in with a teacher account.`
+                : 'Only teachers can open this page.';
+            form.hidden = false;
         });
     });
 }
