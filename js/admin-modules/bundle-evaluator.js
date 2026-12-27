@@ -23,10 +23,14 @@ import {
     orderBy
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
-import { isSpecificGroup, normalizeGroup } from '../group-utils.js?v=1';
+import { testGroups } from '../group-utils.js?v=2';
+import { groupsShort, renameFields } from './test-groups.js?v=1';
+import { groupKey, groupLabel, matchStudent, studentResultFields } from '../student-list.js?v=2';
+import { loadStudents } from '../student-store.js?v=1';
 
 let bundleSessionsList = [];
 let selectedBundleSession = null;
+let bundleStudentList = []; // the student list, loaded when a test given to ticked groups is chosen
 let queuedBundleStudents = []; // Array of { id, studentName, pages: [{ id, fileName, mimeType, base64, preview }], status, result, resultId, errorMessage }
 let isEvaluatingBundle = false;
 let bundleScheduleTimer = null;
@@ -61,6 +65,13 @@ function setupReportStyleChoice() {
 
 const batchMetaKey = (batchId) => 'nt_batch_job_' + String(batchId).replace(/[^a-zA-Z0-9_-]/g, '_');
 
+/** The names and students this batch was sent with (only this device knows the chosen students). */
+function submittedStudents(batchId, job) {
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(batchMetaKey(batchId)) || 'null'); } catch (_) {}
+    return local?.studentsMetadata?.length ? local.studentsMetadata : (job.studentsMetadata || []);
+}
+
 /** Keeps the token cost Google reported for a finished batch, so its card can show it. */
 function rememberBatchUsage(batchId, syncData) {
     if (!syncData?.usage) return;
@@ -91,6 +102,7 @@ export function setupBundleEvaluator() {
         const sessionId = e.target.value;
         selectedBundleSession = bundleSessionsList.find(s => s.id === sessionId) || null;
         renderSessionCacheStatus();
+        prepareStudentMatching();
     });
 
     // 2. Add Student Segment button
@@ -156,6 +168,7 @@ export function setupBundleEvaluator() {
     window.addBundleStudentSegment = () => addStudentSegment();
     window.removeBundleStudent = (studentId) => removeStudent(studentId);
     window.updateBundleStudentName = (studentId, name) => updateStudentName(studentId, name);
+    window.pickBundleStudent = (studentId, key) => pickStudent(studentId, key);
     window.handleStudentPagesUpload = (studentId, files) => handleStudentPages(studentId, Array.from(files));
     window.removePageFromStudent = (studentId, pageId) => removePage(studentId, pageId);
     window.checkAndSyncBatchJob = (batchId, docId) => checkAndSyncBatch(batchId, docId);
@@ -181,7 +194,8 @@ export async function loadBundleSessions() {
 
             const opt = document.createElement('option');
             opt.value = d.id;
-            const groupTag = isSpecificGroup(data.targetGroup) ? ` · ${normalizeGroup(data.targetGroup)}` : '';
+            const groups = groupsShort(data);
+            const groupTag = groups !== 'Both' ? ` · ${groups}` : '';
             opt.textContent = `${data.name || 'Untitled Exam'} (${data.subject || 'General'} · Max: ${data.maxMarks || 0}M${groupTag})`;
             sessionSelect.appendChild(opt);
         });
@@ -190,6 +204,7 @@ export async function loadBundleSessions() {
             sessionSelect.value = bundleSessionsList[0].id;
             selectedBundleSession = bundleSessionsList[0];
             renderSessionCacheStatus();
+            prepareStudentMatching();
         }
     } catch (err) {
         console.error("Failed to load sessions for bundle evaluator:", err);
@@ -234,6 +249,72 @@ function renderSessionCacheStatus() {
     `;
 }
 
+// ==================== PAPERS AND THE STUDENT LIST ====================
+// Only for a test given to ticked groups: the name on each paper is looked up in the student
+// list, so the result is saved in that student's own group.
+
+/** Loads the student list for the chosen test and fills the name suggestions. */
+async function prepareStudentMatching() {
+    const session = selectedBundleSession;
+    const groups = testGroups(session);
+    if (groups.length && !bundleStudentList.length) bundleStudentList = await loadStudents();
+    if (session !== selectedBundleSession) return; // another test was chosen meanwhile
+    let names = document.getElementById('bundleStudentNames');
+    if (!names) {
+        names = document.createElement('datalist');
+        names.id = 'bundleStudentNames';
+        document.body.append(names);
+    }
+    const keys = new Set(groups.map(groupKey));
+    names.innerHTML = bundleStudentList.filter(s => s.status === 'active' && keys.has(groupKey(s)))
+        .map(s => `<option value="${escapeHtml(s.name)}">${escapeHtml(groupLabel(s))}</option>`).join('');
+    if (queuedBundleStudents.length) renderBundleQueue();
+}
+
+/** The student a paper in the queue belongs to; null when the test does not use the student list. */
+function matchForPaper(paper) {
+    const groups = testGroups(selectedBundleSession);
+    if (!groups.length || !bundleStudentList.length) return null;
+    const picked = paper.studentRef && bundleStudentList.find(s => s.key === paper.studentRef);
+    return picked ? { status: 'match', student: picked } : matchStudent(paper.studentName, bundleStudentList, groups);
+}
+
+function matchLineHtml(paper) {
+    const found = matchForPaper(paper);
+    if (!found) return '';
+    const button = (s, text) => `<button type="button" data-key="${escapeHtml(s.key)}" onclick="window.pickBundleStudent('${paper.id}', this.dataset.key)">${escapeHtml(text)}</button>`;
+    if (found.status === 'match') return `<div class="tg-match">✓ ${escapeHtml(found.student.name)}, ${escapeHtml(groupLabel(found.student))}</div>`;
+    if (found.status === 'maybe') return `<div class="tg-match maybe">Is this ${escapeHtml(found.student.name)}, ${escapeHtml(groupLabel(found.student))}? ${button(found.student, 'Yes, this student')}</div>`;
+    if (found.status === 'many') return `<div class="tg-match maybe">More than one student has this name. Which group? ${found.students.map(s => button(s, groupLabel(s))).join(' · ')}</div>`;
+    return `<div class="tg-match none">Not in your student list. Type or choose the student's name above. You can also do this later in View Results.</div>`;
+}
+
+function pickStudent(paperId, key) {
+    const paper = queuedBundleStudents.find(s => s.id === paperId);
+    const student = bundleStudentList.find(s => s.key === key);
+    if (!paper || !student || isEvaluatingBundle) return;
+    paper.studentName = student.name;
+    paper.studentRef = key;
+    renderBundleQueue();
+}
+
+const sameText = (a, b) => String(a || '').toLowerCase().trim() === String(b || '').toLowerCase().trim();
+
+/**
+ * What a checked paper saves about its student ({} when the student is not known for sure).
+ * `submitted` = the names and students the batch was sent with. Google may return the papers in
+ * another order, so the paper is found there by name, never by position.
+ */
+async function studentFieldsForResult(name, submitted, session) {
+    const groups = testGroups(session);
+    if (!groups.length) return {};
+    const students = await loadStudents();
+    const sent = (submitted || []).filter(m => m?.studentRef && sameText(m.studentName, name));
+    const picked = sent.length === 1 && students.find(s => s.key === sent[0].studentRef);
+    const found = picked ? { status: 'match', student: picked } : matchStudent(name, students, groups);
+    return found.status === 'match' ? studentResultFields(found.student) : {};
+}
+
 // ==================== STUDENT SEGMENT ACTIONS ====================
 
 function addStudentSegment(name = '') {
@@ -268,6 +349,8 @@ function updateStudentName(studentId, newName) {
     const std = queuedBundleStudents.find(s => s.id === studentId);
     if (std && newName.trim()) {
         std.studentName = newName.trim();
+        std.studentRef = null;
+        if (testGroups(selectedBundleSession).length) renderBundleQueue();
     }
 }
 
@@ -533,7 +616,7 @@ function renderBundleQueue() {
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
                     <div style="display: flex; align-items: center; gap: 0.75rem; flex: 1; min-width: 260px;">
                         <span style="font-size: 1.35rem;">🧑</span>
-                        <input type="text" id="name_${student.id}" value="${escapeHtml(student.studentName)}" 
+                        <input type="text" id="name_${student.id}" list="bundleStudentNames" autocomplete="off" value="${escapeHtml(student.studentName)}" 
                             placeholder="Student Name (e.g. Saurabh)" 
                             onchange="window.updateBundleStudentName('${student.id}', this.value)"
                             style="padding: 0.45rem 0.75rem; border: 1.5px solid #cbd5e1; border-radius: 8px; font-weight: 700; font-size: 0.95rem; width: 100%; max-width: 280px;"
@@ -541,6 +624,7 @@ function renderBundleQueue() {
                         <span style="font-size: 0.8rem; font-weight: 700; color: #64748b; background: #f1f5f9; padding: 4px 10px; border-radius: 999px;">
                             ${student.pages.length} Page(s)
                         </span>
+                        ${matchLineHtml(student)}
                     </div>
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                         ${statusBadge}
@@ -600,6 +684,13 @@ async function submitGoogleBatchJob() {
             return;
         }
 
+        const linked = new Map(pendingStudents.map(st => [st, matchForPaper(st)]).filter(([, m]) => m?.status === 'match').map(([st, m]) => [st, m.student]));
+        const twice = [...linked.values()].find((s, i, all) => all.findIndex(o => o.key === s.key) !== i);
+        if (twice) {
+            showToast(`Two papers are for ${twice.name}. Correct the name on one of them.`, "error");
+            return;
+        }
+
         const btnSubmit = document.getElementById('btnSubmitBatchJob');
         if (btnSubmit) {
             btnSubmit.disabled = true;
@@ -613,7 +704,7 @@ async function submitGoogleBatchJob() {
 
             // Format payload for /api/batch-evaluate
             const studentsPayload = pendingStudents.map(st => ({
-                studentName: st.studentName || "Student",
+                studentName: linked.get(st)?.name || st.studentName || "Student",
                 pages: st.pages.map(p => ({
                     base64: p.base64,
                     mimeType: p.mimeType || "image/jpeg"
@@ -692,7 +783,10 @@ async function submitGoogleBatchJob() {
                     maxMarks: Number(selectedBundleSession?.maxMarks) || 30,
                     targetGroup: selectedBundleSession?.targetGroup || 'Both',
                     reportStyle,
-                    studentsMetadata: pendingStudents.map(st => ({ studentName: st.studentName || "Student" }))
+                    studentsMetadata: pendingStudents.map(st => ({
+                        studentName: linked.get(st)?.name || st.studentName || "Student",
+                        ...(linked.has(st) ? { studentRef: linked.get(st).key } : {})
+                    }))
                 };
                 localStorage.setItem('nt_batch_job_' + cleanDocId, JSON.stringify(jobMeta));
                 console.log("%c💾 Batch Job metadata saved to persistent local storage!", "color: #10b981; font-weight: bold;");
@@ -1469,8 +1563,9 @@ async function submitGoogleBatchJob() {
                 }
 
                 // Class & subject ALWAYS come from the test session itself (never a hard-coded fallback)
+                let sessDoc = null;
                 if (batchJobData.sessionId) {
-                    let sessDoc = Array.isArray(bundleSessionsList) ? bundleSessionsList.find(s => s.id === batchJobData.sessionId) : null;
+                    sessDoc = Array.isArray(bundleSessionsList) ? bundleSessionsList.find(s => s.id === batchJobData.sessionId) : null;
                     if (!sessDoc) {
                         try {
                             const sSnap = await getDoc(doc(db, 'testSessions', batchJobData.sessionId));
@@ -1521,6 +1616,7 @@ async function submitGoogleBatchJob() {
                 const parsedResults = syncData.parsedResults || [];
                 console.log(`📑 Total Students Parsed from Batch: ${parsedResults.length}`);
 
+                const submitted = submittedStudents(batchId, batchJobData);
                 let resolvedStudentNames = [];
                 let syncedCount = 0;
                 const sessionDetails = parseBatchSessionDetails(batchJobData);
@@ -1573,9 +1669,8 @@ async function submitGoogleBatchJob() {
                     console.log("Student Evaluation Object:", item.result);
 
                     if (item.result) {
-                        const alreadySaved = existingBatchDocs.find(d => 
-                            (d.studentName || '').toLowerCase().trim() === studentName.toLowerCase().trim()
-                        );
+                        // paperName = the name this paper came back with; studentName may have been corrected since
+                        const alreadySaved = existingBatchDocs.find(d => sameText(d.paperName || d.studentName, studentName));
 
                         if (alreadySaved) {
                             console.log(`%cℹ️ ALREADY SYNCED: ${studentName} already exists in testResults (Doc ID: ${alreadySaved.id}). Skipping duplicate insert.`, "color: #3b82f6; font-weight: bold;");
@@ -1603,6 +1698,8 @@ async function submitGoogleBatchJob() {
                                 isBatchEvaluated: true,
                                 ...(syncData.reportStyle === 'short' ? { reportStyle: 'short' } : {}),
                                 batchId: batchId,
+                                paperName: studentName,
+                                ...(await studentFieldsForResult(studentName, submitted, sessDoc)),
                                 createdAt: serverTimestamp()
                             };
 
@@ -1624,7 +1721,7 @@ async function submitGoogleBatchJob() {
                         ...batchJobData,
                         subject: resolvedSubject,
                         status: 'SYNCED',
-                        studentsMetadata: resolvedStudentNames.map(name => ({ studentName: name })),
+                        studentsMetadata: resolvedStudentNames.map(name => ({ ...submitted.find(m => sameText(m?.studentName, name)), studentName: name })),
                         syncedCount: syncedCount,
                         syncedAt: new Date().toISOString()
                     };
@@ -1766,7 +1863,7 @@ async function submitGoogleBatchJob() {
                 if (metaRaw) {
                     const meta = JSON.parse(metaRaw);
                     if (Array.isArray(meta.studentsMetadata)) {
-                        meta.studentsMetadata = meta.studentsMetadata.map(s => (s.studentName === currentName ? { ...s, studentName: cleanName } : s));
+                        meta.studentsMetadata = meta.studentsMetadata.map(s => (s.studentName === currentName ? { ...s, studentName: cleanName, studentRef: null } : s));
                         localStorage.setItem('nt_batch_job_' + cleanDocId, JSON.stringify(meta));
                     }
                 }
@@ -1779,7 +1876,7 @@ async function submitGoogleBatchJob() {
                 for (const docSnap of snap.docs) {
                     const data = docSnap.data();
                     if (data.studentName === currentName || snap.docs.length === 1) {
-                        await updateDoc(doc(db, 'testResults', docSnap.id), { studentName: cleanName });
+                        await updateDoc(doc(db, 'testResults', docSnap.id), await renameFields(cleanName, data, bundleSessionsList.find(s => s.id === data.sessionId)));
                         console.log(`✅ Updated studentName in Firestore testResults (Doc: ${docSnap.id}) to ${cleanName}`);
                     }
                 }

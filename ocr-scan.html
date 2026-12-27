@@ -515,9 +515,10 @@
             updateDoc,
             serverTimestamp 
         } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-        import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
+        import { onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
         import { getNerdAuthHeaders } from './js/client-auth.js';
-        import { ALL_GROUPS, BUILT_IN_GROUPS, normalizeGroup, isSpecificGroup, collectGroups, fillGroupSelect, groupOfResult } from './js/group-utils.js?v=1';
+        import { ALL_GROUPS, BUILT_IN_GROUPS, normalizeGroup, collectGroups, fillGroupSelect, groupOfResult, testGroups, testIsForGroup, pickedTestGroup } from './js/group-utils.js?v=2';
+        import { groupLabel } from './js/student-list.js?v=2';
 
         // State variables
         let uploadedFiles = [];
@@ -692,10 +693,11 @@
             return base || session.name || 'Untitled Exam';
         }
 
-        function isSessionForBatch(session, chosenBatch) {
-            if (!isSpecificGroup(chosenBatch)) return true;
-            if (!isSpecificGroup(session.targetGroup)) return true;
-            return normalizeGroup(session.targetGroup).toLowerCase() === normalizeGroup(chosenBatch).toLowerCase();
+        const isSessionForBatch = testIsForGroup;
+
+        /** A test for several groups needs the student's own group, so the marks go to the right one. */
+        function needsGroupChoice() {
+            return testGroups(selectedSession).length > 1 && !pickedTestGroup(selectedSession, studentBatch?.value);
         }
 
         /** Groups offered to students: the built-in ones plus every group an active test is for. */
@@ -829,8 +831,17 @@
             }
         }
 
+        /** The database answers only signed-in visitors, so a new visitor is signed in without an account. */
+        async function signInVisitor() {
+            const user = await new Promise(resolve => {
+                const stop = onAuthStateChanged(auth, u => { stop(); resolve(u); }, () => resolve(null));
+            });
+            if (!user) await signInAnonymously(auth);
+        }
+
         async function fetchSessions() {
             try {
+                await signInVisitor();
                 const querySnapshot = await getDocs(collection(db, 'testSessions'));
                 allSessions = [];
                 querySnapshot.forEach(docSnap => {
@@ -861,6 +872,7 @@
                 await loadResultFromQuery();
             } catch (error) {
                 console.error("Error loading test sessions:", error);
+                if (studentTestSession) studentTestSession.innerHTML = '<option value="">Tests could not load. Check your internet and refresh the page.</option>';
             }
         }
 
@@ -1398,6 +1410,11 @@
         submitTestForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             if (uploadedFiles.length === 0 || !selectedSession) return;
+            if (needsGroupChoice()) {
+                alert(`This test is for more than one group. Please choose your own group in "Coaching Batch / Group", then submit again.`);
+                studentBatch.focus();
+                return;
+            }
 
             loadingOverlay.classList.add('show');
             uploadProgressWrap.style.display = 'block';
@@ -1484,11 +1501,13 @@
                 report.maxMarks = lockedMax;
 
                 // Save results in Firestore
+                const ownGroup = pickedTestGroup(selectedSession, studentBatch?.value);
                 const docRef = await addDoc(collection(db, 'testResults'), {
                     studentName: studentNameInput.value.trim(),
                     studentId: auth.currentUser ? auth.currentUser.uid : null,
                     // A test made for one group always saves its results in that group
-                    batch: groupOfResult({ batch: studentBatch ? studentBatch.value : ALL_GROUPS }, selectedSession),
+                    batch: ownGroup ? groupLabel(ownGroup) : groupOfResult({ batch: studentBatch ? studentBatch.value : ALL_GROUPS, createdAt: new Date() }, selectedSession),
+                    ...(ownGroup || {}),
                     class: studentClass.value,
                     subject: studentSubject.value,
                     sessionId: selectedSession.id,

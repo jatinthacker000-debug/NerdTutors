@@ -19,6 +19,7 @@
 
 import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=13';
 import { studentKey, resultPct, toTime, resultTime, resultMarks, latestAttempts, overallPct, bandOf, isWeak, isStrong, pointMarksLost } from './analysis-rules.js?v=1';
+import { inGroup, groupOptionsHtml } from './group-utils.js?v=2';
 
 
 const state = {
@@ -81,7 +82,7 @@ function selectedRows() {
     const rows = state.results.filter(r => {
         if (!state.tests.has(r.sessionId)) return false;
         if (classOf(r, map) !== state.grade) return false;
-        if (state.batch !== 'all' && batchOf(r) !== state.batch) return false;
+        if (!inGroup(batchOf(r), state.batch)) return false;
         const items = r.breakdown || r.results;
         return Array.isArray(items) && items.length > 0;
     });
@@ -566,7 +567,7 @@ function render() {
                         <select id="wrSubject"><option value="all">All subjects</option>${subjects.map(s => `<option value="${esc(s)}" ${s === state.subject ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
                     </label>
                     <label style="grid-column: 1 / -1">Batch
-                        <select id="wrBatch"><option value="all">All batches</option>${batches.map(b => `<option value="${esc(b)}" ${b === state.batch ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
+                        <select id="wrBatch"><option value="all">All batches</option>${groupOptionsHtml(batches, state.batch)}</select>
                     </label>
                 </div>
                 <h4>1. Tests <small>${state.tests.size} selected</small></h4>

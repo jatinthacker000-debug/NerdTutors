@@ -131,6 +131,7 @@
                                     <input type="text" id="sessionNewGroup" maxlength="60" placeholder="Type the new group name, e.g. Sunday Batch 12" style="display: none; margin-top: 0.5rem;">
                                 </div>
                             </div>
+                            <div id="sessionGroupPicker" class="tg-box" role="group" aria-label="Groups that take this test" hidden></div>
 
                             <div class="form-row session-meta-grid">
                                 <div class="form-group">
@@ -370,6 +371,9 @@
                             <option value="">-- Load sessions... --</option>
                         </select>
                     </div>
+
+                    <!-- Results per group, students without a result, and papers to link (js/admin-modules/test-groups.js) -->
+                    <div id="resultsGroupPanel" hidden></div>
 
                     <!-- Action Bar for Selected Session Results -->
                     <div id="resultsActionsBar" style="display: none; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; padding: 0.85rem 1.15rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; flex-wrap: wrap; gap: 0.75rem;">
@@ -978,7 +982,8 @@
                                 <option value="Mathematics">Mathematics</option>
                             </select>
                         </div>
-                        <div class="form-group">
+                        <div class="form-group" id="editSessionGroupInfo" hidden></div>
+                        <div class="form-group" id="editSessionGroupField">
                             <label for="editSessionBatch">Group (who takes this test) *</label>
                             <select id="editSessionBatch" required>
                                 <option value="Both">Both / all groups</option>
@@ -1236,7 +1241,7 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=282"></script>
+    <script type="module" src="admin.js?v=283"></script>
 </body>
 
 </html>

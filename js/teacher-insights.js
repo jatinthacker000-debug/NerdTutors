@@ -25,9 +25,10 @@
 // ============================================
 
 import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD, isLeftBlank } from './report-card/report-builder.js?v=13';
-import { band, bandColor } from './analytics-insights.js?v=14';
+import { band, bandColor } from './analytics-insights.js?v=15';
 import { syllabusChapters, matchSyllabusChapter } from './syllabus.js?v=1';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
+import { inGroup, groupOptionsHtml, groupFilterText, expectedTests } from './group-utils.js?v=2';
 
 const SUBJECTS_BY_GRADE = {
     'Class 10th': ['Social Science', 'Mathematics'],
@@ -39,6 +40,7 @@ const HELP_PCT = WEAK_BELOW;  // overall below this = needs help
 const state = {
     results: [],
     sessions: [],
+    students: [],             // the student list, for "missed a test"
     grade: null,
     subject: 'all',
     session: 'all',
@@ -80,6 +82,7 @@ function sessionTime(s) {
  */
 export function buildInsightsModel(results = [], sessions = [], filters = {}) {
     const sessById = new Map(sessions.map(s => [s.id, s]));
+    const expected = expectedTests(results, filters.students);
     const grade = filters.grade || 'Class 10th';
 
     const classOf = (r) => (sessById.get(r.sessionId)?.class) || r.class || '';
@@ -91,7 +94,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         const picked = new Set(filters.sessionIds);
         rows = rows.filter(r => picked.has(r.sessionId));
     } else if (filters.session && filters.session !== 'all') rows = rows.filter(r => r.sessionId === filters.session);
-    if (filters.batch && filters.batch !== 'all') rows = rows.filter(r => batchOf(r) === filters.batch);
+    if (filters.batch && filters.batch !== 'all') rows = rows.filter(r => inGroup(batchOf(r), filters.batch));
 
     // Latest attempt per student per test (shared rule)
     rows = latestAttempts(rows).latest;
@@ -304,6 +307,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
 
     return {
         grade,
+        isExpected: (testId, key) => expected(sessById.get(testId) || null, key), // was this student given the test?
         students: studentList,
         studentByKey: new Map(studentList.map(s => [s.key, s])),
         topics: topicList,
@@ -433,7 +437,7 @@ function renderFilters() {
             <label>Batch
                 <select id="tiBatch">
                     <option value="all">All batches</option>
-                    ${availableBatches().map(b => `<option value="${esc(b)}" ${state.batch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+                    ${groupOptionsHtml(availableBatches(), state.batch)}
                 </select>
             </label>
         </div>`;
@@ -508,7 +512,7 @@ export function compareTests(m, groupOf = (t) => t) {
         return {
             key: s.key, name: s.name, batch: s.batch,
             pcts: tests.map(t => (byTest.has(t.id) ? byTest.get(t.id) : null)),
-            change, missed: tests.length - taken.length,
+            change, missed: tests.filter(t => !byTest.has(t.id) && (!m.isExpected || m.isExpected(t.id, s.key))).length,
             drop: drop && drop.change <= -SAME_BAND ? drop : null,
             gain: gain && gain.change >= SAME_BAND ? gain : null
         };
@@ -977,7 +981,7 @@ function render() {
     state.model = m;
     ensureTopicMatch(m);
 
-    const scope = `${state.grade}${state.subject !== 'all' ? ' · ' + state.subject : ''}${state.batch !== 'all' ? ' · Batch ' + state.batch : ''}`;
+    const scope = `${state.grade}${state.subject !== 'all' ? ' · ' + state.subject : ''}${state.batch !== 'all' ? ' · Batch ' + groupFilterText(state.batch) : ''}`;
     root.innerHTML = `
         ${renderFilters()}
         ${!m.students.length ? `<div class="ti-empty">No evaluated results for ${esc(scope)} yet.</div>` : `
@@ -2121,7 +2125,7 @@ function printScopeInfo(m) {
         grade: m.grade,
         subject: state.subject !== 'all' ? state.subject : `All subjects`,
         test: !picked ? `All tests (${m.tests.length})` : names.length <= 3 ? names.join(' + ') : `${names.length} tests`,
-        batch: state.batch !== 'all' ? `Batch ${state.batch}` : 'All batches',
+        batch: state.batch !== 'all' ? `Batch ${groupFilterText(state.batch)}` : 'All batches',
         date: new Date().toLocaleDateString()
     };
 }
@@ -2324,9 +2328,10 @@ function bindListeners() {
 }
 
 /** Entry point, called by dashboard.js when the page is shown or data refreshes. */
-export function renderTeacherInsights({ results = [], sessions = [], generateNotes = null, saveNotes = null, matchTopics = null, saveTopicChapters = null } = {}) {
+export function renderTeacherInsights({ results = [], sessions = [], students = [], generateNotes = null, saveNotes = null, matchTopics = null, saveTopicChapters = null } = {}) {
     state.results = results || [];
     state.sessions = sessions || [];
+    state.students = students || [];
     if (generateNotes) state.generateNotes = generateNotes;
     if (saveNotes) state.saveNotes = saveNotes;
     if (matchTopics) state.matchTopics = matchTopics;

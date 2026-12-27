@@ -395,13 +395,19 @@
                             </div>
                         </div>
                         <div class="ai-card">
-                            <h4>🏫 Batch Comparison</h4>
-                            <p class="ai-desc">Average % per batch for each test.</p>
+                            <h4>🏫 Institute and Group Comparison</h4>
+                            <p class="ai-desc">Average % of each group in each test.</p>
+                            <div id="aiCompareBy" role="group" aria-label="Compare by"></div>
                             <div id="aiBatchEmpty"></div>
                             <div class="chart-wrapper" style="height: 280px; position: relative;">
                                 <canvas id="aiBatchChart"></canvas>
                             </div>
                         </div>
+                    </div>
+                    <div class="ai-card">
+                        <h4>🏫 Institutes and Sub-groups</h4>
+                        <p class="ai-desc">Every group in the tests in view, latest attempt per student per test.</p>
+                        <div id="aiGroupTable"></div>
                     </div>
 
                     <!-- Needs attention -->
@@ -983,7 +989,7 @@
     </div>
 
     <!-- ==================== FIREBASE & APP SCRIPTS ==================== -->
-    <script type="module" src="dashboard.js?v=307"></script>
+    <script type="module" src="dashboard.js?v=308"></script>
 </body>
 
 </html>

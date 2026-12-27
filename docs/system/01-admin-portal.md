@@ -180,6 +180,14 @@ graph TD
 * `#studentListRoot` is filled by `js/admin-modules/student-list-manager.js`, which `switchTab` loads only when the tab is opened. The rules for reading and moving students are in `js/student-list.js` (tested by `tests/student-list.mjs`).
 * Import from Excel reads only the name, institute, sub-group, class, Student ID and status columns. Any other column, such as a password, is never saved. Students already in the list are left as they are.
 * Moving a student writes only `studentList/main`; tests and results are not touched.
+* Two active students with the same name are shown in a warning, because analysis goes by name.
+
+### G3. One test for many groups (`js/admin-modules/test-groups.js`)
+* **Making a test:** `#sessionBatch` offers "Tick groups from my student list" when the list can be read; `#sessionGroupPicker` is the tick list. The older choices (Both, one group, a new name) still work.
+* **Existing test:** the 👥 Groups button in the test list (`window.editSessionGroups`) opens the same tick list and writes only the group fields. `#editSessionForm` leaves ticked groups alone.
+* **Bundle Evaluation:** each paper's name is looked up in the student list (`matchStudent`). A sure match is saved in the student's own group; a close or shared name is asked; an unknown name is saved without a group.
+* **View Results:** `#resultsGroupPanel` shows results per group, students without a result, and papers to link. Choosing a group limits the table and every download to it.
+* Rules are in `js/group-utils.js` and `js/student-list.js`, tested by `tests/test-groups.mjs`, `tests/student-list.mjs` and `tests/group-comparison.mjs`.
 
 ### H. Complete Modal Inventory
 1. **`#editSessionModal`:** Modifies existing test session. Form `#editSessionForm`, inputs `#editSessionId`, `#editSessionName`, `#editSessionYear`, `#editSessionSet`, `#editSessionCustomSet`, `#editSessionClass`, `#editSessionSubject`, `#editSessionBatch`, `#editSessionMaxMarks`, `#editSessionQuestions`, `#editSessionMarkingScheme`, `#editSessionOtherInstructions`, close button `#btnCloseSessionModal`.
@@ -205,7 +213,7 @@ graph TD
    {
      class: sessionClass,
      subject: sessionSubject,
-     targetGroup: sessionBatch,
+     targetGroup: sessionBatch,          // with ticked groups: targetGroup + targetGroups + earlierGroups
      name: sessionName,
      examGroup: sessionName,
      examYear: sessionYear,

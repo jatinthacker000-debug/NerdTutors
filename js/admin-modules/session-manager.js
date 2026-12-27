@@ -59,7 +59,9 @@ import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-e
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
 import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=13';
 import { openWarningReview, warningCount } from './warning-review.js?v=9';
-import { ALL_GROUPS, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult } from '../group-utils.js?v=1';
+import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=2';
+import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=1';
+import { loadStudents } from '../student-store.js?v=1';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -77,7 +79,15 @@ export async function createTestSession() {
     }
 
     const sessionMaxMarks = document.getElementById('sessionMaxMarks').value;
-    const sessionBatch = readGroupChoice(document.getElementById('sessionBatch'), document.getElementById('sessionNewGroup'), knownTestGroups());
+    const fromList = document.getElementById('sessionBatch').value === LIST_GROUP_VALUE;
+    const ticked = fromList ? sessionGroupPicker.value() : [];
+    if (fromList && !ticked.length) {
+        showToast('Tick at least one group that takes this test.', 'error');
+        document.getElementById('sessionGroupPicker').scrollIntoView({ block: 'center' });
+        if (btn) btn.disabled = false;
+        return;
+    }
+    const sessionBatch = fromList ? ALL_GROUPS : readGroupChoice(document.getElementById('sessionBatch'), document.getElementById('sessionNewGroup'), knownTestGroups());
     if (!sessionBatch) {
         showToast('Type a name for the new group.', 'error');
         document.getElementById('sessionNewGroup')?.focus();
@@ -92,7 +102,7 @@ export async function createTestSession() {
         const newSessionRef = await addDoc(collection(db, 'testSessions'), {
             class: sessionClass,
             subject: sessionSubject,
-            targetGroup: sessionBatch,
+            ...(fromList ? groupFieldsForTest(ticked) : { targetGroup: sessionBatch }),
             name: sessionName,
             examGroup: sessionName,
             examYear: sessionYear,
@@ -111,6 +121,8 @@ export async function createTestSession() {
         if (sessionCustomSet) sessionCustomSet.style.display = 'none';
         // Remember the group just used so it is offered straight away
         if (!allTestSessions.some(s => s.id === newSessionRef.id)) allTestSessions.unshift({ id: newSessionRef.id, targetGroup: sessionBatch });
+        delete document.getElementById('sessionBatch').dataset.touched;
+        sessionGroupPicker?.show({ picked: [] });
         refreshGroupPickers();
         
         // Reset PDF dropzone banners
@@ -131,23 +143,76 @@ export async function createTestSession() {
 
 let allTestSessions = [];
 
-/** Every group used by a test so far (no separate group list is stored). */
+/** Every group name typed for a test so far (tests given to ticked groups are left out). */
 function knownTestGroups() {
-    return collectGroups([...(allTestSessions || []), ...(window.currentSessions || [])]);
+    return collectGroups([...(allTestSessions || []), ...(window.currentSessions || [])].filter(s => !testGroups(s).length));
+}
+
+let sessionGroupPicker = null;   // tick list in the "make a test" form
+let studentsForGroups = null;    // the student list, once loaded ([] = none, or not allowed)
+
+/** Shows the tick list while "Tick groups from my student list" is chosen. */
+function syncSessionGroupPicker() {
+    const box = document.getElementById('sessionGroupPicker');
+    const sel = document.getElementById('sessionBatch');
+    if (!box || !sel) return;
+    if (!sessionGroupPicker) {
+        sessionGroupPicker = createGroupPicker(box);
+        sel.addEventListener('change', (e) => { if (e.isTrusted) sel.dataset.touched = '1'; syncSessionGroupPicker(); });
+        document.getElementById('sessionClass')?.addEventListener('change', syncSessionGroupPicker);
+    }
+    box.hidden = sel.value !== LIST_GROUP_VALUE;
+    if (!box.hidden) sessionGroupPicker.show({ students: studentsForGroups || [], cls: document.getElementById('sessionClass')?.value });
 }
 
 /** Fill the Group dropdowns of the "make a test" and "edit test" forms. */
 export function refreshGroupPickers() {
+    if (!studentsForGroups) {
+        studentsForGroups = [];
+        loadStudents().then(list => { if (list.length) { studentsForGroups = list; refreshGroupPickers(); } else studentsForGroups = null; });
+    }
     const groups = knownTestGroups();
     [['sessionBatch', 'sessionNewGroup'], ['editSessionBatch', 'editSessionNewGroup']].forEach(([selId, inputId]) => {
         const sel = document.getElementById(selId);
         const input = document.getElementById(inputId);
         if (!sel) return;
-        const keep = sel.value === '__new_group__' ? undefined : (sel.value || ALL_GROUPS);
-        fillGroupSelect(sel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...groups])], { bothLabel: 'Both / all groups', newOption: true, value: keep });
+        const listOption = selId === 'sessionBatch' && Boolean(studentsForGroups?.length);
+        const keep = listOption && !sel.dataset.touched ? LIST_GROUP_VALUE : sel.value === '__new_group__' ? undefined : (sel.value || ALL_GROUPS);
+        fillGroupSelect(sel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...groups])], { listOption, bothLabel: 'Both / all groups', newOption: true, value: keep });
         wireNewGroupInput(sel, input);
         sel.dispatchEvent(new Event('change'));
     });
+    syncSessionGroupPicker();
+}
+
+/** "👥 Groups" button of a test: choose which groups take it, without touching anything else. */
+window.editSessionGroups = async function (id) {
+    try {
+        const snap = await getDoc(doc(db, 'testSessions', id));
+        if (!snap.exists()) { showToast('Test not found. Refresh the page and try again.', 'error'); return; }
+        const session = { id, ...snap.data() };
+        await openGroupsDialog(session, (fields) => {
+            [...(allTestSessions || []), ...(window.currentSessions || [])].filter(s => s && s.id === id).forEach(s => Object.assign(s, fields));
+            if (document.getElementById('editSessionId')?.value === id) showEditGroups(session);
+            loadTestSessionsForManagement();
+            if (window.currentSelectedSessionId === id) loadResultsForSession(id);
+        });
+    } catch (err) {
+        console.error('Could not open the groups window:', err);
+        showToast('Could not open the groups: ' + err.message, 'error');
+    }
+};
+
+/** Group part of the "edit test" form: the ticked groups, or the older group box. */
+function showEditGroups(session) {
+    const info = document.getElementById('editSessionGroupInfo');
+    const field = document.getElementById('editSessionGroupField');
+    if (!info || !field) return;
+    const labels = testGroups(session).length ? testGroupLabels(session) : [];
+    field.hidden = labels.length > 0;
+    info.hidden = !labels.length && !studentsForGroups?.length;
+    info.innerHTML = `${labels.length ? `<label>Groups that take this test</label><p style="margin: 0 0 0.5rem; color: #334155;">${labels.map(escapeHtml).join(', ')}</p>` : ''}
+        <button type="button" class="sl-btn" data-id="${escapeHtml(session.id)}" onclick="window.editSessionGroups(this.dataset.id)">👥 ${labels.length ? 'Change groups' : 'Give this test to more groups'}</button>`;
 }
 
 // ---------- chapter tags ----------
@@ -350,9 +415,19 @@ window.clearResultSelection = function () {
     updateResultSelectionUi();
 };
 
+let shownGroup = { sessionId: null, group: '' }; // group picked above the results table ('' = all)
+
+/** "_IGNITE_NEPS" for file names while only one group is shown. */
+const shownGroupTag = () => (shownGroup.group && shownGroup.sessionId === window.currentSelectedSessionId ? '_' + shownGroup.group.replace(/[^a-zA-Z0-9-]+/g, '_') : '');
+
 export async function loadResultsForSession(sessionId) {
     const tbody = document.getElementById('resultsTableBody');
     if (!tbody) return;
+    const groupPanel = document.getElementById('resultsGroupPanel');
+    if (shownGroup.sessionId !== sessionId) {
+        shownGroup = { sessionId, group: '' };
+        if (groupPanel) { groupPanel.hidden = true; groupPanel.dataset.run = ''; }
+    }
 
     const actionsBar = document.getElementById('resultsActionsBar');
     const dlBtn = document.getElementById('btnDownloadAllReports');
@@ -377,6 +452,12 @@ export async function loadResultsForSession(sessionId) {
     try {
         const isOrphaned = sessionId === '__ORPHANED__';
         let results = [];
+        const listed = isOrphaned ? null : (allTestSessions || []).find(s => s.id === sessionId) || null;
+        const showGroupPanel = (all) => renderResultsGroupPanel(groupPanel, {
+            session: listed, results: all, group: shownGroup.group,
+            onGroup: (group) => { shownGroup = { sessionId, group }; loadResultsForSession(sessionId); },
+            onLinked: () => loadResultsForSession(sessionId)
+        }).catch(err => console.warn('Group panel:', err));
 
         if (isOrphaned) {
             // Re-verify orphaned results live against current testSessions
@@ -405,11 +486,17 @@ export async function loadResultsForSession(sessionId) {
             if (actionsBar) actionsBar.style.display = 'none';
             window.currentResults = [];
             window.currentSelectedSessionId = sessionId;
+            showGroupPanel([]);
             return;
         }
 
         // Sort by date desc
         results.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+        // One group chosen above the table: the table and every download show only that group
+        showGroupPanel(results);
+        const ofGroup = shownGroup.group ? results.filter(r => groupOfResult(r, listed) === shownGroup.group) : results;
+        if (ofGroup.length) results = ofGroup; else shownGroup.group = '';
 
         // Tests created before chapter tagging existed are tagged now, once
         if (!isOrphaned) loadSessionById(sessionId).then(sess => ensureChapterTags(sess)).catch(() => {});
@@ -1292,7 +1379,7 @@ export function exportCurrentSessionCSV() {
     const link = document.createElement('a');
     const safeName = sessionName.replace(/[^a-zA-Z0-9_-]/g, '_');
     link.href = URL.createObjectURL(blob);
-    link.download = `${safeName}_Results_Summary.csv`;
+    link.download = `${safeName}${shownGroupTag()}_Results_Summary.csv`;
     link.click();
     showToast("CSV exported successfully!", "success");
 }
@@ -1320,7 +1407,7 @@ export async function downloadClassSummaryPdf() {
         const bodyHtml = `<div class="class-summary-page">${buildClassSummaryHtml(results, session, scheme)}</div>`;
         const safeName = String(session?.name || results[0]?.sessionName || 'Exam').replace(/[^a-zA-Z0-9_-]+/g, '_');
         try {
-            await renderReportPdfInIframe(null, scheme, `Class_Summary_${safeName}.pdf`, session, bodyHtml);
+            await renderReportPdfInIframe(null, scheme, `Class_Summary_${safeName}${shownGroupTag()}.pdf`, session, bodyHtml);
             showToast('✅ Class summary PDF saved to your Downloads folder.', 'success');
         } catch (pdfErr) {
             console.warn('Class summary PDF download failed, opening printable view instead:', pdfErr);
@@ -1594,8 +1681,8 @@ export async function loadTestSessionsForManagement() {
                         </span>
                     </td>
                     <td style="padding: 0.85rem 0.75rem; vertical-align: middle; white-space: nowrap;">
-                        <span style="display: inline-block; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 0.2rem 0.6rem; border-radius: 6px; font-weight: 700; font-size: 0.78rem; white-space: nowrap;" title="${escapeHtml(data.targetGroup || 'Both')}">
-                            ${escapeHtml(data.targetGroup || 'Both')}
+                        <span style="display: inline-block; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 0.2rem 0.6rem; border-radius: 6px; font-weight: 700; font-size: 0.78rem; white-space: nowrap;" title="${escapeHtml(testGroupLabels(data).join(', ') || data.targetGroup || 'Both')}">
+                            ${escapeHtml(groupsShort(data))}
                         </span>
                     </td>
                     <td style="padding: 0.85rem 0.75rem; vertical-align: middle; white-space: nowrap; color: #475569; font-weight: 600; font-size: 0.85rem;">
@@ -1618,6 +1705,13 @@ export async function loadTestSessionsForManagement() {
                                 onclick="window.cacheTestSession(this.dataset.id)" 
                                 title="${data.cachedContentId ? 'Gemini context cache active (75% token discount)' : 'Generate Gemini context cache for 75% token discount'}">
                                 ${data.cachedContentId ? '⚡ 75% Cached' : '⚡ Cache (75% Off)'}
+                            </button>
+                            <button type="button" 
+                                style="display: inline-flex; align-items: center; gap: 0.3rem; height: 32px; padding: 0 0.65rem; font-size: 0.78rem; border-radius: 6px; border: 1px solid #a7f3d0; background: #ecfdf5; color: #047857; cursor: pointer; font-weight: 600; white-space: nowrap; transition: all 0.15s ease;" 
+                                data-id="${escapeHtml(id)}"
+                                onclick="window.editSessionGroups(this.dataset.id)" 
+                                title="Choose which groups take this test">
+                                👥 Groups
                             </button>
                             <button type="button" 
                                 style="display: inline-flex; align-items: center; gap: 0.3rem; height: 32px; padding: 0 0.65rem; font-size: 0.78rem; border-radius: 6px; border: 1px solid #c7d2fe; background: #eef2ff; color: #4338ca; cursor: pointer; font-weight: 600; white-space: nowrap; transition: all 0.15s ease;" 
@@ -1981,6 +2075,7 @@ async function editSession(id) {
             wireNewGroupInput(editBatchSel, editNewGroup);
             editBatchSel.dispatchEvent(new Event('change'));
         }
+        showEditGroups({ id, ...data });
         document.getElementById('editSessionMaxMarks').value = data.maxMarks || 100;
         document.getElementById('editSessionQuestions').value = data.questions || '';
         document.getElementById('editSessionMarkingScheme').value = data.markingScheme || '';
@@ -2025,8 +2120,10 @@ document.getElementById('editSessionForm')?.addEventListener('submit', async (e)
     }
 
     const editYear = document.getElementById('editSessionYear')?.value || '2023';
-    const batch = readGroupChoice(document.getElementById('editSessionBatch'), document.getElementById('editSessionNewGroup'), knownTestGroups());
-    if (!batch) {
+    // Ticked groups are saved by their own window, so this form leaves them alone
+    const ticked = document.getElementById('editSessionGroupField')?.hidden;
+    const batch = ticked ? '' : readGroupChoice(document.getElementById('editSessionBatch'), document.getElementById('editSessionNewGroup'), knownTestGroups());
+    if (!ticked && !batch) {
         showToast('Type a name for the new group.', 'error');
         document.getElementById('editSessionNewGroup')?.focus();
         return;
@@ -2044,7 +2141,7 @@ document.getElementById('editSessionForm')?.addEventListener('submit', async (e)
             examGroup: name,
             examYear: editYear,
             examSet,
-            targetGroup: batch,
+            ...(ticked ? {} : { targetGroup: batch }),
             class: cls,
             subject,
             maxMarks,
@@ -2581,14 +2678,10 @@ document.getElementById('editStudentNameForm')?.addEventListener('submit', async
     }
 
     try {
-        await updateDoc(doc(db, 'testResults', id), {
-            studentName: newName
-        });
-
-        if (Array.isArray(window.currentResults)) {
-            const found = window.currentResults.find(r => r.id === id);
-            if (found) found.studentName = newName;
-        }
+        const found = (window.currentResults || []).find(r => r.id === id);
+        const fields = found ? await renameFields(newName, found, (allTestSessions || []).find(s => s.id === found.sessionId)) : { studentName: newName };
+        await updateDoc(doc(db, 'testResults', id), fields);
+        if (found) Object.assign(found, fields);
 
         if (modal) modal.style.display = 'none';
         showToast(`Student renamed to "${newName}" successfully!`, "success");
