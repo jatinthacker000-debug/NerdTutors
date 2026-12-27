@@ -14,7 +14,25 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 
-<body>
+<body class="dash-locked">
+    <!-- ==================== TEACHER LOGIN (shown until an admin is signed in) ==================== -->
+    <main class="dash-login" id="dashLogin">
+        <div class="dash-login-card">
+            <h1>🔐 Teacher Login</h1>
+            <p id="dashLoginMessage" role="status">Checking your login…</p>
+            <form id="dashLoginForm" hidden>
+                <button type="button" class="btn btn-primary" id="dashGoogleLogin">Sign in with Google</button>
+                <div class="dash-login-or">or use email and password</div>
+                <label for="dashEmail">Email</label>
+                <input type="email" id="dashEmail" autocomplete="username" required>
+                <label for="dashPassword">Password</label>
+                <input type="password" id="dashPassword" autocomplete="current-password" required>
+                <button type="submit" class="btn btn-secondary">Sign in with email</button>
+            </form>
+            <a href="index.html">← Back to Home</a>
+        </div>
+    </main>
+
     <!-- ==================== SIDEBAR ==================== -->
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
@@ -79,6 +97,9 @@
                     </button>
                     <button class="btn btn-primary" id="exportBtn">
                         📥 Export CSV
+                    </button>
+                    <button class="btn btn-secondary" id="logoutBtn">
+                        🚪 Logout
                     </button>
                 </div>
             </div>
@@ -962,7 +983,7 @@
     </div>
 
     <!-- ==================== FIREBASE & APP SCRIPTS ==================== -->
-    <script type="module" src="dashboard.js?v=306"></script>
+    <script type="module" src="dashboard.js?v=307"></script>
 </body>
 
 </html>

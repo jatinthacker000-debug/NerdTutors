@@ -394,7 +394,7 @@ export function syncClassSubjects(classElement, subjectElement, targetSubject = 
 | `ocr-scan.html` | `testResults` | ✅ | ✅ | ✅ | ❌ | Initial grading `addDoc`, in-place re-evaluation `updateDoc` |
 | `results.html` | `testResults` | ✅ | ❌ | ❌ | ❌ | Student report card display, token usage inspection |
 | `results.html` | `testSessions` | ✅ | ❌ | ❌ | ❌ | Question text and model answer resolution |
-| `dashboard.js` | `testResults` | ✅ | ❌ | ❌ | ❌ | Real-time `onSnapshot`, class analytics, grade distributions |
+| `dashboard.js` | `testResults` | ✅ | ❌ | ❌ | ❌ | Admin login needed. Real-time `onSnapshot`, class analytics, grade distributions |
 | `dashboard.js` | `testSessions` | ✅ | ❌ | ❌ | ❌ | Filter synchronization and dropdown population |
 | `matrix-manager.js` | `testResults` | ✅ | ❌ | ❌ | ❌ | Natural question sorting, item-response student grid |
 | `matrix-manager.js` | `testSessions` | ✅ | ❌ | ✅ | ❌ | NCERT `topicMap` and `chaptersCovered` persistence |
