@@ -74,6 +74,7 @@ graph TD
 ### B. Tab Navigation Bar (`.tabs`)
 * `[data-tab="create-session"]`: **➕ Create Test Session** (Panel `#create-sessionTab`)
 * `[data-tab="view-results"]`: **📋 View Results** (Panel `#view-resultsTab`)
+* `[data-tab="students"]`: **👥 Students** (Panel `#studentsTab`)
 * `[data-tab="evaluate-answers"]`: **📝 Manual PDF Evaluation** (Panel `#evaluate-answersTab`)
 * `[data-tab="bundle-eval"]`: **📦 Bundle Evaluation** (Panel `#bundle-evalTab`)
 * `[data-tab="gate-keys"]`: **🔑 Gate Access Keys** (Panel `#gate-keysTab`)
@@ -174,6 +175,11 @@ graph TD
   * `#gateUsernameInput`, `#gatePasswordInput`, `#btnGenerateGatePassword` (🎲 generator), `#gateLabelInput`, `#btnSaveGateKey`.
 * Registry Table:
   * `#gateKeysTableBody`: Renders credentials with password mask, reveal toggle 👁️, copy buttons 📋, edit modal trigger, and delete action.
+
+### G2. Tab: Students (`#studentsTab`)
+* `#studentListRoot` is filled by `js/admin-modules/student-list-manager.js`, which `switchTab` loads only when the tab is opened. The rules for reading and moving students are in `js/student-list.js` (tested by `tests/student-list.mjs`).
+* Import from Excel reads only the name, institute, sub-group, class, Student ID and status columns. Any other column, such as a password, is never saved. Students already in the list are left as they are.
+* Moving a student writes only `studentList/main`; tests and results are not touched.
 
 ### H. Complete Modal Inventory
 1. **`#editSessionModal`:** Modifies existing test session. Form `#editSessionForm`, inputs `#editSessionId`, `#editSessionName`, `#editSessionYear`, `#editSessionSet`, `#editSessionCustomSet`, `#editSessionClass`, `#editSessionSubject`, `#editSessionBatch`, `#editSessionMaxMarks`, `#editSessionQuestions`, `#editSessionMarkingScheme`, `#editSessionOtherInstructions`, close button `#btnCloseSessionModal`.

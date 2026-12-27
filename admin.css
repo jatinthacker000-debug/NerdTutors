@@ -3126,3 +3126,46 @@
 .bundle-style-option small { display: block; color: #64748b; font-size: 0.8rem; line-height: 1.4; margin-top: 0.15rem; }
 .bundle-style-option:has(input:checked) { border-color: #4f46e5; background: #eef2ff; }
 .bundle-style-option:has(input:focus-visible) { outline: 2px solid #4f46e5; outline-offset: 2px; }
+
+/* ==================== STUDENT LIST TAB ==================== */
+.sl-title { margin: 0 0 0.25rem; color: #0f172a; font-size: 1.5rem; }
+.sl-note { color: #64748b; font-size: 0.88rem; margin: 0.35rem 0; font-weight: 400; }
+.sl-bad, .sl-missing { color: #b45309; font-size: 0.88rem; font-weight: 600; }
+.sl-bar, .sl-bulk { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 1rem 0; }
+.sl-bulk { background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 0.7rem 0.9rem; }
+.sl-bulk[hidden] { display: none; }
+#studentListRoot input[type="text"], #studentListRoot input[type="search"], #studentListRoot select, .sl-fields input { padding: 0.55rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-size: 0.9rem; background: #fff; color: #0f172a; width: auto; max-width: 100%; }
+#slSearch { flex: 1 1 220px; }
+#studentListRoot input[type="checkbox"] { width: 17px; height: 17px; cursor: pointer; flex: none; margin: 0; accent-color: #4f46e5; }
+.sl-btn { display: inline-flex; align-items: center; padding: 0.55rem 1rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #334155; font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
+.sl-btn:hover { background: #f1f5f9; }
+.sl-btn:focus-visible, .sl-chip:focus-visible, .sl-card-h:focus-visible { outline: 3px solid #a5b4fc; outline-offset: 1px; }
+.sl-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.sl-main { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.sl-main:hover { background: #4338ca; }
+.sl-danger { color: #b91c1c; border-color: #fecaca; }
+.sl-panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem 1.2rem; margin: 0.8rem 0; }
+.sl-panel h3 { margin: 0 0 0.5rem; color: #0f172a; font-size: 1.1rem; }
+.sl-warn { background: #fffbeb; border-color: #fde68a; }
+.sl-warn ol { margin: 0.5rem 0 0.8rem 1.2rem; line-height: 1.7; }
+.sl-warn pre { background: #0f172a; color: #e2e8f0; padding: 0.9rem 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.82rem; margin: 0 0 0.8rem; }
+.sl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.8rem; margin: 1rem 0; }
+.sl-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 0.7rem 0.9rem; background: #f8fafc; }
+.sl-card.on { border-color: #4f46e5; background: #eef2ff; }
+.sl-card-h { display: flex; justify-content: space-between; gap: 0.5rem; width: 100%; border: 0; background: none; padding: 0; font: inherit; color: #0f172a; cursor: pointer; text-align: left; }
+.sl-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
+.sl-chip { border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; padding: 0.2rem 0.7rem; font: inherit; font-size: 0.82rem; color: #334155; cursor: pointer; }
+.sl-chip.on { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.sl-scroll { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 12px; }
+.sl-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.sl-table th { text-align: left; padding: 0.65rem 0.8rem; background: #f8fafc; color: #475569; font-size: 0.8rem; white-space: nowrap; }
+.sl-table td { padding: 0.5rem 0.8rem; border-top: 1px solid #eef2f7; color: #334155; }
+.sl-table .sl-btn { padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+.sl-status { border-radius: 999px; padding: 0.15rem 0.6rem; font-size: 0.78rem; font-weight: 600; background: #dcfce7; color: #166534; }
+.sl-status.suspended { background: #fee2e2; color: #991b1b; }
+.sl-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.8rem; margin: 0.6rem 0 1rem; }
+.sl-fields label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.84rem; font-weight: 600; color: #334155; }
+.sl-panel summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; cursor: pointer; }
+.sl-panel summary .sl-note { flex: 1 1 200px; margin: 0; }
+.sl-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.45rem 1rem; margin-top: 0.9rem; }
+.sl-names label { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: #0f172a; cursor: pointer; }

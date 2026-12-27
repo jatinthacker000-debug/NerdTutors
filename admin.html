@@ -90,6 +90,7 @@
             <div class="tabs">
                 <button class="tab-btn active" data-tab="create-session">➕ Create Test Session</button>
                 <button class="tab-btn" data-tab="view-results">📋 View Results</button>
+                <button class="tab-btn" data-tab="students">👥 Students</button>
                 <button class="tab-btn" data-tab="evaluate-answers">📝 Manual PDF Evaluation</button>
                 <button class="tab-btn" data-tab="bundle-eval">📦 Bundle Evaluation</button>
                 <button class="tab-btn" data-tab="gate-keys">🔑 Gate Access Keys</button>
@@ -647,6 +648,15 @@
                         </div>
                     </div>
 
+                </div>
+            </div>
+
+            <!-- Student List Tab Panel (filled by js/admin-modules/student-list-manager.js) -->
+            <div class="tab-panel" id="studentsTab">
+                <div class="question-form">
+                    <h2 class="sl-title">👥 Students</h2>
+                    <p class="sl-note">Each student's institute, sub-group and class.</p>
+                    <div id="studentListRoot"></div>
                 </div>
             </div>
 

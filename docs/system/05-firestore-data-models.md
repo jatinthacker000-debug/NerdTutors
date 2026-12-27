@@ -230,6 +230,19 @@ erDiagram
 
 ---
 
+### 2.3b Collection: `studentList`
+One document, `studentList/main`, holds every student, so reading the list costs 1 read. Administrators only.
+
+| Field | Type | Description |
+|---|---|---|
+| `students.<key>` | `map` | One student. The key is the Student ID, or a made-up key when there is none. |
+| `students.<key>.name`, `id`, `class`, `status` | `string` | `class` is `'Class 10th'`, `'Class 12th'` or `''` (not set). `status` is `'active'` or `'suspended'`. |
+| `students.<key>.institute`, `subGroup` | `string` | A sub-group belongs to its institute: NEPS in two institutes is two groups. Compare both with `groupKey()`; do not use `normalizeGroup()`, which turns "Nalanda" into "Nerd Tutors Nalanda". |
+| `students.<key>.history` | `array` | Earlier groups: `{ institute, subGroup, until }`. `groupAt()` gives the group on any date. |
+| `updatedAt` | `timestamp` | Last change. |
+
+---
+
 ### 2.4 Entity: `batchJobs`
 - **Location:** Multi-Tier Architecture:
   1. Google Cloud Storage Manifest: `gs://${bucket}/manifests/${shortBatchId}.json`
@@ -375,6 +388,7 @@ export function syncClassSubjects(classElement, subjectElement, targetSubject = 
 | `admin.js` / `session-manager.js` | `testResults` | ✅ | ✅ (Mock) | ✅ | ✅ | `loadResultsForSession`, `deleteResult`, `editStudentScore`, `editQuestionScore`, `cleanOrphanedResults` |
 | `bundle-evaluator.js` | `testSessions` | ✅ | ❌ | ❌ | ❌ | `loadBundleSessions`, session cache status inspection |
 | `bundle-evaluator.js` | `testResults` | ✅ | ✅ | ❌ | ❌ | `checkAndSyncBatch` (Idempotent batch evaluation ingestion) |
+| `student-list-manager.js` | `studentList` | ✅ | ✅ | ✅ | ❌ | `getDoc` on opening the tab, `setDoc` with `merge` for the changed students only |
 | `gate-manager.js` | `gateCredentials` | ✅ | ✅ | ✅ | ✅ | `loadGateCredentials`, `shiftCredentialsToFirebase`, `setDoc` |
 | `ocr-scan.html` | `testSessions` | ✅ | ❌ | ✅ | ❌ | Fetch active sessions, update `cachedContentId` |
 | `ocr-scan.html` | `testResults` | ✅ | ✅ | ✅ | ❌ | Initial grading `addDoc`, in-place re-evaluation `updateDoc` |

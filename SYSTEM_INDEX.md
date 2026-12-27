@@ -89,6 +89,7 @@ NerdTutors Root
 │   ├── js/admin-modules/pdf-extractor.js    ── PDF.js Engine 1 + Gemini Vision Engine 2, Diagnostics
 │   ├── js/admin-modules/bundle-evaluator.js ── Student Segmenting, Canvas Compression, Google Batch API
 │   ├── js/admin-modules/gate-manager.js     ── Firestore gateCredentials Registry & Shift Tool
+│   ├── js/admin-modules/student-list-manager.js ── Student List: Excel Import, Institutes, Sub-groups, Moves
 │   ├── js/admin-modules/admin-utils.js      ── CBSE Class/Subject Dynamic Synchronization, Toasts
 │   └── js/admin-modules/question-manager.js ── Legacy Question Bank Management
 │

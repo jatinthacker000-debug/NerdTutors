@@ -189,6 +189,14 @@ service cloud.firestore {
       allow read, write: if isOwner(userId) || isAdmin();
     }
 
+    /**
+     * 7. STUDENT LIST (`studentList/{docId}`)
+     * Student names, institutes, sub-groups and classes. Strictly administrators.
+     */
+    match /studentList/{docId} {
+      allow read, write: if isAdmin();
+    }
+
     // =========================================================================
     // SECTION 3: DEFAULT CATCH-ALL DENY
     // =========================================================================
