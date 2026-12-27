@@ -33,9 +33,9 @@ import {
     loadTestSessionsForManagement,
     populateMockData,
     setupPdfExtractionHub
-} from './js/admin-modules/session-manager.js?v=279';
+} from './js/admin-modules/session-manager.js?v=280';
 import { setupGateManager } from './js/admin-modules/gate-manager.js';
-import { setupBundleEvaluator, loadBundleSessions } from './js/admin-modules/bundle-evaluator.js?v=270';
+import { setupBundleEvaluator, loadBundleSessions } from './js/admin-modules/bundle-evaluator.js?v=271';
 
 // Initialize
 function init() {
