@@ -189,6 +189,14 @@ graph TD
 * **View Results:** `#resultsGroupPanel` shows results per group, students without a result, and papers to link. Choosing a group limits the table and every download to it.
 * Rules are in `js/group-utils.js` and `js/student-list.js`, tested by `tests/test-groups.mjs`, `tests/student-list.mjs` and `tests/group-comparison.mjs`.
 
+### G4. Tab: Backup (`#backupTab`)
+* `#backupRoot` is filled by `js/admin-modules/backup-manager.js`, loaded only when the tab is opened. Opening it reads nothing.
+* **Download backup:** reads `testSessions`, `testResults`, `studentList`, `questions` and `questionBatches` from the server (one read per record) into one JSON file. It stops if any part is not complete. `gateCredentials` is left out on purpose, because it holds passwords.
+* **Check a backup file:** reads only the file. **Compare** reads the database again and lists records deleted or changed since the backup.
+* **Put back:** writes only the ticked records, exactly as in the file, after downloading a `before-put-back` backup. Records made after the backup are never touched.
+* **Old copies of the same test / Old groups:** lists made from the backup already in memory (`js/test-copies.js`). They change nothing.
+* Rules are in `js/backup.js` and `js/test-copies.js`, tested by `tests/backup.mjs` and `tests/test-copies.mjs`.
+
 ### H. Complete Modal Inventory
 1. **`#editSessionModal`:** Modifies existing test session. Form `#editSessionForm`, inputs `#editSessionId`, `#editSessionName`, `#editSessionYear`, `#editSessionSet`, `#editSessionCustomSet`, `#editSessionClass`, `#editSessionSubject`, `#editSessionBatch`, `#editSessionMaxMarks`, `#editSessionQuestions`, `#editSessionMarkingScheme`, `#editSessionOtherInstructions`, close button `#btnCloseSessionModal`.
 2. **`#resultPreviewModal`:** Displays complete academic report card. Contains `#modalReportCardContent` and `#modalPrintBtn`.

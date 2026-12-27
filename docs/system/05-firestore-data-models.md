@@ -397,6 +397,7 @@ export function syncClassSubjects(classElement, subjectElement, targetSubject = 
 | `student-store.js` | `studentList` | ✅ | ❌ | ❌ | ❌ | `readStudents`, `loadStudents` (once per page visit; `[]` when it cannot be read) |
 | `bundle-evaluator.js` | `testResults` | ✅ | ✅ | ❌ | ❌ | `checkAndSyncBatch` (Idempotent batch evaluation ingestion) |
 | `student-list-manager.js` | `studentList` | ✅ | ✅ | ✅ | ❌ | Read through `student-store.js`; `setDoc` with `merge` for the changed students only |
+| `backup-manager.js` | `testSessions`, `testResults`, `studentList`, `questions`, `questionBatches` | ✅ | ✅ | ✅ | ❌ | `getDocsFromServer` for a backup; `writeBatch` only for "Put back" |
 | `gate-manager.js` | `gateCredentials` | ✅ | ✅ | ✅ | ✅ | `loadGateCredentials`, `shiftCredentialsToFirebase`, `setDoc` |
 | `ocr-scan.html` | `testSessions` | ✅ | ❌ | ✅ | ❌ | Fetch active sessions, update `cachedContentId` |
 | `ocr-scan.html` | `testResults` | ✅ | ✅ | ✅ | ❌ | Initial grading `addDoc`, in-place re-evaluation `updateDoc` |

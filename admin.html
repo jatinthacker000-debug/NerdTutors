@@ -94,6 +94,7 @@
                 <button class="tab-btn" data-tab="evaluate-answers">📝 Manual PDF Evaluation</button>
                 <button class="tab-btn" data-tab="bundle-eval">📦 Bundle Evaluation</button>
                 <button class="tab-btn" data-tab="gate-keys">🔑 Gate Access Keys</button>
+                <button class="tab-btn" data-tab="backup">💾 Backup</button>
             </div>
 
             <!-- Create Test Session Tab -->
@@ -652,6 +653,15 @@
                         </div>
                     </div>
 
+                </div>
+            </div>
+
+            <!-- Backup Tab Panel (filled by js/admin-modules/backup-manager.js) -->
+            <div class="tab-panel" id="backupTab">
+                <div class="question-form">
+                    <h2 class="sl-title">💾 Backup</h2>
+                    <p class="sl-note">Keep a copy of your tests and results on your computer.</p>
+                    <div id="backupRoot"></div>
                 </div>
             </div>
 
