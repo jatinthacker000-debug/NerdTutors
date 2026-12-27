@@ -142,84 +142,98 @@ async function loadTestResults() {
         const q = query(resultsRef);
         const snapshot = await getDocs(q);
 
-        appState.testResults = [];
-
-        snapshot.forEach((doc) => {
-            const data = doc.data();
-            const dateObj = data.submittedAt || data.createdAt;
-
-            let pct = data.percentage;
-            let totScore = data.totalScore;
-
-            // Standardize OCR score fields
-            if (pct === undefined && data.score !== undefined && data.maxMarks) {
-                pct = `${Math.round((data.score / data.maxMarks) * 100)}%`;
-            }
-            if (totScore === undefined && data.score !== undefined && data.maxMarks) {
-                totScore = `${data.score}/${data.maxMarks}`;
-            }
-
-            appState.testResults.push({
-                id: doc.id,
-                ...data,
-                percentage: pct || '0%',
-                totalScore: totScore || '0/0',
-                submittedAt: dateObj?.toDate?.() || dateObj?.toDate || new Date(),
-                _noDate: !dateObj
-            });
-        });
-
-        // Class & subject come from the result's test session (source of truth). Older batch
-        // syncs stored a fallback "Class 12th" on Class 10 results, which hid them from filters.
-        if (Array.isArray(analyticsSessions) && analyticsSessions.length) {
-            const sessById = new Map(analyticsSessions.map(s => [s.id, s]));
-            appState.testResults.forEach(r => {
-                const sess = r.sessionId ? sessById.get(r.sessionId) : null;
-                if (!sess) return;
-                if (sess.class && r.class !== sess.class) { r.storedClass = r.class; r.class = sess.class; }
-                if (sess.subject && r.subject !== sess.subject) { r.storedSubject = r.subject; r.subject = sess.subject; }
-            });
-        }
-
-        // Group of each result: a test made for one group puts all its results in that group.
-        // Kept in memory only (the stored value is kept as storedBatch); nothing is written back.
-        assignResultGroups();
-
-        // Sort in memory by date descending
-        appState.testResults.sort((a, b) => b.submittedAt - a.submittedAt);
-
-        // Only the latest attempt per student per test counts in the analysis (shared rule).
-        // Older attempts stay in the Results list, marked "Older attempt".
-        const { latest, superseded } = latestAttempts(appState.testResults);
-        appState.latestResults = latest;
-        appState.testResults.forEach(r => { r._olderAttempt = superseded.has(r); });
-
-        appState.filteredResults = [...appState.testResults];
-
-        updateStats();
-        renderTable();
-        renderRecentResults();
-        renderStudentsPage();
-
-        // Only update charts if they exist
-        if (appState.charts.scoreDistribution && appState.charts.dailyActivity) {
-            updateCharts();
-        }
-
-        // Update Question Performance Matrix
-        renderQuestionMatrix(appState.testResults);
-
-        if (currentPage === 'analytics') initAnalyticsCharts();
-        if (currentPage === 'insights') renderInsightsPage();
-        if (currentPage === 'weakness') renderWeaknessPage();
-
-        // Update Student Progress Chart with real data
-        loadRealDataIntoProgressChart(appState.latestResults);
+        newestSaved.createdAt = null;
+        newestSaved.submittedAt = null;
+        appState.testResults = snapshot.docs.map(toDashboardResult);
+        showLoadedResults();
 
     } catch (error) {
         console.error('❌ Error loading results:', error);
         throw error;
     }
+}
+
+// Save time of the newest result loaded so far, so live updates fetch only what came after it
+const newestSaved = { createdAt: null, submittedAt: null };
+
+/** One saved result in the form every dashboard page uses. */
+function toDashboardResult(docSnap) {
+    const data = docSnap.data();
+    ['createdAt', 'submittedAt'].forEach(field => {
+        const t = data[field];
+        if (t?.toMillis && (!newestSaved[field] || t.toMillis() > newestSaved[field].toMillis())) newestSaved[field] = t;
+    });
+
+    const dateObj = data.submittedAt || data.createdAt;
+    let pct = data.percentage;
+    let totScore = data.totalScore;
+
+    // Standardize OCR score fields
+    if (pct === undefined && data.score !== undefined && data.maxMarks) {
+        pct = `${Math.round((data.score / data.maxMarks) * 100)}%`;
+    }
+    if (totScore === undefined && data.score !== undefined && data.maxMarks) {
+        totScore = `${data.score}/${data.maxMarks}`;
+    }
+
+    return {
+        id: docSnap.id,
+        ...data,
+        percentage: pct || '0%',
+        totalScore: totScore || '0/0',
+        submittedAt: dateObj?.toDate?.() || dateObj?.toDate || new Date(),
+        _noDate: !dateObj
+    };
+}
+
+/** Prepares appState.testResults (class, group, latest attempts) and redraws every page. */
+function showLoadedResults() {
+    // Class & subject come from the result's test session (source of truth). Older batch
+    // syncs stored a fallback "Class 12th" on Class 10 results, which hid them from filters.
+    if (Array.isArray(analyticsSessions) && analyticsSessions.length) {
+        const sessById = new Map(analyticsSessions.map(s => [s.id, s]));
+        appState.testResults.forEach(r => {
+            const sess = r.sessionId ? sessById.get(r.sessionId) : null;
+            if (!sess) return;
+            if (sess.class && r.class !== sess.class) { r.storedClass = r.class; r.class = sess.class; }
+            if (sess.subject && r.subject !== sess.subject) { r.storedSubject = r.subject; r.subject = sess.subject; }
+        });
+    }
+
+    // Group of each result: a test made for one group puts all its results in that group.
+    // Kept in memory only (the stored value is kept as storedBatch); nothing is written back.
+    assignResultGroups();
+
+    // Sort in memory by date descending
+    appState.testResults.sort((a, b) => b.submittedAt - a.submittedAt);
+
+    // Only the latest attempt per student per test counts in the analysis (shared rule).
+    // Older attempts stay in the Results list, marked "Older attempt".
+    const { latest, superseded } = latestAttempts(appState.testResults);
+    appState.latestResults = latest;
+    appState.testResults.forEach(r => { r._olderAttempt = superseded.has(r); });
+
+    appState.filteredResults = [...appState.testResults];
+
+    updateStats();
+    renderTable();
+    renderRecentResults();
+    renderStudentsPage();
+
+    // Only update charts if they exist
+    if (appState.charts.scoreDistribution && appState.charts.dailyActivity) {
+        updateCharts();
+    }
+
+    // Update Question Performance Matrix
+    renderQuestionMatrix(appState.testResults);
+
+    if (currentPage === 'analytics') initAnalyticsCharts();
+    if (currentPage === 'insights') renderInsightsPage();
+    if (currentPage === 'weakness') renderWeaknessPage();
+
+    // Update Student Progress Chart with real data
+    loadRealDataIntoProgressChart(appState.latestResults);
 }
 
 // ==================== GROUPS ====================
@@ -1754,25 +1768,60 @@ function showLoading(show) {
 
 // ==================== REALTIME UPDATES ====================
 // Bundle and scan results save `createdAt`; quiz results save `submittedAt`.
-// One small listener per field watches only the newest result, so any new
-// result of either kind triggers a reload. The first snapshot of each listener
-// is the data already loaded at start, so it is skipped (no double load).
-let realtimeReloadTimer = null;
-function scheduleRealtimeReload() {
-    clearTimeout(realtimeReloadTimer);
-    realtimeReloadTimer = setTimeout(() => {
+// One small listener per field watches only the newest result. The first snapshot of
+// each listener is the data already loaded at start, so it is skipped (no double load).
+// A new result downloads only the results saved since the last one loaded. Every result
+// is downloaded again only after a deletion, or with the Refresh button.
+let realtimeTimer = null;
+const realtimePending = { fields: new Set(), changed: new Map(), reload: false };
+
+function scheduleRealtimeUpdate() {
+    clearTimeout(realtimeTimer);
+    realtimeTimer = setTimeout(async () => {
         console.log('📊 Real-time update received');
-        loadTestResults();
+        const fields = [...realtimePending.fields];
+        const fresh = new Map([...realtimePending.changed].map(([id, d]) => [id, toDashboardResult(d)]));
+        const reload = realtimePending.reload || fields.some(f => !newestSaved[f]);
+        realtimePending.fields.clear();
+        realtimePending.changed.clear();
+        realtimePending.reload = false;
+        try {
+            if (reload) { await loadTestResults(); return; }
+            for (const field of fields) {
+                const snap = await getDocs(query(collection(db, 'testResults'), where(field, '>', newestSaved[field])));
+                snap.docs.forEach(d => fresh.set(d.id, toDashboardResult(d)));
+            }
+            appState.testResults = [...appState.testResults.filter(r => !fresh.has(r.id)), ...fresh.values()];
+            showLoadedResults();
+        } catch (err) {
+            console.warn('Live update failed:', err);
+        }
     }, 1500);
+}
+
+/** Notes what a listener reported: a new result, a change to the newest one, or a deletion. */
+function onNewestResult(field, snap) {
+    const change = snap.docChanges().find(c => c.type !== 'removed');
+    const savedAt = change?.doc.data()[field];
+    if (change?.type === 'modified') {
+        realtimePending.changed.set(change.doc.id, change.doc);
+    } else if (savedAt?.toMillis && newestSaved[field] && savedAt.toMillis() > newestSaved[field].toMillis()) {
+        realtimePending.fields.add(field);
+    } else if (!change || !newestSaved[field] || appState.testResults.some(r => r.id === change.doc.id)) {
+        realtimePending.reload = true;   // the newest result was deleted, so an older one took its place
+    } else {
+        realtimePending.changed.set(change.doc.id, change.doc);   // same save time as the newest one loaded
+    }
+    scheduleRealtimeUpdate();
 }
 
 function setupRealtimeUpdates() {
     const resultsRef = collection(db, 'testResults');
     ['createdAt', 'submittedAt'].forEach(field => {
         let first = true;
-        onSnapshot(query(resultsRef, orderBy(field, 'desc'), limit(1)), () => {
+        onSnapshot(query(resultsRef, orderBy(field, 'desc'), limit(1)), (snap) => {
             if (first) { first = false; return; }
-            scheduleRealtimeReload();
+            onNewestResult(field, snap);
         }, (err) => console.warn(`Live updates (${field}) stopped:`, err));
     });
 }

@@ -1,0 +1,385 @@
+// ============================================
+// STUDENT LIST MANAGER ("👥 Students" tab)
+// Import students from Excel, see them by institute and
+// sub-group, and move, edit, suspend or remove them.
+// The whole list is one Firestore document (1 read).
+// Nothing here reads or changes tests or results.
+// ============================================
+
+import { db, ADMIN_EMAILS } from '../../firebase-config.js';
+import { doc, getDoc, setDoc, deleteField, serverTimestamp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+import { showToast, escapeHtml } from './admin-utils.js';
+import {
+    STUDENT_CLASSES, readStudentRows, planImport, newStudentKey, studentRecord, movedStudent,
+    groupTree, groupKey, groupLabel, sameSpelling
+} from '../student-list.js?v=1';
+
+const listRef = () => doc(db, 'studentList', 'main');
+const NEW_GROUP = '__new__';
+const esc = (v) => escapeHtml(String(v ?? ''));
+const plural = (n, word = 'student') => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const state = {
+    loaded: false,
+    blocked: false,          // Firestore rules do not allow the student list yet
+    students: [],            // [{ key, name, id, institute, subGroup, class, status, history }]
+    picked: new Set(),       // keys ticked in the table
+    filter: { text: '', institute: '', group: '', class: '', status: '' },
+    import: null,            // { fileName, rows: [{ ...student, on }], known, skipped, unused }
+    editing: null            // null | 'new' | student key
+};
+
+const root = () => document.getElementById('studentListRoot');
+
+// ---------- database ----------
+
+async function loadStudents() {
+    const box = root();
+    if (!box) return;
+    if (!state.loaded) box.innerHTML = '<p class="sl-note">Loading the student list…</p>';
+    try {
+        const snap = await getDoc(listRef());
+        const saved = snap.exists() ? (snap.data().students || {}) : {};
+        state.students = Object.entries(saved)
+            .map(([key, s]) => ({ key, ...studentRecord(s) }))
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        const keys = new Set(state.students.map(s => s.key));
+        state.picked = new Set([...state.picked].filter(k => keys.has(k)));
+        state.loaded = true;
+        state.blocked = false;
+    } catch (err) {
+        if (err.code !== 'permission-denied') {
+            box.innerHTML = `<p class="sl-note sl-bad">The student list could not be loaded: ${esc(err.message)}</p><button type="button" class="sl-btn" data-sl="reload">Try again</button>`;
+            return;
+        }
+        state.blocked = true;
+    }
+    render();
+}
+
+/** Saves only the students given ({ key: record, or null to remove }), then reloads the list. */
+async function saveStudents(changes, message) {
+    const students = Object.fromEntries(Object.entries(changes).map(([key, s]) => [key, s ? studentRecord(s) : deleteField()]));
+    try {
+        await setDoc(listRef(), { students, updatedAt: serverTimestamp() }, { merge: true });
+    } catch (err) {
+        if (err.code === 'permission-denied') { state.blocked = true; render(); }
+        showToast('Not saved: ' + err.message, 'error');
+        return false;
+    }
+    showToast(message, 'success');
+    await loadStudents();
+    return true;
+}
+
+function ruleText() {
+    return `match /studentList/{docId} {
+  allow read, write: if request.auth != null
+    && request.auth.token.email in [${ADMIN_EMAILS.map(e => `'${e}'`).join(', ')}];
+}`;
+}
+
+// ---------- page ----------
+
+function render() {
+    const box = root();
+    if (!box) return;
+    if (state.blocked) { box.innerHTML = blockedHtml(); return; }
+    box.innerHTML = state.import ? importHtml() : `${toolbarHtml()}${state.editing ? formHtml() : ''}${state.students.length ? `${groupsHtml()}${filtersHtml()}<div id="slTable">${tableHtml()}</div>` : emptyHtml()}`;
+    syncTicks();
+}
+
+function blockedHtml() {
+    return `<div class="sl-panel sl-warn">
+        <h3>One step needed: allow the student list in Firebase</h3>
+        <ol>
+            <li>Open <b>Firebase Console → Firestore → Rules</b>.</li>
+            <li>Find the line <code>match /databases/{database}/documents {</code> and paste the text below on a new line under it. Do not change anything else.</li>
+            <li>Click <b>Publish</b>, wait one minute, then click <b>Check again</b>.</li>
+        </ol>
+        <pre id="slRule">${esc(ruleText())}</pre>
+        <button type="button" class="sl-btn sl-main" data-sl="copy-rule">Copy the text</button>
+        <button type="button" class="sl-btn" data-sl="reload">Check again</button>
+        <p class="sl-note">Only the admin accounts can see the list. The rest of the website keeps working without this.</p>
+    </div>`;
+}
+
+function toolbarHtml() {
+    return `<div class="sl-bar">
+        <label class="sl-btn sl-main">Import from Excel<input type="file" id="slFile" accept=".xlsx,.xls,.csv" hidden></label>
+        <button type="button" class="sl-btn" data-sl="add">Add one student</button>
+        <button type="button" class="sl-btn" data-sl="reload">Refresh</button>
+    </div>`;
+}
+
+function emptyHtml() {
+    return `<div class="sl-panel"><h3>No students yet</h3>
+        <p class="sl-note">Import an Excel file with the columns <b>Student Name</b> and <b>Institute</b>. These are used too when the file has them: <b>Sub-group</b> (or Group), <b>Class</b>, <b>Student ID</b> and <b>Status</b>. You check the list before anything is saved. Passwords are never saved.</p></div>`;
+}
+
+function groupsHtml() {
+    const f = state.filter;
+    return `<div class="sl-groups">${groupTree(state.students).map(i => `
+        <div class="sl-card${f.institute === i.name ? ' on' : ''}">
+            <button type="button" class="sl-card-h" data-sl="pick-institute" data-v="${esc(i.name)}"><b>${esc(i.name)}</b><span>${i.count}</span></button>
+            <div class="sl-chips">${i.subs.map(s => {
+                const k = groupKey({ institute: i.name, subGroup: s.name });
+                return `<button type="button" class="sl-chip${f.group === k ? ' on' : ''}" data-sl="pick-group" data-v="${esc(k)}" data-i="${esc(i.name)}">${esc(s.name)} <b>${s.count}</b></button>`;
+            }).join('')}</div>
+        </div>`).join('')}</div>`;
+}
+
+function filtersHtml() {
+    const f = state.filter;
+    const opt = (v, label, now) => `<option value="${esc(v)}"${v === now ? ' selected' : ''}>${esc(label)}</option>`;
+    return `<div class="sl-bar">
+        <input type="search" id="slSearch" placeholder="Search name or Student ID" aria-label="Search students" value="${esc(f.text)}">
+        <select id="slClass" aria-label="Class">${opt('', 'All classes', f.class)}${STUDENT_CLASSES.map(c => opt(c, c, f.class)).join('')}${opt('none', 'Class not set', f.class)}</select>
+        <select id="slStatus" aria-label="Status">${opt('', 'Active and suspended', f.status)}${opt('active', 'Active', f.status)}${opt('suspended', 'Suspended', f.status)}</select>
+        ${f.institute || f.group || f.text || f.class || f.status ? '<button type="button" class="sl-btn" data-sl="clear">Show all</button>' : ''}
+    </div>`;
+}
+
+function visibleStudents() {
+    const f = state.filter, text = f.text.trim().toLowerCase();
+    return state.students.filter(s =>
+        (!f.institute || s.institute.toLowerCase() === f.institute.toLowerCase()) &&
+        (!f.group || groupKey(s) === f.group) &&
+        (!f.class || (f.class === 'none' ? !s.class : s.class === f.class)) &&
+        (!f.status || s.status === f.status) &&
+        (!text || s.name.toLowerCase().includes(text) || s.id.toLowerCase().includes(text)));
+}
+
+function groupOptions(first) {
+    return `<option value="">${first}</option>${groupTree(state.students).map(i => `<optgroup label="${esc(i.name)}">${i.subs.map(s =>
+        `<option value="${esc(JSON.stringify({ institute: i.name, subGroup: s.name }))}">${esc(groupLabel({ institute: i.name, subGroup: s.name }))}</option>`).join('')}</optgroup>`).join('')}
+        <option value="${NEW_GROUP}">A new group…</option>`;
+}
+
+function tableHtml() {
+    const rows = visibleStudents();
+    const n = [...state.picked].length;
+    const bulk = n ? `<div class="sl-bulk">
+            <b>${plural(n)} ticked</b>
+            <select id="slMoveTo" aria-label="Move to group">${groupOptions('Move to group…')}</select>
+            <select id="slSetClass" aria-label="Set class"><option value="">Set class…</option>${STUDENT_CLASSES.map(c => `<option>${c}</option>`).join('')}</select>
+            <button type="button" class="sl-btn" data-sl="suspend">Suspend</button>
+            <button type="button" class="sl-btn" data-sl="activate">Make active</button>
+            <button type="button" class="sl-btn sl-danger" data-sl="remove">Remove from list</button>
+            <button type="button" class="sl-btn" data-sl="untick">Untick all</button>
+        </div>
+        <div id="slNewGroup" class="sl-bulk" hidden>
+            <input type="text" id="slNewInstitute" list="slInstitutes" maxlength="60" placeholder="Institute" aria-label="New group's institute">
+            <input type="text" id="slNewSub" maxlength="60" placeholder="Sub-group (optional)" aria-label="New group's sub-group">
+            <button type="button" class="sl-btn sl-main" data-sl="move-new">Move here</button>${institutesList()}
+        </div>` : '';
+    return `${bulk}<p class="sl-note">Showing ${rows.length} of ${plural(state.students.length)}. Moving a student never changes their old results.</p>
+        <div class="sl-scroll"><table class="sl-table"><thead><tr>
+            <th><input type="checkbox" id="slAll" aria-label="Tick every student shown"></th><th>Name</th><th>Student ID</th><th>Institute</th><th>Sub-group</th><th>Class</th><th>Status</th><th></th>
+        </tr></thead><tbody>${rows.map(s => `<tr>
+            <td><input type="checkbox" class="sl-tick" data-k="${esc(s.key)}" aria-label="Tick ${esc(s.name)}"${state.picked.has(s.key) ? ' checked' : ''}></td>
+            <td><b>${esc(s.name)}</b></td><td>${esc(s.id) || '—'}</td><td>${esc(s.institute)}</td><td>${esc(s.subGroup)}</td>
+            <td>${s.class ? esc(s.class) : '<span class="sl-missing">Not set</span>'}</td>
+            <td><span class="sl-status ${s.status}">${s.status === 'suspended' ? 'Suspended' : 'Active'}</span></td>
+            <td><button type="button" class="sl-btn" data-sl="edit" data-v="${esc(s.key)}" aria-label="Edit ${esc(s.name)}">Edit</button></td>
+        </tr>`).join('') || '<tr><td colspan="8" class="sl-note">No student matches.</td></tr>'}</tbody></table></div>`;
+}
+
+const institutesList = () => `<datalist id="slInstitutes">${groupTree(state.students).map(i => `<option value="${esc(i.name)}">`).join('')}</datalist>`;
+
+function formHtml() {
+    const s = state.students.find(x => x.key === state.editing) || { name: '', id: '', institute: '', subGroup: '', class: '', status: 'active', history: [] };
+    const past = s.history.map(h => `${esc(groupLabel(h))} (until ${new Date(h.until).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })})`);
+    return `<form id="slForm" class="sl-panel">
+        <h3>${state.editing === 'new' ? 'Add a student' : `Edit ${esc(s.name)}`}</h3>
+        <div class="sl-fields">
+            <label>Name *<input name="name" required maxlength="80" value="${esc(s.name)}"></label>
+            <label>Student ID<input name="id" maxlength="30" value="${esc(s.id)}"></label>
+            <label>Institute *<input name="institute" required maxlength="60" list="slInstitutes" value="${esc(s.institute)}"></label>
+            <label>Sub-group<input name="subGroup" maxlength="60" list="slSubs" value="${esc(s.subGroup)}"></label>
+            <label>Class<select name="class"><option value="">Not set</option>${STUDENT_CLASSES.map(c => `<option${c === s.class ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+            <label>Status<select name="status"><option value="active">Active</option><option value="suspended"${s.status === 'suspended' ? ' selected' : ''}>Suspended</option></select></label>
+        </div>
+        ${institutesList()}<datalist id="slSubs">${[...new Set(state.students.map(x => x.subGroup))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+        ${past.length ? `<p class="sl-note">Earlier groups: ${past.join(', ')}</p>` : ''}
+        <button type="submit" class="sl-btn sl-main">Save</button>
+        <button type="button" class="sl-btn" data-sl="close-form">Cancel</button>
+    </form>`;
+}
+
+// ---------- import ----------
+
+function importHtml() {
+    const im = state.import;
+    const on = im.rows.filter(r => r.on);
+    const blocks = groupTree(im.rows).map(i => {
+        const mine = im.rows.filter(r => r.institute.toLowerCase() === i.name.toLowerCase());
+        const ticked = mine.filter(r => r.on).length;
+        const classes = new Set(mine.map(r => r.class));
+        const now = classes.size === 1 ? [...classes][0] : '';
+        return `<details class="sl-panel" data-inst="${esc(i.name)}"${im.open.has(i.name) ? ' open' : ''}>
+            <summary>
+                <input type="checkbox" class="sl-inst" data-v="${esc(i.name)}" aria-label="Add ${esc(i.name)}"${ticked === mine.length ? ' checked' : ''}${ticked && ticked < mine.length ? ' data-some="1"' : ''}>
+                <b>${esc(i.name)}</b> <span class="sl-note">${ticked} of ${plural(mine.length)} · ${i.subs.map(s => `${esc(s.name)} ${s.count}`).join(' · ')}</span>
+                <select class="sl-inst-class" data-v="${esc(i.name)}" aria-label="Class of ${esc(i.name)}"><option value="">${classes.size > 1 ? 'Mixed classes' : 'Class not set'}</option>${STUDENT_CLASSES.map(c => `<option${c === now ? ' selected' : ''}>${c}</option>`).join('')}</select>
+            </summary>
+            <div class="sl-names">${mine.map(r => `<label><input type="checkbox" class="sl-row" data-v="${r.row}"${r.on ? ' checked' : ''}> ${esc(r.name)} <span class="sl-note">${esc([r.subGroup, r.id, r.status === 'suspended' ? 'suspended' : ''].filter(Boolean).join(' · '))}</span></label>`).join('')}</div>
+        </details>`;
+    }).join('');
+    const notSet = on.filter(r => !r.class).length;
+    return `<div class="sl-panel">
+            <h3>Check before saving: ${esc(im.fileName)}</h3>
+            <p class="sl-note">Untick an institute, or open it and untick single students, to leave them out. Nothing is saved yet.</p>
+            ${im.known.length ? `<p class="sl-note">${plural(im.known.length)} already in your list will stay as they are.</p>` : ''}
+            ${im.skipped.length ? `<p class="sl-note">Left out: ${im.skipped.map(s => `${esc(s.name || `row ${s.row}`)} (${esc(s.reason)})`).join(', ')}.</p>` : ''}
+            ${im.unused.length ? `<p class="sl-note">Columns not used and not saved: ${im.unused.map(esc).join(', ')}.</p>` : ''}
+            <div class="sl-bar">
+                <button type="button" class="sl-btn sl-main" data-sl="save-import"${on.length ? '' : ' disabled'}>Add ${plural(on.length)}</button>
+                <button type="button" class="sl-btn" data-sl="cancel-import">Cancel</button>
+                ${notSet ? `<span class="sl-missing">${plural(notSet)} without a class. You can set it now or later.</span>` : ''}
+            </div>
+        </div>${blocks}`;
+}
+
+async function openImport(file) {
+    try {
+        if (!window.XLSX) throw new Error('the Excel reader did not load. Refresh the page and try again.');
+        const book = window.XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
+        const sheets = book.SheetNames.map(n => readStudentRows(window.XLSX.utils.sheet_to_json(book.Sheets[n], { header: 1, defval: '', raw: false, blankrows: true })));
+        const got = sheets.find(s => s.students.length) || sheets[0];
+        if (!got || got.error) throw new Error(got?.error || 'the file is empty.');
+        const { fresh, known } = planImport(state.students, got.students);
+        if (!fresh.length) {
+            showToast(known.length ? 'Every student in this file is already in your list.' : 'No student in this file can be added.', 'warning');
+            return;
+        }
+        state.import = { fileName: file.name, rows: fresh.map(s => ({ ...s, on: true })), known, skipped: got.skipped, unused: got.unused, open: new Set() };
+        state.editing = null;
+        render();
+    } catch (err) {
+        showToast('Could not read this file: ' + err.message, 'error');
+    }
+}
+
+async function saveImport() {
+    const taken = new Set(state.students.map(s => s.key));
+    const changes = {};
+    state.import.rows.filter(r => r.on).forEach(r => {
+        const key = newStudentKey(r, taken);
+        taken.add(key);
+        changes[key] = { ...r, ...sameSpelling(state.students, r), history: [] };
+    });
+    const n = Object.keys(changes).length;
+    const kept = state.import;
+    state.import = null;
+    if (!await saveStudents(changes, `${plural(n)} added to the list.`) && !state.blocked) { state.import = kept; render(); }
+}
+
+// ---------- actions ----------
+
+const pickedStudents = () => state.students.filter(s => state.picked.has(s.key));
+
+async function changePicked(change, message) {
+    const list = pickedStudents();
+    if (!list.length) return;
+    await saveStudents(Object.fromEntries(list.map(s => [s.key, change(s)])), message(list.length));
+}
+
+function movePicked(target) {
+    const to = sameSpelling(state.students, target);
+    const names = pickedStudents().map(s => s.name);
+    if (!to.institute) { showToast('Type the institute name.', 'error'); return; }
+    if (!confirm(`Move ${names.length === 1 ? names[0] : plural(names.length)} to ${groupLabel(to)}?\n\nTheir old results do not change.`)) { refreshTable(); return; }
+    changePicked(s => movedStudent(s, to), n => `${plural(n)} moved to ${groupLabel(to)}.`);
+}
+
+async function saveForm(form) {
+    const f = Object.fromEntries(new FormData(form));
+    const id = f.id.trim();
+    if (id && state.students.some(s => s.key !== state.editing && s.id.toLowerCase() === id.toLowerCase())) {
+        showToast(`Student ID ${id} is already used by another student.`, 'error');
+        return;
+    }
+    const old = state.students.find(s => s.key === state.editing);
+    const to = sameSpelling(state.students.filter(s => s !== old), f);
+    const edited = { ...(old || { history: [] }), name: f.name, id, class: f.class, status: f.status };
+    const key = old ? old.key : newStudentKey(edited, new Set(state.students.map(s => s.key)));
+    const before = state.editing;
+    state.editing = null;
+    const saved = await saveStudents({ [key]: old ? movedStudent(edited, to) : { ...edited, ...to } }, `${f.name.trim()} saved.`);
+    if (!saved) state.editing = before;
+}
+
+function refreshTable() {
+    const box = document.getElementById('slTable');
+    if (box) { box.innerHTML = tableHtml(); syncTicks(); }
+}
+
+/** Sets the "some ticked" look, which HTML alone cannot express. */
+function syncTicks() {
+    root()?.querySelectorAll('[data-some]').forEach(c => { c.indeterminate = true; });
+    const all = document.getElementById('slAll');
+    if (!all) return;
+    const rows = visibleStudents(), on = rows.filter(s => state.picked.has(s.key)).length;
+    all.checked = rows.length > 0 && on === rows.length;
+    all.indeterminate = on > 0 && on < rows.length;
+}
+
+const actions = {
+    'reload': () => loadStudents(),
+    'copy-rule': () => navigator.clipboard.writeText(ruleText()).then(() => showToast('Copied. Paste it in Firebase → Firestore → Rules.', 'success')).catch(() => showToast('Select the text and copy it by hand.', 'warning')),
+    'add': () => { state.editing = 'new'; render(); document.querySelector('#slForm [name=name]')?.focus(); },
+    'edit': (v) => { state.editing = v; render(); document.getElementById('slForm')?.scrollIntoView({ block: 'center' }); },
+    'close-form': () => { state.editing = null; render(); },
+    'pick-institute': (v) => { const same = state.filter.institute === v && !state.filter.group; Object.assign(state.filter, { institute: same ? '' : v, group: '' }); render(); },
+    'pick-group': (v, el) => { const same = state.filter.group === v; Object.assign(state.filter, { institute: same ? '' : el.dataset.i, group: same ? '' : v }); render(); },
+    'clear': () => { state.filter = { text: '', institute: '', group: '', class: '', status: '' }; render(); },
+    'untick': () => { state.picked.clear(); refreshTable(); },
+    'suspend': () => changePicked(s => ({ ...s, status: 'suspended' }), n => `${plural(n)} suspended. Old results are kept.`),
+    'activate': () => changePicked(s => ({ ...s, status: 'active' }), n => `${plural(n)} made active.`),
+    'remove': () => { if (confirm(`Remove ${plural(state.picked.size)} from the student list?\n\nTheir test results are not deleted.`)) changePicked(() => null, n => `${plural(n)} removed from the list.`); },
+    'move-new': () => movePicked({ institute: document.getElementById('slNewInstitute').value, subGroup: document.getElementById('slNewSub').value }),
+    'save-import': () => saveImport(),
+    'cancel-import': () => { state.import = null; render(); }
+};
+
+let wired = false;
+function wire(box) {
+    if (wired) return;
+    wired = true;
+    box.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-sl]');
+        if (el) { actions[el.dataset.sl]?.(el.dataset.v, el); return; }
+        // Ticking inside the heading of an institute must not open or close it
+        if (e.target.matches('.sl-inst-class')) e.preventDefault();
+    });
+    box.addEventListener('toggle', (e) => {
+        if (state.import && e.target.dataset?.inst) state.import.open[e.target.open ? 'add' : 'delete'](e.target.dataset.inst);
+    }, true);
+    box.addEventListener('input', (e) => { if (e.target.id === 'slSearch') { state.filter.text = e.target.value; refreshTable(); } });
+    box.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.matches('#slForm')) saveForm(e.target); });   // not .id: the form has a field named "id"
+    box.addEventListener('change', (e) => {
+        const t = e.target, v = t.value;
+        if (t.id === 'slFile') { const file = t.files[0]; t.value = ''; if (file) openImport(file); }
+        else if (t.id === 'slClass') { state.filter.class = v; render(); }
+        else if (t.id === 'slStatus') { state.filter.status = v; render(); }
+        else if (t.id === 'slAll') { visibleStudents().forEach(s => state.picked[t.checked ? 'add' : 'delete'](s.key)); refreshTable(); }
+        else if (t.classList.contains('sl-tick')) { state.picked[t.checked ? 'add' : 'delete'](t.dataset.k); refreshTable(); }
+        else if (t.id === 'slMoveTo' && v === NEW_GROUP) { document.getElementById('slNewGroup').hidden = false; document.getElementById('slNewInstitute').focus(); }
+        else if (t.id === 'slMoveTo' && v) movePicked(JSON.parse(v));
+        else if (t.id === 'slSetClass' && v) changePicked(s => ({ ...s, class: v }), n => `Class set for ${plural(n)}.`);
+        else if (t.classList.contains('sl-inst')) { importRowsOf(t.dataset.v).forEach(r => { r.on = t.checked; }); render(); }
+        else if (t.classList.contains('sl-inst-class')) { importRowsOf(t.dataset.v).forEach(r => { r.class = v; }); render(); }
+        else if (t.classList.contains('sl-row')) { state.import.rows.find(r => String(r.row) === t.dataset.v).on = t.checked; render(); }
+    });
+}
+
+const importRowsOf = (institute) => state.import.rows.filter(r => r.institute.toLowerCase() === institute.toLowerCase());
+
+/** Opens the Students tab. The list is read the first time only; "Refresh" reads it again. */
+export function openStudentList() {
+    const box = root();
+    if (!box) return;
+    wire(box);
+    if (state.loaded && !state.blocked) render(); else loadStudents();
+}

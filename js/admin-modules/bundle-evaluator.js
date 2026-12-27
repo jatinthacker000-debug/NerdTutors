@@ -805,7 +805,8 @@ async function submitGoogleBatchJob() {
     // Google lists batches in pages, newest first. The newest page is fetched on every load and poll;
     // the older pages once per visit, and again with "Refresh All Jobs".
     let knownBatchJobs = new Map();        // short id -> job, from every page fetched so far
-    let batchMetadata = {};                // names and sessions kept in the browser and Firestore
+    let batchMetadata = {};                // names and sessions kept in the browser
+    let batchMetaFromResults = new Map();  // short id -> names and test read from saved results (see lookUpBatchNames)
     let olderBatches = 'none';             // 'none' | 'loading' | 'done' | 'failed'
     const shortBatchId = (j) => String(j.batchId || j.name || j.id || '').split('/').pop();
     const isWaiting = (j) => ['JOB_STATE_PENDING', 'JOB_STATE_RUNNING', 'JOB_STATE_QUEUED'].includes(j.status || j.state || '');
@@ -825,6 +826,43 @@ async function submitGoogleBatchJob() {
         return map;
     }
 
+    /**
+     * Student names for finished batches that have none on Google or in this browser are read
+     * from their saved results. Each batch is looked up once per visit, and only its own results
+     * are read: the list refreshes every 12 seconds while a batch is waiting, so it must never
+     * download every result.
+     */
+    async function lookUpBatchNames(jobs) {
+        const wanted = jobs.filter(j => {
+            const local = batchMetadata[j.batchId] || batchMetadata[shortBatchId(j)];
+            return shortBatchId(j) && !isWaiting(j) && !batchMetaFromResults.has(shortBatchId(j))
+                && !j.studentsMetadata?.length && !local?.studentsMetadata?.length;
+        });
+        wanted.forEach(j => batchMetaFromResults.set(shortBatchId(j), null));
+        for (let i = 0; i < wanted.length; i += 5) {
+            const part = wanted.slice(i, i + 5);
+            // Results keep the batch's full Google name; very old ones may hold the short id
+            const ids = [...new Set(part.flatMap(j => [j.batchId, shortBatchId(j)]).filter(Boolean))];
+            try {
+                const snap = await getDocs(query(collection(db, 'testResults'), where('batchId', 'in', ids)));
+                snap.forEach(docSnap => {
+                    const data = docSnap.data();
+                    if (!data.studentName) return;
+                    const id = String(data.batchId).split('/').pop();
+                    const meta = batchMetaFromResults.get(id) || { studentsMetadata: [], subject: data.subject || '', sessionName: data.sessionName || '' };
+                    if (!meta.studentsMetadata.some(s => s.studentName.toLowerCase() === data.studentName.toLowerCase())) {
+                        meta.studentsMetadata.push({ studentName: data.studentName });
+                    }
+                    batchMetaFromResults.set(id, meta);
+                });
+            } catch (err) {
+                part.forEach(j => batchMetaFromResults.delete(shortBatchId(j)));   // try again on the next load
+                console.warn('Notice: batch names from saved results:', err.message);
+                return;
+            }
+        }
+    }
+
     async function loadOlderBatchJobs(firstToken, fresh) {
         olderBatches = 'loading';
         showBatchJobs();
@@ -836,6 +874,7 @@ async function submitGoogleBatchJob() {
                 if (!page.ok) throw new Error('older batches page failed');
                 addBatchJobs(fresh, page.jobs);
                 addBatchJobs(knownBatchJobs, page.jobs);
+                await lookUpBatchNames(page.jobs);
                 showBatchJobs();
                 token = page.next;
             }
@@ -875,37 +914,9 @@ async function submitGoogleBatchJob() {
                 }
             }
 
-            // Check Firestore testResults for already synced batch evaluations across devices
-            try {
-                const resultsSnap = await getDocs(collection(db, 'testResults'));
-                resultsSnap.forEach(docSnap => {
-                    const data = docSnap.data();
-                    if (data?.batchId && data?.studentName) {
-                        const bId = data.batchId;
-                        const sId = bId.split('/').pop();
-                        if (!fsMetadataMap[bId]) fsMetadataMap[bId] = { studentsMetadata: [] };
-                        if (!fsMetadataMap[bId].studentsMetadata) fsMetadataMap[bId].studentsMetadata = [];
-
-                        const existingNames = fsMetadataMap[bId].studentsMetadata.map(s => (typeof s === 'string' ? s : s.studentName).toLowerCase());
-                        if (!existingNames.includes(data.studentName.toLowerCase())) {
-                            fsMetadataMap[bId].studentsMetadata.push({ studentName: data.studentName });
-                        }
-                        if (data.subject && !fsMetadataMap[bId].subject) {
-                            fsMetadataMap[bId].subject = data.subject;
-                        }
-                        if (data.sessionName && !fsMetadataMap[bId].sessionName) {
-                            fsMetadataMap[bId].sessionName = data.sessionName;
-                        }
-                        if (sId !== bId) {
-                            fsMetadataMap[sId] = fsMetadataMap[bId];
-                        }
-                    }
-                });
-            } catch (fsErr) {
-                console.warn("Notice: testResults batch sync check:", fsErr.message);
-            }
-
             batchMetadata = fsMetadataMap;
+            if (forceToast) batchMetaFromResults = new Map();   // "Refresh All Jobs" looks the names up again
+            await lookUpBatchNames(newestPage.jobs);
             showBatchJobs();
             if (newestPage.next && olderBatches !== 'loading' && (forceToast || olderBatches === 'none')) {
                 loadOlderBatchJobs(newestPage.next, addBatchJobs(new Map(), newestPage.jobs));
@@ -931,7 +942,9 @@ async function submitGoogleBatchJob() {
             // Merge Firestore metadata so sessionId and sessionName are NEVER lost
             cachedBatchJobs = liveJobs.map(job => {
                 const shortId = (job.batchId || job.id || '').split('/').pop();
-                const meta = fsMetadataMap[job.batchId] || fsMetadataMap[shortId] || {};
+                const local = fsMetadataMap[job.batchId] || fsMetadataMap[shortId] || {};
+                const saved = batchMetaFromResults.get(shortId);
+                const meta = saved ? { ...local, subject: local.subject || saved.subject, sessionName: local.sessionName || saved.sessionName, studentsMetadata: saved.studentsMetadata } : local;
                 return {
                     ...job,
                     sessionId: job.sessionId || meta.sessionId || null,

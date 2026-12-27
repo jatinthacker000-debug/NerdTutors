@@ -946,15 +946,13 @@
         async function fetchMyTestResults(user) {
             const listEl = document.getElementById('resultsList');
             try {
-                const querySnapshot = await getDocs(collection(db, 'testResults'));
-                const results = [];
-                
-                querySnapshot.forEach(doc => {
-                    const data = doc.data();
-                    if (data.studentId === user.uid || data.studentName === user.displayName) {
-                        results.push({ id: doc.id, ...data });
-                    }
-                });
+                // Only this student's own results are downloaded: saved under their login or their name
+                const resultsRef = collection(db, 'testResults');
+                const lookups = [getDocs(query(resultsRef, where('studentId', '==', user.uid)))];
+                if (user.displayName) lookups.push(getDocs(query(resultsRef, where('studentName', '==', user.displayName))));
+                const mine = new Map();
+                (await Promise.all(lookups)).forEach(snap => snap.forEach(d => mine.set(d.id, { id: d.id, ...d.data() })));
+                const results = [...mine.values()];
 
                 if (results.length === 0) {
                     listEl.innerHTML = '<div style="text-align: center; color: var(--gray); padding: 2rem;">No test results found.</div>';

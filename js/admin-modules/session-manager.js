@@ -49,7 +49,9 @@ import {
     updateDoc,
     serverTimestamp,
     query,
-    orderBy
+    where,
+    orderBy,
+    getCountFromServer
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
@@ -147,7 +149,6 @@ export function refreshGroupPickers() {
         sel.dispatchEvent(new Event('change'));
     });
 }
-let orphanedResultsList = [];
 
 // ---------- chapter tags ----------
 // Every question is tagged with its NCERT chapter (and topic) once per test, by the same AI topic
@@ -213,6 +214,21 @@ async function waitForChapterTags() {
     await Promise.race([Promise.allSettled(runs), new Promise(r => setTimeout(r, 90000))]);
 }
 
+/**
+ * How many results belong to no existing test. Firestore counts them itself
+ * (about 1 read per 1000 results), so opening this page never downloads every result.
+ */
+async function countOrphanedResults(sessionIds) {
+    const resultsRef = collection(db, 'testResults');
+    const countOf = async (q) => (await getCountFromServer(q)).data().count;
+    const linkedCounts = [];
+    for (let i = 0; i < sessionIds.length; i += 10) {
+        linkedCounts.push(countOf(query(resultsRef, where('sessionId', 'in', sessionIds.slice(i, i + 10)))));
+    }
+    const [all, ...linked] = await Promise.all([countOf(resultsRef), ...linkedCounts]);
+    return Math.max(0, all - linked.reduce((sum, n) => sum + n, 0));
+}
+
 export async function loadTestSessionsForDropdown() {
     const selectEl = document.getElementById('resultSessionSelect');
     if (!selectEl) return;
@@ -221,47 +237,38 @@ export async function loadTestSessionsForDropdown() {
         const q = query(collection(db, 'testSessions'), orderBy('createdAt', 'desc'));
         const querySnapshot = await getDocs(q);
         allTestSessions = [];
-        const validSessionIds = new Set();
 
         let optionsHtml = '<option value="">-- Select a Test Session --</option>';
         querySnapshot.forEach(docSnap => {
             const data = docSnap.data();
             const id = docSnap.id;
             allTestSessions.push({ id, ...data });
-            validSessionIds.add(id);
             const yearTag = data.examYear && data.examYear !== 'Standard' ? ` (${data.examYear})` : '';
             const setTag = data.examSet && data.examSet !== 'Standard / All' ? ` [${data.examSet}]` : '';
             optionsHtml += `<option value="${id}">${formatExamName(data.name)}${yearTag}${setTag} (${data.class} - ${data.subject})</option>`;
         });
 
-        // Scan for orphaned testResults whose sessionId does NOT exist in testSessions
+        // Count orphaned testResults whose sessionId does NOT exist in testSessions
         try {
-            const resultsSnap = await getDocs(collection(db, 'testResults'));
-            orphanedResultsList = [];
-            resultsSnap.forEach(d => {
-                const rData = d.data();
-                if (!rData.sessionId || !validSessionIds.has(rData.sessionId)) {
-                    orphanedResultsList.push({ id: d.id, ...rData });
-                }
-            });
+            const orphanCount = await countOrphanedResults(allTestSessions.map(s => s.id));
 
             // Update header warning button
             const cleanBtn = document.getElementById('btnCleanOrphanedData');
             if (cleanBtn) {
-                if (orphanedResultsList.length > 0) {
+                if (orphanCount > 0) {
                     cleanBtn.style.display = 'inline-flex';
-                    cleanBtn.innerHTML = `⚠️ Clean Orphaned Records (${orphanedResultsList.length})`;
+                    cleanBtn.innerHTML = `⚠️ Clean Orphaned Records (${orphanCount})`;
                 } else {
                     cleanBtn.style.display = 'none';
                 }
             }
 
             // Append orphaned option to dropdown if any exist
-            if (orphanedResultsList.length > 0) {
-                optionsHtml += `<option value="__ORPHANED__" style="color: #e11d48; font-weight: 700; background: #fff1f2;">⚠️ Orphaned Evaluations (${orphanedResultsList.length} from deleted tests)</option>`;
+            if (orphanCount > 0) {
+                optionsHtml += `<option value="__ORPHANED__" style="color: #e11d48; font-weight: 700; background: #fff1f2;">⚠️ Orphaned Evaluations (${orphanCount} from deleted tests)</option>`;
             }
         } catch (resErr) {
-            console.warn('Could not scan for orphaned results:', resErr);
+            console.warn('Could not count orphaned results:', resErr);
         }
 
         selectEl.innerHTML = optionsHtml;
@@ -381,15 +388,10 @@ export async function loadResultsForSession(sessionId) {
                     results.push({ id: docSnap.id, ...data });
                 }
             });
-            orphanedResultsList = [...results];
         } else {
-            const querySnapshot = await getDocs(collection(db, 'testResults'));
-            querySnapshot.forEach(docSnap => {
-                const data = docSnap.data();
-                if (data.sessionId === sessionId) {
-                    results.push({ id: docSnap.id, ...data });
-                }
-            });
+            // Only this test's results are downloaded, not every result ever saved
+            const querySnapshot = await getDocs(query(collection(db, 'testResults'), where('sessionId', '==', sessionId)));
+            querySnapshot.forEach(docSnap => results.push({ id: docSnap.id, ...docSnap.data() }));
         }
 
         if (results.length === 0) {
@@ -1794,7 +1796,6 @@ export async function cleanOrphanedResults() {
 
         showToast(`Successfully deleted ${orphans.length} orphaned student record(s)!`, "success");
 
-        orphanedResultsList = [];
         await loadTestSessionsForDropdown();
 
         const resultSessionSelect = document.getElementById('resultSessionSelect');
