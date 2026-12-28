@@ -23,8 +23,8 @@ import {
     orderBy
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
-import { testGroups } from '../group-utils.js?v=2';
-import { groupsShort, renameFields } from './test-groups.js?v=1';
+import { testGroups } from '../group-utils.js?v=3';
+import { groupsShort, renameFields } from './test-groups.js?v=2';
 import { groupKey, groupLabel, matchStudent, studentResultFields } from '../student-list.js?v=2';
 import { loadStudents } from '../student-store.js?v=1';
 

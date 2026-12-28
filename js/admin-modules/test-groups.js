@@ -10,7 +10,7 @@ import { db } from '../../firebase-config.js';
 import { doc, updateDoc } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
 import { groupTree, groupKey, groupLabel, matchStudent, studentResultFields } from '../student-list.js?v=2';
-import { groupFieldsForTest, groupOfResult, testGroups, testGroupLabels, dueGroup, ALL_GROUPS } from '../group-utils.js?v=2';
+import { groupFieldsForTest, groupOfResult, testGroups, testGroupLabels, dueGroup, ALL_GROUPS } from '../group-utils.js?v=3';
 import { latestAttempts, studentKey, toTime } from '../analysis-rules.js?v=1';
 import { loadStudents } from '../student-store.js?v=1';
 

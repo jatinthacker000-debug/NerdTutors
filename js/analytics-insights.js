@@ -12,9 +12,9 @@
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=282';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=283';
 import { toTime, studentKey, resultPct, resultMarks, resultTime, testTypeOf, testKeyOf, latestAttempts, bandOf, isWeak, WEAK_BELOW, BAND_LABEL } from './analysis-rules.js?v=1';
-import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups } from './group-utils.js?v=2';
+import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups } from './group-utils.js?v=3';
 import { groupLabel } from './student-list.js?v=2';
 
 const ui = {
@@ -383,6 +383,17 @@ export function compareGroups(tests, studentList = [], filter = 'all') {
     });
 }
 
+/** Older results whose student is not in the student list stay under the old group name: say whose they are. */
+function unlistedNote() {
+    const names = new Map();
+    ui.ctx.filtered.filter(r => r._unlisted).forEach(r => { const k = studentKey(r.studentName); names.set(k, { name: String(r.studentName || 'No name').trim(), n: (names.get(k)?.n || 0) + 1 }); });
+    if (!names.size) return '';
+    const list = [...names.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return `<details class="ai-desc"><summary>${list.length} name${list.length === 1 ? ' is' : 's are'} not matched to your student list, so their old results stay under the old group name</summary>
+        ${list.map(x => `${escapeHtml(x.name)} (${x.n})`).join(', ')}.
+        <br>If a name is spelled differently in your student list, correct it with ✏️ in Admin → View Results.</details>`;
+}
+
 function renderGroupTable(groups) {
     const el = document.getElementById('aiGroupTable');
     if (!el) return;
@@ -394,7 +405,7 @@ function renderGroupTable(groups) {
     el.innerHTML = `<div class="ai-scroll"><table class="data-table ai-table">
         <thead><tr><th>Institute and sub-group</th><th>Students</th><th>Average</th><th>Papers below ${WEAK_BELOW}%</th><th>Papers received</th></tr></thead>
         <tbody>${groups.map(g => line(g) + g.subs.map(line).join('')).join('')}</tbody></table></div>
-        <p class="ai-desc">Click a group to see only its students on this page.${groups.some(g => g.due !== null) ? '' : ' “Papers received” is shown for tests given to ticked groups.'}</p>`;
+        <p class="ai-desc">Click a group to see only its students on this page.${groups.some(g => g.due !== null) ? '' : ' “Papers received” is shown for tests given to ticked groups.'}</p>${unlistedNote()}`;
 }
 
 function renderBatchChart() {

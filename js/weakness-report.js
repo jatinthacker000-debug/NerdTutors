@@ -19,7 +19,7 @@
 
 import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=13';
 import { studentKey, resultPct, toTime, resultTime, resultMarks, latestAttempts, overallPct, bandOf, isWeak, isStrong, pointMarksLost } from './analysis-rules.js?v=1';
-import { inGroup, groupOptionsHtml } from './group-utils.js?v=2';
+import { inGroup, groupOptionsHtml } from './group-utils.js?v=3';
 
 
 const state = {

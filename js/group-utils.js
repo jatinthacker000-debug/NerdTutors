@@ -7,7 +7,8 @@
  * "Institute → Sub-group" (groupLabel).
  *
  * Older tests: one group name typed by the teacher (`targetGroup` on the test, `batch` on
- * the result). "Both" means a test for every group. Their results are never rewritten.
+ * the result). "Both" means a test for every group. Their results are never rewritten: the
+ * dashboard shows them in the student's own group from the student list (placeResults).
  */
 
 import { groupAt, groupKey, groupLabel } from './student-list.js?v=2';
@@ -120,14 +121,15 @@ export function wasExpected(session, { student = null, seenGroups = [], doneGrou
 
 /**
  * "Missed a test" for the analysis pages: returns expected(session, studentKey).
- * `results` = every result (with its group in `batch`), `students` = the student list or [].
+ * `results` = every result (after placeResults), `students` = the student list or [].
+ * Older tests go by the group name they were given to, so `testGroup` is used, not `batch`.
  */
 export function expectedTests(results = [], students = []) {
     const listed = new Map(), seen = new Map(), done = new Map();
     const add = (map, k, v) => { if (!map.has(k)) map.set(k, new Set()); map.get(k).add(v); };
     students.forEach(s => { const k = studentKey(s.name); listed.set(k, listed.has(k) ? null : s); }); // same name twice: not known
     results.forEach(r => {
-        const g = r.batch || r.targetGroup || ALL_GROUPS;
+        const g = r.testGroup || r.batch || r.targetGroup || ALL_GROUPS;
         add(seen, studentKey(r.studentName), g);
         if (r.sessionId) add(done, r.sessionId, g);
     });
@@ -196,6 +198,30 @@ export function groupOfResult(result, session = null) {
     if (isSpecificGroup(result?.batch)) return normalizeGroup(result.batch);
     if (isSpecificGroup(result?.targetGroup)) return normalizeGroup(result.targetGroup);
     return ALL_GROUPS;
+}
+
+/**
+ * Sets the group of every result for the analysis pages (in memory only, nothing is saved):
+ *   batch      the student's own group: saved on the result, else found in the student list by
+ *              name (their group on that day), else the older group name
+ *   testGroup  the group by which the test was given
+ *   _unlisted  true when an older result's student could not be found in the list
+ * A name that two students share, or a student of the other class, is not placed.
+ */
+export function placeResults(results = [], sessions = [], students = []) {
+    const tests = new Map(sessions.map(s => [s.id, s]));
+    const canon = groupCanonicalizer(collectGroups(sessions, results));
+    const listed = new Map();
+    students.forEach(s => { const k = studentKey(s.name); listed.set(k, listed.has(k) ? null : s); }); // same name twice: not known
+    results.forEach(r => {
+        if (r.storedBatch === undefined) r.storedBatch = r.batch ?? null;
+        r.testGroup = canon(groupOfResult({ ...r, batch: r.storedBatch }, tests.get(r.sessionId) || null)) || ALL_GROUPS;
+        const s = r.institute ? null : listed.get(studentKey(r.studentName));
+        const own = s && !(s.class && r.class && s.class !== r.class)
+            ? canon(groupLabel(groupAt(s, r._noDate ? 0 : toTime(r.createdAt || r.submittedAt)))) : '';
+        r.batch = own || r.testGroup;
+        r._unlisted = Boolean(students.length && !r.institute && !own);
+    });
 }
 
 /**

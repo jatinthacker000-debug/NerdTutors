@@ -12,7 +12,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
 import { BACKUP_COLLECTIONS, COLLECTION_NAMES, makeBackup, readBackup, compareBackups, decodeValue } from '../backup.js?v=1';
-import { findCopies, listsText, oldGroups } from '../test-copies.js?v=2';
+import { findCopies, listsText, oldGroups } from '../test-copies.js?v=3';
 import { studentRecord } from '../student-list.js?v=2';
 
 const MANY_READS = 20000;      // of the 50,000 free reads a day: ask first above this

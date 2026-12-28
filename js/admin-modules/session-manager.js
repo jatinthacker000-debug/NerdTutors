@@ -59,8 +59,8 @@ import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-e
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
 import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=13';
 import { openWarningReview, warningCount } from './warning-review.js?v=9';
-import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=2';
-import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=1';
+import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=3';
+import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=2';
 import { loadStudents } from '../student-store.js?v=1';
 
 export async function createTestSession() {

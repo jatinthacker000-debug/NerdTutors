@@ -1,7 +1,7 @@
 // One test for many groups: which group each result, filter and "missed test" belongs to.
 // Run: node tests/test-groups.mjs
 import assert from 'node:assert/strict';
-import { groupOfResult, groupFieldsForTest, testGroupLabels, testIsForGroup, wasExpected, expectedTests, pickedTestGroup, inGroup, groupOptionsHtml, groupFilterText, collectGroups, groupCanonicalizer, splitGroup, wholeInstitute } from '../js/group-utils.js';
+import { groupOfResult, groupFieldsForTest, testGroupLabels, testIsForGroup, wasExpected, expectedTests, pickedTestGroup, inGroup, groupOptionsHtml, groupFilterText, collectGroups, groupCanonicalizer, placeResults, splitGroup, wholeInstitute } from '../js/group-utils.js';
 
 const NEPS = { institute: 'IGNITE', subGroup: 'NEPS' }, NAL = { institute: 'IGNITE', subGroup: 'Nalanda' }, NTN = { institute: 'Nerd Tutors Nalanda', subGroup: 'Nerd Tutors Nalanda' };
 const at = (d) => new Date(d);
@@ -89,5 +89,38 @@ const html = groupOptionsHtml(groups, 'IGNITE → NEPS');
 assert.match(html, /<optgroup label="IGNITE"><option value="IGNITE → \*">All of IGNITE<\/option>/);
 assert.match(html, /<option value="IGNITE → NEPS" selected>/);
 assert.ok(!groupOptionsHtml(['<b>']).includes('<b>'));
+
+// Dashboard: an older result is shown in the group its student is in, found by name in the student list
+{
+    const st = (name, g, more = {}) => ({ key: name + (more.key || ''), name, status: 'active', class: 'Class 10th', history: [], ...g, ...more });
+    const list = [st('Asha Rao', NEPS), st('Ravi', NAL, { history: [{ ...NEPS, until: '2026-12-20T00:00:00Z' }] }), st('Twin', NEPS, { key: '1' }), st('twin', NAL, { key: '2' }), st('Zoya', NTN, { class: 'Class 12th' }), st('Left', NAL, { status: 'suspended' })];
+    const T = [{ id: 'a', targetGroup: 'NEPS' }, { id: 'b', targetGroup: 'Both' }, { id: 'c', targetGroup: 'Both', targetGroups: [NEPS, NAL] }];
+    const R = (studentName, sessionId, d, more = {}) => ({ studentName, sessionId, class: 'Class 10th', batch: 'Both', createdAt: at(d), submittedAt: at(d), ...more });
+    const make = () => [
+        R(' asha  rao', 'a', '2026-11-01'), R('Ravi', 'b', '2026-11-01'), R('Ravi', 'b', '2026-12-25'), R('Twin', 'a', '2026-11-01'), R('Nobody', 'b', '2026-11-01', { batch: 'Others' }),
+        R('Zoya', 'a', '2026-11-01'), R('Left', 'a', '2026-11-01'), R('Asha Rao', 'c', '2026-12-26', { ...NAL, batch: 'IGNITE → Nalanda' }), R('Asha Rao', 'gone', '2026-11-01', { batch: 'Others' }), R('Ravi', 'b', '2026-12-28', { _noDate: true, createdAt: undefined })
+    ];
+    const now = make(), saved = JSON.stringify(make());
+    placeResults(now, T, list);
+    // Spaces and capitals do not matter; a moved student keeps older results in the older group; a shared
+    // name, an unknown name and a student of the other class stay under the old group name
+    assert.deepEqual(now.map(r => r.batch), ['IGNITE → NEPS', 'IGNITE → NEPS', 'IGNITE → Nalanda', 'NEPS', 'Others', 'NEPS', 'IGNITE → Nalanda', 'IGNITE → Nalanda', 'IGNITE → NEPS', 'IGNITE → NEPS']);
+    assert.deepEqual(now.map(r => r.testGroup), ['NEPS', 'Both', 'Both', 'NEPS', 'Others', 'NEPS', 'NEPS', 'IGNITE → Nalanda', 'Others', 'Both']);
+    assert.deepEqual(now.map(r => r._unlisted), [false, false, false, true, true, true, false, false, false, false]);
+    const once = JSON.stringify(now);
+    placeResults(now, T, list);
+    assert.equal(JSON.stringify(now), once, 'the same after a second time (live updates)');
+    // Only the shown group changes: marks, names, tests and saved groups are as they were
+    assert.deepEqual(JSON.parse(JSON.stringify(now.map(({ storedBatch, testGroup, _unlisted, ...r }) => ({ ...r, batch: storedBatch })))), JSON.parse(saved));
+
+    // No student list: every result is where it was before
+    const plain = make();
+    placeResults(plain, T, []);
+    plain.forEach((r, i) => { assert.equal(r.batch, now[i].testGroup); assert.equal(r._unlisted, false); });
+    // "Missed a test" is counted as before, by the group the older test was given to
+    const before = expectedTests(plain, list), after = expectedTests(now, list);
+    T.forEach(t => list.forEach(s => { const k = s.name.toLowerCase(); assert.equal(after(t, k), before(t, k), `${s.name} ${t.id}`); }));
+    assert.equal(after(T[0], 'asha rao'), true);
+}
 
 console.log('✅ test group rules passed');
