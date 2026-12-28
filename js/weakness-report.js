@@ -17,7 +17,7 @@
 //   Strong 75%+, Average 50–74%, Weak below 50%.
 // ============================================
 
-import { parseR14, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=13';
+import { parseR14, byTopic, pointsInPart, getModelPoints, getQuestionTopic, esc, fmtMarks, naturalQSort } from './report-card/report-builder.js?v=14';
 import { studentKey, resultPct, toTime, resultTime, resultMarks, latestAttempts, overallPct, bandOf, isWeak, isStrong, pointMarksLost } from './analysis-rules.js?v=1';
 import { inGroup, groupOptionsHtml } from './group-utils.js?v=4';
 
@@ -133,13 +133,14 @@ export function buildWeaknessModel(rows, sessions) {
             st.got += q.score; st.max += q.max;
             if (q.max <= 1) { st.mcq.got += q.score; st.mcq.max += q.max; }
             else if (q.max >= 3) { st.long.got += q.score; st.long.max += q.max; }
-
+        });
+        parsed.questions.flatMap(byTopic).forEach(q => {
             const cTop = classTopic.get(q.topic) || { got: 0, max: 0 };
             cTop.got += q.score; cTop.max += q.max;
             classTopic.set(q.topic, cTop);
 
             const T = st.topics.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), lost: [], subject, chapters: new Map() };
-            const ch = String((getQuestionTopic(q.qNum, session) || {}).chapter || sessChapter || '').trim();
+            const ch = String((q.part ? q : getQuestionTopic(q.qNum, session) || {}).chapter || sessChapter || '').trim();
             if (ch) T.chapters.set(ch, (T.chapters.get(ch) || 0) + q.max);
             T.got += q.score; T.max += q.max;
             if (q.ncertPage) T.pages.add(q.ncertPage);
@@ -158,7 +159,7 @@ export function buildWeaknessModel(rows, sessions) {
                 const zero = q.score <= 0;
                 // Whole answer wrong and no point-by-point data: list every point the scheme wanted
                 if (zero && !missedPoints.length && scheme) {
-                    getModelPoints(scheme, q.qNum).forEach(mp => missedPoints.push({ id: mp.id, name: clip(mp.text, 120), status: 'missing', reason: '' }));
+                    pointsInPart(getModelPoints(scheme, q.qNum), q).forEach(mp => missedPoints.push({ id: mp.id, name: clip(mp.text, 120), status: 'missing', reason: '' }));
                 }
                 T.lost.push({
                     zero,

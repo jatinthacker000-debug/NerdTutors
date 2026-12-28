@@ -478,6 +478,12 @@ Teacher Insights, Weakness Report) uses the same rules from `js/analysis-rules.j
 - **Overall %** for a student or class: total marks ÷ total max marks across tests (`overallPct`).
 - **Topic names**: the student drawer, Teacher Insights and the Weakness Report all take question
   topics from `parseR14` (report card rules). Questions with no topic show as "MCQs" (1 mark) or "General".
+- **One question on two chapters** ("Q12 [6 marks] (Ch 2 & Ch 3) - [(a) 3 + (b) 3 marks]"): `splitByChapter()` in
+  `report-builder.js` divides its marks by its parts, read from the question paper by
+  `js/report-card/paper-parts.js`. Topic totals (report card, class summary, student drawer, Teacher Insights,
+  Weakness Report) loop over `byTopic(q)`; the question itself and all totals stay as they are.
+- **Internal choice**: Teacher Insights counts the options (Q7(i) OR Q7(ii)) as one question and once in the
+  marks (`onPaper()`), using the question matrix's `mergeChoiceVariants()`. Tested by `tests/chapter-split.mjs`.
 - **Marks lost** on a point use that point's real marks, not an assumed 1 mark (`pointMarksLost`).
 - **Live updates**: two small listeners watch the newest result by `createdAt` (bundle/scan) and by
   `submittedAt` (quiz). Their first snapshot is skipped and reloads are debounced (1.5 s).

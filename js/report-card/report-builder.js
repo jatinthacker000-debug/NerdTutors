@@ -12,6 +12,10 @@
 // Pure functions, no Firebase / DOM dependencies, so it can be unit-tested in Node.
 // ==========================================================================
 
+import { parsePaperParts, shareOut } from './paper-parts.js?v=1';
+import { syllabusChapters, matchSyllabusChapter } from '../syllabus.js?v=1';
+import { pointMarksLost } from '../analysis-rules.js?v=1';
+
 // ---------- small helpers ----------
 export function esc(str) {
     if (str === null || str === undefined) return '';
@@ -890,6 +894,118 @@ export function resolveMeta(res = {}, session = null, schemeText = '') {
     };
 }
 
+// ---------- one question on two chapters ----------
+const paperCache = new Map();
+function paperPartsOf(session) {
+    const text = session && typeof session.questions === 'string' ? session.questions : '';
+    if (!text) return null;
+    if (!paperCache.has(text)) {
+        if (paperCache.size > 50) paperCache.clear();
+        paperCache.set(text, parsePaperParts(text));
+    }
+    return paperCache.get(text);
+}
+
+/** The AI's chapter and topic for a sub-part, e.g. "(b)" of Q12(ii): Q12(ii)(b), Q12(b)(ii), then Q12(b). */
+function aiPart(session, base, version, label) {
+    const tMap = session && session.topicMap;
+    if (!tMap || typeof tMap !== 'object') return null;
+    const wanted = [`${base}${version}(${label})`, `${base}(${label})${version}`, `${base}(${label})`];
+    for (const w of wanted) {
+        const key = Object.keys(tMap).find(k => normQ(k) === w);
+        if (key && tMap[key] && tMap[key].chapter) return topicFromSession(w, { topicMap: { ...tMap, [w]: tMap[key] } });
+    }
+    return null;
+}
+
+/** One spelling per chapter: the name the test's other questions already use, else the syllabus name. */
+function sameChapterName(name, session) {
+    const used = [...new Set(Object.values((session && session.topicMap) || {}).map(v => (v && v.chapter) || '').filter(Boolean))];
+    const list = syllabusChapters(session && session.class, session && session.subject);
+    const inSyllabus = (n) => (matchSyllabusChapter(n, list) || {}).name || null;
+    const mine = inSyllabus(name);
+    return tidyTopicName(used.find(u => normTopicStr(u) === normTopicStr(name)) || (mine && used.find(u => inSyllabus(u) === mine)) || mine || name);
+}
+
+/** The points of a list that belong to one part of a question (by their place in the scheme's order). */
+export function pointsInPart(points, part) {
+    if (!part || !part.ranges) return points;
+    return points.filter((p, i) => part.ranges.some(([from, to]) => (i + 0.5) / points.length > from && (i + 0.5) / points.length <= to));
+}
+
+/**
+ * A question whose parts belong to different chapters ("Q12: (a) Ch 2, (b) Ch 3"), as one entry per
+ * chapter: { topic, chapter, part, score, max, points, ranges }. Null for every other question.
+ * Marks and chapters of the parts come from the question paper; a part's chapter can also come from
+ * the saved AI topic analysis. Lost marks go to the part whose points were missed; without a point
+ * list (short report) they are shared in proportion. The entries always add up to the question.
+ */
+function splitByChapter(q, session, schemeText, schemeTopics) {
+    const paper = q.max > 1 ? paperPartsOf(session) : null;
+    if (!paper) return null;
+    const base = (q.qNum.match(/^Q\d+/) || [''])[0];
+    const versions = paper.byQ.get(Number(base.slice(1))) || [];
+    const version = q.qNum.slice(base.length);
+    const last = (version.match(/\(([a-z]+)\)$/) || [])[1];
+    const spec = versions[last ? partIndex(last) : 0] || versions[0];
+    if (!spec || spec.parts.length < 2 || !near(spec.parts.reduce((s, p) => s + p.marks, 0), q.max)) return null;
+
+    const parts = spec.parts.map((p, i) => {
+        const no = p.chapter ?? (spec.chapters.length === spec.parts.length ? spec.chapters[i] : spec.chapters.length === 1 ? spec.chapters[0] : null);
+        const ai = aiPart(session, base, version, p.label);
+        const name = paper.names.get(no) || (ai && ai.chapter);
+        const chapter = name ? sameChapterName(name, session) : '';
+        const fromScheme = schemeTopics.get(`${base}${version}(${p.label})`) || schemeTopics.get(`${base}(${p.label})`);
+        const aiFits = ai && normTopicStr(sameChapterName(ai.chapter, session)) === normTopicStr(chapter);
+        return { ...p, chapter, ownTopic: tidyTopicName((fromScheme && fromScheme.topic) || (aiFits && ai.topic) || ''), page: (fromScheme && fromScheme.ncertPage) || (aiFits && ai.ncertPage) || (i ? '' : q.ncertPage) };
+    });
+    const chapters = new Set(parts.map(p => normTopicStr(p.chapter)));
+    if (chapters.has('') || chapters.size < 2) return null;
+    // Grouped by chapter: the part's chapter is its topic. Otherwise its own topic, if the parts have different ones.
+    const chapterOfOwn = new Map(parts.map(p => [normTopicStr(p.ownTopic), p.chapter]));
+    const own = q.topic !== q.chapter && parts.every(p => p.ownTopic && chapterOfOwn.get(normTopicStr(p.ownTopic)) === p.chapter);
+    parts.forEach(p => { p.topic = own ? p.ownTopic : p.chapter; });
+
+    // Which part each point belongs to: its "(b)" label, the part of the scheme that has its words, or its place in the list
+    const blocks = parts.map(p => getSchemeBlock(schemeText, `${base}(${p.label})`));
+    const weights = q.points.map(p => (p.max > 0 ? p.max : 1));
+    const all = weights.reduce((a, w) => a + w, 0);
+    const ends = parts.map((p, i) => parts.slice(0, i + 1).reduce((s, x) => s + x.marks, 0) / q.max);
+    let before = 0;
+    const partOf = q.points.map((p, i) => {
+        const place = (before + weights[i] / 2) / all;
+        before += weights[i];
+        const label = (String(p.name).match(/^\(?([a-h])\)/i) || [])[1];
+        const labelled = label ? parts.findIndex(x => x.label === label.toLowerCase()) : -1;
+        if (labelled >= 0) return labelled;
+        const fit = blocks.map(b => nameOverlap(p.name, b));
+        const best = fit.indexOf(Math.max(...fit));
+        if (fit[best] >= 0.6 && fit.every((x, k) => k === best || fit[best] - x >= 0.25)) return best;
+        return Math.max(0, ends.findIndex(e => place <= e + 1e-9));
+    });
+    const lostOn = parts.map(() => 0);
+    q.points.forEach((p, i) => { lostOn[partOf[i]] += pointMarksLost(p); });
+    const marks = parts.map(p => p.marks);
+    const lost = shareOut(Math.min(q.max, Math.max(0, q.max - q.score)), lostOn.some(x => x > 0) ? lostOn : marks, marks);
+
+    const out = new Map();
+    parts.forEach((p, i) => {
+        const e = out.get(p.topic) || { topic: p.topic, chapter: p.chapter, ncertPage: p.page, part: '', score: 0, max: 0, points: [], ranges: [] };
+        e.part += `(${p.label})`;
+        e.max += p.marks;
+        e.score += p.marks - lost[i];
+        e.points.push(...q.points.filter((x, k) => partOf[k] === i));
+        e.ranges.push([i ? ends[i - 1] : 0, ends[i]]);
+        out.set(p.topic, e);
+    });
+    return [...out.values()];
+}
+
+/** A question as the entries to add up by topic: one, or one per chapter when its parts are on different chapters. */
+export function byTopic(q) {
+    return q.parts ? q.parts.map(p => ({ ...q, ...p, parts: undefined })) : [q];
+}
+
 // ---------- main parser ----------
 // Papers covering at least this many chapters are summarised chapter by chapter.
 export const CHAPTER_GROUPING_MIN = 4;
@@ -978,7 +1094,11 @@ export function parseR14(res = {}, schemeText = '', session = null) {
     if (chapterSet.size >= CHAPTER_GROUPING_MIN && !questions.some(q => q.topicFromScheme)) {
         questions.forEach(q => { if (q.chapter) q.topic = q.chapter; });
     }
-    questions.forEach(q => { q.blank = isLeftBlank(q); });
+    questions.forEach(q => {
+        q.blank = isLeftBlank(q);
+        const parts = splitByChapter(q, session, schemeText, schemeTopics);
+        if (parts) q.parts = parts;
+    });
 
     let extraPoints = Array.isArray(res.extraPoints) ? res.extraPoints : [];
     if (!extraPoints.length && textParsed.extraPoints.length) extraPoints = textParsed.extraPoints;
@@ -1061,7 +1181,8 @@ export function validateReport(parsed) {
 export const STRONG_THRESHOLD = 0.75;
 export function topicSummary(parsed) {
     const map = new Map();
-    parsed.questions.forEach(q => {
+    const entries = parsed.questions.flatMap(byTopic);
+    entries.forEach(q => {
         const t = map.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set(), questions: [] };
         t.got += q.score;
         t.max += q.max;
@@ -1072,7 +1193,7 @@ export function topicSummary(parsed) {
     return Array.from(map.values()).map(t => {
         const pct = t.max > 0 ? t.got / t.max : 0;
         // A question left blank is a gap in that topic, however well the rest went
-        const hasBlank = parsed.questions.some(q => q.topic === t.topic && q.blank);
+        const hasBlank = entries.some(q => q.topic === t.topic && q.blank);
         return { topic: t.topic, got: t.got, max: t.max, pct, status: pct >= STRONG_THRESHOLD && !hasBlank ? 'Strong' : 'Revise', pages: t.pages.size ? [formatPages(t.pages)] : [], questions: t.questions };
     });
 }
@@ -1083,7 +1204,7 @@ export function topicSummary(parsed) {
  */
 export function revisionList(parsed) {
     const map = new Map();
-    parsed.questions.forEach(q => {
+    parsed.questions.flatMap(byTopic).forEach(q => {
         const lost = q.max - q.score;
         if (lost <= 0.001) return;
         const t = map.get(q.topic) || { topic: q.topic, lost: 0, items: [], pages: new Set(), first: q.index };
@@ -1406,11 +1527,13 @@ export function buildClassSummaryHtml(results = [], session = null, schemeText =
             });
             qStats.set(q.qNum, s);
 
-            const t = topicStats.get(q.topic) || { topic: q.topic, got: 0, max: 0, pages: new Set() };
-            t.got += q.score;
-            t.max += q.max;
-            if (q.ncertPage) t.pages.add(q.ncertPage);
-            topicStats.set(q.topic, t);
+            byTopic(q).forEach(x => {
+                const t = topicStats.get(x.topic) || { topic: x.topic, got: 0, max: 0, pages: new Set() };
+                t.got += x.score;
+                t.max += x.max;
+                if (x.ncertPage) t.pages.add(x.ncertPage);
+                topicStats.set(x.topic, t);
+            });
         });
         p.extraPoints.forEach(e => extras.push({ student: r.studentName || 'Student', ...e }));
     });

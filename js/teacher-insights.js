@@ -24,10 +24,11 @@
 //   saved topic analysis (shared resolver in report-builder.js).
 // ============================================
 
-import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD, isLeftBlank } from './report-card/report-builder.js?v=13';
-import { band, bandColor } from './analytics-insights.js?v=16';
+import { parseR14, byTopic, pointsInPart, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMarks, naturalQSort, STRONG_THRESHOLD, isLeftBlank } from './report-card/report-builder.js?v=14';
+import { band, bandColor } from './analytics-insights.js?v=17';
 import { syllabusChapters, matchSyllabusChapter } from './syllabus.js?v=1';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
+import { mergeChoiceVariants } from './matrix-manager.js?v=284';
 import { inGroup, groupOptionsHtml, groupFilterText, expectedTests } from './group-utils.js?v=4';
 
 const SUBJECTS_BY_GRADE = {
@@ -73,6 +74,18 @@ const typeOrder = (t) => (t === 'MCQ' ? 0 : parseFloat(t) || 99);
 
 function sessionTime(s) {
     return toTime(s && (s.examDate || s.createdAt)) || 0;
+}
+
+/** Questions and marks on the paper: the options of an internal choice count once. */
+function onPaper(refs) {
+    const byQ = new Map();
+    [...refs].forEach(r => {
+        const k = r.paperQ || `${r.testId}|${r.qNum}`;
+        const options = byQ.get(k) || new Map();
+        options.set(r.qNum, (options.get(r.qNum) || 0) + (Number(r.max) || 0));
+        byQ.set(k, options);
+    });
+    return { questions: byQ.size, marks: [...byQ.values()].reduce((a, o) => a + Math.max(...o.values()), 0) };
 }
 
 // ---------- data model ----------
@@ -147,7 +160,11 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             const type = qTypeOf(q.max);
             st.got += q.score; st.max += q.max;
             tAgg.got += q.score; tAgg.max += q.max;
+            const qk = `${testId}|${q.qNum}`;
+            if (!q.shortReport && !q.points.length && q.score >= q.max) fullNoPoints.set(qk, (fullNoPoints.get(qk) || 0) + 1);
 
+            // A question whose parts are on different chapters counts in each of them (its own marks only)
+            byTopic(q).forEach(q => {
             // student × topic
             const sT = st.topics.get(q.topic) || { got: 0, max: 0 };
             sT.got += q.score; sT.max += q.max;
@@ -175,13 +192,9 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             topics.set(q.topic, T);
 
             // per-question detail for the teaching notes
-            const qk = `${testId}|${q.qNum}`;
-            const QR = T.qRefs.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, n: 0, got: 0, points: new Map(), mistakes: new Map(), fullNoPoints: 0 };
-            QR.n += 1; QR.got += q.score; QR.max = Math.max(QR.max, q.max);
-            if (!q.shortReport && !q.points.length && q.score >= q.max) {
-                QR.fullNoPoints += 1;
-                fullNoPoints.set(qk, (fullNoPoints.get(qk) || 0) + 1);
-            }
+            const QR = T.qRefs.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, chapter: q.chapter || '', ranges: q.ranges, possible: 0, n: 0, got: 0, points: new Map(), mistakes: new Map(), fullNoPoints: 0 };
+            QR.n += 1; QR.got += q.score; QR.possible += q.max; QR.max = Math.max(QR.max, q.max);
+            if (!q.shortReport && !q.points.length && q.score >= q.max) QR.fullNoPoints += 1;
             q.points.forEach(p => {
                 const e = QR.points.get(p.id) || { id: p.id, name: p.name || '', full: 0, half: 0, missing: 0, reasons: new Map() };
                 if (!e.name && p.name) e.name = p.name;
@@ -198,6 +211,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
                 QR.mistakes.set(k2, e);
             });
             T.qRefs.set(qk, QR);
+            });
 
             // per-question list of students who lost marks (for "Questions students got wrong")
             const QW = qWrong.get(qk) || { testId, sessionId: r.sessionId || null, testName, testTime: tAgg.time, qNum: q.qNum, max: q.max, topic: q.topic, questionText: '', n: 0, got: 0, wrong: new Map() };
@@ -229,8 +243,9 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
             types.set(type, Ty);
 
             // points
-            q.points.forEach(p => {
+            byTopic(q).forEach(q => q.points.forEach(p => {
                 hasPoints = true;
+                const T = topics.get(q.topic);
                 // Marks lost on this point, using the point's real value (½, 1, 2 …)
                 const lost = p.status === 'full' ? 0 : pointMarksLost(p);
                 if (p.status === 'half') { Ty.halfLost += lost; st.halfLost += lost; }
@@ -253,9 +268,19 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
                     const sm = st.missed.get(pk) || { label: `${q.qNum} ${label}`, topic: q.topic, test: testName, status: p.status, reason: p.reason || '' };
                     st.missed.set(pk, sm);
                 }
-            });
+            }));
         });
     });
+
+    // The options of an internal choice (Q7(i) OR Q7(ii)) are one question of the paper, as in the
+    // question matrix: paperQ is the same for all of them.
+    const paperQ = new Map(); // `${testId}|${qNum}` -> `${testId}|${question on the paper}`
+    tests.forEach((t, testId) => {
+        const index = new Map();
+        qStats.forEach(Q => { if (Q.testId === testId) index.set(Q.qNum, { qNum: Q.qNum, maxMarks: Q.max, responses: new Map(Q.rows.map(x => [x.key, {}])) }); });
+        mergeChoiceVariants(index).forEach((rec, label) => rec.responses.forEach(x => paperQ.set(`${testId}|${x.originalQNum || label}`, `${testId}|${label}`)));
+    });
+    topics.forEach(t => t.qRefs.forEach((QR, qk) => { QR.paperQ = paperQ.get(qk) || qk; }));
 
     // Add the full-mark answers without points as "full" on every point of their question
     topics.forEach(t => (t.qRefs || new Map()).forEach(QR => {
@@ -294,7 +319,7 @@ export function buildInsightsModel(results = [], sessions = [], filters = {}) {
         };
     });
 
-    const typeList = [...types.values()].map(t => ({ ...t, pct: pct(t.got, t.max), nQuestions: t.questions.size }))
+    const typeList = [...types.values()].map(t => ({ ...t, pct: pct(t.got, t.max), nQuestions: new Set([...t.questions].map(qk => paperQ.get(qk) || qk)).size }))
         .sort((a, b) => typeOrder(a.type) - typeOrder(b.type));
 
     const pointList = [...points.values()].map(p => ({
@@ -704,19 +729,20 @@ export function chapterHeat(m, groupOf = (t) => t) {
     const chapters = new Map();
     m.topics.forEach(t => {
         const name = groupOf(t.topic) || t.topic;
-        const C = chapters.get(name) || { chapter: name, got: 0, max: 0, marks: 0, topics: [], questions: [] };
+        const C = chapters.get(name) || { chapter: name, got: 0, max: 0, refs: [], topics: [], questions: [] };
         C.got += t.got; C.max += t.max;
         C.topics.push(t.topic);
         [...(t.qRefs ? t.qRefs.values() : [])].forEach(q => {
             C.questions.push({ test: testNo.get(q.testId) || 0, qNum: q.qNum });
-            C.marks += Number(q.max) || 0; // marks on the paper(s), not summed over students
+            C.refs.push(q);
         });
         chapters.set(name, C);
     });
-    const list = [...chapters.values()].map(C => ({
+    const list = [...chapters.values()].map(({ refs, ...C }) => ({
         ...C,
         pct: pct(C.got, C.max),
-        qCount: C.questions.length,
+        marks: onPaper(refs).marks, // marks on the paper(s), not summed over students
+        qCount: onPaper(refs).questions,
         questions: C.questions.sort((a, b) => a.test - b.test || naturalQSort(a.qNum, b.qNum))
     })).sort(byWeightage); // most questions asked first
     const byStudent = new Map(m.students.map(st => {
@@ -795,8 +821,8 @@ function renderHeatmap(m, sortOverride = null) {
         : (a, b) => (a.pct ?? 0) - (b.pct ?? 0));
     // Columns: highest class marks first, lowest last (m.topics itself stays weakest first for the other sections)
     const cols = m.topics.map(t => {
-        const qs = [...(t.qRefs ? t.qRefs.values() : [])];
-        return { ...t, qCount: qs.length, marks: qs.reduce((a, q) => a + (Number(q.max) || 0), 0) };
+        const p = onPaper(t.qRefs ? t.qRefs.values() : []);
+        return { ...t, qCount: p.questions, marks: p.marks };
     }).sort(byWeightage);
     const head = cols.map(t => `<th class="ti-topic-h" title="${esc([...t.questions].join(', '))}">${esc(t.topic)}${t.pages.size ? `<div class="ti-sub">NCERT p. ${esc([...t.pages].join(', '))}</div>` : ''}</th>`).join('');
     const body = students.map(s => `
@@ -1010,7 +1036,7 @@ function render() {
         </div>
         <div class="ti-sec">
             <h4>📚 Syllabus coverage <span class="ti-sub">${state.subject !== 'all' ? esc(state.subject) + ' · ' : ''}NCERT chapters</span></h4>
-            <p class="ti-desc">Which chapters these tests have covered, how often, and how the class did, so chapters not tested yet stand out before the board exam.</p>
+            <p class="ti-desc">Which chapters these tests have covered, how often, and how the class did, so chapters not tested yet stand out before the board exam. Marks are the marks on the question paper: an OR question counts once, and a question on two chapters is divided by its parts.</p>
             ${renderCoverage(m, state.subject)}
         </div>
         <div class="ti-sec">
@@ -1063,30 +1089,30 @@ function closeStudentCard() {
 // ---------- syllabus coverage ----------
 // For one subject: every NCERT chapter of the syllabus (js/syllabus.js), how often it was
 // tested in the selected tests, how many questions and marks, the class score and when it
-// was last tested, so untested chapters stand out. Each tested topic goes to a chapter by
-// the AI's chapter match, the marking scheme's chapter, or the topic name itself.
+// was last tested, so untested chapters stand out. Each question goes to a chapter by its own
+// chapter tag, the AI's chapter match for its topic, or the topic name itself. The options of an
+// internal choice count once, and a question on two chapters is divided by the marks of its parts.
 
 /** Coverage of a subject's syllabus by the tests in the model (exported for tests). */
 export function syllabusCoverage(m, chapters, chapterOf = () => null) {
-    const rows = new Map(chapters.map(c => [c.name, { name: c.name, book: c.book, tests: new Map(), questions: 0, marks: 0, got: 0, max: 0, topics: [], last: 0 }]));
+    const rows = new Map(chapters.map(c => [c.name, { name: c.name, book: c.book, tests: new Map(), refs: [], got: 0, max: 0, topics: [], last: 0 }]));
     const unmatched = [];
     m.topics.forEach(t => {
-        const labels = [chapterOf(t.topic), ...(t.chapters || []), t.topic].filter(Boolean);
-        let hit = null;
-        for (const l of labels) { hit = matchSyllabusChapter(l, chapters); if (hit) break; }
-        const marks = [...(t.qRefs ? t.qRefs.values() : [])].reduce((a, qr) => a + (Number(qr.max) || 0), 0);
-        if (!hit) { unmatched.push({ topic: t.topic, marks }); return; }
-        const R = rows.get(hit.name);
-        R.got += t.got; R.max += t.max;
-        R.topics.push(t.topic);
-        (t.qRefs ? [...t.qRefs.values()] : []).forEach(qr => {
-            R.questions += 1;
-            R.marks += Number(qr.max) || 0;
+        const left = [];
+        t.qRefs.forEach(qr => {
+            let hit = null;
+            for (const l of [qr.chapter, chapterOf(t.topic), ...(t.chapters || []), t.topic].filter(Boolean)) { hit = matchSyllabusChapter(l, chapters); if (hit) break; }
+            if (!hit) { left.push(qr); return; }
+            const R = rows.get(hit.name);
+            R.got += qr.got; R.max += qr.possible;
+            if (!R.topics.includes(t.topic)) R.topics.push(t.topic);
+            R.refs.push(qr);
             R.tests.set(qr.testId, qr.testName);
             R.last = Math.max(R.last, qr.testTime || 0);
         });
+        if (left.length) unmatched.push({ topic: t.topic, marks: onPaper(left).marks });
     });
-    const list = [...rows.values()].map(R => ({ ...R, times: R.tests.size, pct: pct(R.got, R.max), testNames: [...R.tests.values()] }));
+    const list = [...rows.values()].map(({ refs, ...R }) => ({ ...R, ...onPaper(refs), times: R.tests.size, pct: pct(R.got, R.max), testNames: [...R.tests.values()] }));
     const tested = list.filter(c => c.times);
     return {
         chapters: list,
@@ -1607,7 +1633,7 @@ export function buildTopicNotesData(t, sessions = []) {
         .map(qr => {
             const session = sessById.get(qr.sessionId) || null;
             const scheme = (session && session.markingScheme) || '';
-            const model = getModelPoints(scheme, qr.qNum);
+            const model = pointsInPart(getModelPoints(scheme, qr.qNum), qr);
             const ids = [...new Set([...model.map(x => x.id), ...qr.points.keys()])].sort((a, b) => naturalQSort(a, b));
             const modelById = new Map(model.map(x => [x.id, x.text]));
             const points = ids.map(id => {

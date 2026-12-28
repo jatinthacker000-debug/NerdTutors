@@ -57,8 +57,8 @@ import {
 import { showToast, escapeHtml, syncClassSubjects } from './admin-utils.js';
 import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-extractor.js';
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
-import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=13';
-import { openWarningReview, warningCount } from './warning-review.js?v=9';
+import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=14';
+import { openWarningReview, warningCount } from './warning-review.js?v=10';
 import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=4';
 import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=2';
 import { loadStudents } from '../student-store.js?v=2';
