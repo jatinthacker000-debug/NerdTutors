@@ -17,11 +17,11 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=283';
-import { parseR14, shortAnswerNote } from './js/report-card/report-builder.js?v=13';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=16';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=37';
-import { renderWeaknessReport } from './js/weakness-report.js?v=14';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=284';
+import { parseR14, byTopic, shortAnswerNote } from './js/report-card/report-builder.js?v=14';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=17';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=38';
+import { renderWeaknessReport } from './js/weakness-report.js?v=15';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { ALL_GROUPS, collectGroups, fillGroupSelect, inGroup, placeResults } from './js/group-utils.js?v=4';
 import { loadStudents } from './js/student-store.js?v=2';
@@ -876,7 +876,7 @@ function extractStudentCriticalGaps(student) {
         }
 
         if (parsed && parsed.questions.length > 0) {
-            parsed.questions.forEach(q => {
+            parsed.questions.flatMap(byTopic).forEach(q => {
                 const earned = Number(q.score) || 0;
                 const maxM = Number(q.max) || 0;
                 if (maxM <= 0) return;
