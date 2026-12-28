@@ -59,9 +59,9 @@ import { smartExtractPdf, runExtractionDiagnosticTest, initPdfJs } from './pdf-e
 import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
 import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=13';
 import { openWarningReview, warningCount } from './warning-review.js?v=9';
-import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=2';
-import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=1';
-import { loadStudents } from '../student-store.js?v=1';
+import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=4';
+import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=2';
+import { loadStudents } from '../student-store.js?v=2';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -178,7 +178,7 @@ export function refreshGroupPickers() {
         if (!sel) return;
         const listOption = selId === 'sessionBatch' && Boolean(studentsForGroups?.length);
         const keep = listOption && !sel.dataset.touched ? LIST_GROUP_VALUE : sel.value === '__new_group__' ? undefined : (sel.value || ALL_GROUPS);
-        fillGroupSelect(sel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...groups])], { listOption, bothLabel: 'Both / all groups', newOption: true, value: keep });
+        fillGroupSelect(sel, [...new Set(['Nerd Tutors', 'Nerd Tutors Nalanda', 'Others', ...groups])], { listOption, bothLabel: 'Both / all groups', newOption: true, value: keep });
         wireNewGroupInput(sel, input);
         sel.dispatchEvent(new Event('change'));
     });
@@ -2069,7 +2069,7 @@ async function editSession(id) {
         if (editBatchSel) {
             const editNewGroup = document.getElementById('editSessionNewGroup');
             if (editNewGroup) editNewGroup.value = '';
-            fillGroupSelect(editBatchSel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...knownTestGroups()])], {
+            fillGroupSelect(editBatchSel, [...new Set(['Nerd Tutors', 'Nerd Tutors Nalanda', 'Others', ...knownTestGroups()])], {
                 bothLabel: 'Both / all groups', newOption: true, value: groupOfResult({}, data)
             });
             wireNewGroupInput(editBatchSel, editNewGroup);

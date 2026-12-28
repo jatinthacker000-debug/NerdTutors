@@ -94,6 +94,7 @@
                 <button class="tab-btn" data-tab="evaluate-answers">📝 Manual PDF Evaluation</button>
                 <button class="tab-btn" data-tab="bundle-eval">📦 Bundle Evaluation</button>
                 <button class="tab-btn" data-tab="gate-keys">🔑 Gate Access Keys</button>
+                <button class="tab-btn" data-tab="backup">💾 Backup</button>
             </div>
 
             <!-- Create Test Session Tab -->
@@ -123,7 +124,7 @@
                                     <label for="sessionBatch">Group (who takes this test) *</label>
                                     <select id="sessionBatch" required>
                                         <option value="Both" selected>Both / all groups</option>
-                                        <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
+                                        <option value="Nerd Tutors">Nerd Tutors</option>
                                         <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
                                         <option value="Others">Others</option>
                                         <option value="__new_group__">➕ Add a new group…</option>
@@ -655,6 +656,15 @@
                 </div>
             </div>
 
+            <!-- Backup Tab Panel (filled by js/admin-modules/backup-manager.js) -->
+            <div class="tab-panel" id="backupTab">
+                <div class="question-form">
+                    <h2 class="sl-title">💾 Backup</h2>
+                    <p class="sl-note">Keep a copy of your tests and results on your computer.</p>
+                    <div id="backupRoot"></div>
+                </div>
+            </div>
+
             <!-- Student List Tab Panel (filled by js/admin-modules/student-list-manager.js) -->
             <div class="tab-panel" id="studentsTab">
                 <div class="question-form">
@@ -987,7 +997,7 @@
                             <label for="editSessionBatch">Group (who takes this test) *</label>
                             <select id="editSessionBatch" required>
                                 <option value="Both">Both / all groups</option>
-                                <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
+                                <option value="Nerd Tutors">Nerd Tutors</option>
                                 <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
                                 <option value="Others">Others</option>
                                 <option value="__new_group__">➕ Add a new group…</option>
@@ -1241,7 +1251,7 @@
     </div>
 
 
-    <script type="module" src="admin.js?v=283"></script>
+    <script type="module" src="admin.js?v=284"></script>
 </body>
 
 </html>

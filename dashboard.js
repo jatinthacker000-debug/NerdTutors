@@ -17,14 +17,14 @@ import {
     updateDoc,
     doc
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=282';
+import { initQuestionMatrix, renderQuestionMatrix, populateMatrixSessionDropdown } from './js/matrix-manager.js?v=283';
 import { parseR14, shortAnswerNote } from './js/report-card/report-builder.js?v=13';
-import { renderAnalyticsPage } from './js/analytics-insights.js?v=15';
-import { renderTeacherInsights } from './js/teacher-insights.js?v=36';
-import { renderWeaknessReport } from './js/weakness-report.js?v=13';
+import { renderAnalyticsPage } from './js/analytics-insights.js?v=16';
+import { renderTeacherInsights } from './js/teacher-insights.js?v=37';
+import { renderWeaknessReport } from './js/weakness-report.js?v=14';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
-import { ALL_GROUPS, collectGroups, groupCanonicalizer, groupOfResult, fillGroupSelect, inGroup } from './js/group-utils.js?v=2';
-import { loadStudents } from './js/student-store.js?v=1';
+import { ALL_GROUPS, collectGroups, fillGroupSelect, inGroup, placeResults } from './js/group-utils.js?v=4';
+import { loadStudents } from './js/student-store.js?v=2';
 import { studentKey as nameKey, resultPct, resultMarks, overallPct as overallPct_, latestAttempts, bandOf, BAND_LABEL, BAND_COLOR, WEAK_BELOW, STRONG_FROM } from './js/analysis-rules.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=264';
 
@@ -282,20 +282,18 @@ function showLoadedResults() {
  * (so every filter, table, chart and report that reads result.batch agrees).
  */
 function assignResultGroups() {
-    const sessions = analyticsSessions || [];
-    const sessById = new Map(sessions.map(s => [s.id, s]));
-    const canon = groupCanonicalizer(collectGroups(sessions, appState.testResults));
-    appState.testResults.forEach(r => {
-        if (r.storedBatch === undefined) r.storedBatch = r.batch ?? null;
-        const sess = r.sessionId ? sessById.get(r.sessionId) : null;
-        r.batch = canon(groupOfResult({ ...r, batch: r.storedBatch }, sess)) || ALL_GROUPS;
-    });
+    placeResults(appState.testResults, analyticsSessions || [], appState.students);
     refreshGroupFilters();
+}
+
+/** The old group name of a result that is shown in the student's own group, as a tooltip. */
+function oldGroupTitle(r) {
+    return r.testGroup && r.testGroup !== r.batch ? ` title="Old group: ${escapeHtml(r.testGroup)}"` : '';
 }
 
 /** Fill every group filter on the dashboard with the groups found in the results. */
 function refreshGroupFilters() {
-    const groups = collectGroups([], appState.testResults);
+    const groups = collectGroups([], appState.testResults.map(r => ({ batch: r.batch })));
     const hasShared = appState.testResults.some(r => r.batch === ALL_GROUPS);
     const opts = { allLabel: 'All Groups', bothLabel: hasShared ? 'Both / no group' : undefined };
     ['batchFilter', 'analyticsBatchFilter', 'exportBatchFilter', 'matrixBatchFilter', 'studentGroupFilter']
@@ -366,7 +364,7 @@ function renderTable() {
 
         row.innerHTML = `
                 <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}${result._olderAttempt ? ' <span title="This student has a newer result for the same test. Only the newest one counts in the analysis." style="display:inline-block;margin-left:0.35rem;padding:0.05rem 0.4rem;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:0.7rem;font-weight:700;">Older attempt</span>' : ''}</td>
-                <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(result.batch || result.targetGroup || 'Both')}</span></td>
+                <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;"${oldGroupTitle(result)}>${escapeHtml(result.batch || result.targetGroup || 'Both')}</span></td>
                 <td>${escapeHtml(result.studentId?.substring(0, 8) || '-')}</td>
                 <td>${dateStr}<br><small style="color: #94a3b8;">${timeStr}</small></td>
                 <td>${escapeHtml(result.totalScore || '0/0')}</td>
@@ -670,7 +668,7 @@ function renderFullTable() {
 
         row.innerHTML = `
                 <td class="student-name">${escapeHtml(result.studentName || 'Anonymous')}${result._olderAttempt ? ' <span title="This student has a newer result for the same test. Only the newest one counts in the analysis." style="display:inline-block;margin-left:0.35rem;padding:0.05rem 0.4rem;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:0.7rem;font-weight:700;">Older attempt</span>' : ''}</td>
-                <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;">${escapeHtml(result.batch || result.targetGroup || 'Both')}</span></td>
+                <td><span style="background: #e0f2fe; color: #0369a1; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; font-size: 0.8rem;"${oldGroupTitle(result)}>${escapeHtml(result.batch || result.targetGroup || 'Both')}</span></td>
                 <td>${escapeHtml(result.studentId?.substring(0, 8) || '-')}</td>
                 <td>${dateStr}<br><small style="color: #94a3b8;">${timeStr}</small></td>
                 <td>${escapeHtml(result.totalScore || '0/0')}</td>

@@ -94,7 +94,7 @@ The NerdTutors Dashboard provides an institutional-grade, cross-sectional evalua
 ### 2.4 All Test Results Table (`#resultsPage`)
 - **Filters Bar (`.filters-bar`)**:
   - Search Box: `#searchInput`.
-  - Batch Filter: `#batchFilter` (`all`, `Both`, `Nerd Tutors OSEM`, `Nerd Tutors Nalanda`, `Others`).
+  - Batch Filter: `#batchFilter` (`all`, `Both`, `Nerd Tutors`, `Nerd Tutors Nalanda`, `Others`).
   - Test Type Filter: `#testTypeFilter` (`all`, `mcq`, `text`).
   - Score Filter: `#scoreFilter` (`all`, `high` >=80%, `medium` 50-79%, `low` <50%).
   - Date Filter: `#dateFilter` (`all`, `today`, `week`, `month`).
@@ -112,6 +112,9 @@ The NerdTutors Dashboard provides an institutional-grade, cross-sectional evalua
   - Class Filter: `#analyticsClassFilter` (`all`, `Class 10th`, `Class 12th`).
   - Subject Filter: `#analyticsSubjectFilter` (dynamically synced to Class).
   - Session Filter: `#analyticsSessionFilter` (dynamically populated with sessions matching class and subject).
+- **One student, one group**: `placeResults()` (`js/group-utils.js`) finds the student of every result in `studentList` by name and class, and shows the result under the list's spelling of the name. The student list decides the group (`groupAt()`: the group on that day when the student has a `history`, else the present group), also for results that were saved with a group. A close name ("Ashish" / "Ashish Rai") counts only when one student of that class fits and the two names do not have different marks in one test; `#aiGroupTable` lists these for checking. Everyone else is in `Not in student list`. In memory only; nothing is saved (`storedName`, `storedBatch`, `testGroup` keep the original). When the list cannot be read, the older group names are shown as before.
+- **Nerd Tutors OSEM** on older tests is the same group as **Nerd Tutors** in the student list (`ALIASES` in `js/group-utils.js`).
+- **Missed tests**: a student of the list has not missed an older test that was given to another group of the list.
 - **Groups**: every group filter lists sub-groups under their institute, with "All of …" for a whole institute (value `Institute → *`, matched by `inGroup()`).
 - **Institute and Group Comparison**: `#aiBatchChart` by sub-group or by institute (`#aiCompareBy`); `#aiGroupTable` lists institutes with their sub-groups: students, average, papers below 50%, papers received. Clicking a group filters the page.
 - **Missed tests** (here and in Teacher Insights): `expectedTests()` counts a test only for students whose group was given it and has already taken it, never for suspended students. Tests for "Both" count for everyone, as before.
@@ -143,7 +146,7 @@ The NerdTutors Dashboard provides an institutional-grade, cross-sectional evalua
   - `#matrixClassFilter`: Class 10th vs Class 12th.
   - `#matrixSubjectFilter`: Dynamic subject options based on class.
   - `#matrixSessionFilter`: Test session picker.
-  - `#matrixBatchFilter`: Batch/Group filter (`all`, `Both`, `Nerd Tutors OSEM`, `Nerd Tutors Nalanda`, `Others`).
+  - `#matrixBatchFilter`: Batch/Group filter (`all`, `Both`, `Nerd Tutors`, `Nerd Tutors Nalanda`, `Others`).
   - `#matrixStudentSearch`: Live search filtering student columns.
   - `#matrixQuestionTypeFilter`: Question filter (`all`, `mistakes` only showing questions where at least one student lost marks, `full` only showing questions where all students scored 100%).
 - **KPI Summary Cards**:

@@ -133,12 +133,13 @@ export function studentRecord(s) {
 /**
  * The student after moving to another group. The old group is kept in `history` with the
  * date it ended, so a test taken before the move can still be put in the old group.
+ * With `follow` nothing is kept: every result of the student goes to the new group.
  */
-export function movedStudent(s, target, when = new Date()) {
+export function movedStudent(s, target, { when = new Date(), follow = false } = {}) {
     const next = { institute: clean(target.institute), subGroup: clean(target.subGroup) || clean(target.institute) };
     const record = studentRecord(s);
     if (groupKey(record) === groupKey(next)) return { ...record, ...next };
-    return { ...record, ...next, history: [...record.history, { institute: record.institute, subGroup: record.subGroup, until: when.toISOString() }] };
+    return { ...record, ...next, history: follow ? [] : [...record.history, { institute: record.institute, subGroup: record.subGroup, until: when.toISOString() }] };
 }
 
 /** The group a student was in at a given time. */

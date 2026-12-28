@@ -83,7 +83,7 @@ graph TD
 * **Session Metadata Form (`#createSessionForm`):**
   * `#sessionClass`: Select dropdown (`Class 10th`, `Class 12th`).
   * `#sessionSubject`: Dynamically populated subject select (CBSE sync).
-  * `#sessionBatch`: Batch select (`Both`, `Nerd Tutors OSEM`, `Nerd Tutors Nalanda`, `Others`).
+  * `#sessionBatch`: Batch select (`Both`, `Nerd Tutors`, `Nerd Tutors Nalanda`, `Others`).
   * `#sessionName`: Text input for exam title.
   * `#sessionYear`: Exam year select (`2020`–`2026`, `Standard`).
   * `#sessionSet`: Exam set select (`Standard / All`, `Set 1`–`Set 4`, `custom`).
@@ -179,7 +179,8 @@ graph TD
 ### G2. Tab: Students (`#studentsTab`)
 * `#studentListRoot` is filled by `js/admin-modules/student-list-manager.js`, which `switchTab` loads only when the tab is opened. The rules for reading and moving students are in `js/student-list.js` (tested by `tests/student-list.mjs`).
 * Import from Excel reads only the name, institute, sub-group, class, Student ID and status columns. Any other column, such as a password, is never saved. Students already in the list are left as they are.
-* Moving a student writes only `studentList/main`; tests and results are not touched.
+* Every student is one row of boxes: name, institute, sub-group, class, Student ID and status. Changed rows are kept in `state.drafts` until **Save** (one row) or **Save all changes**; both write only those students to `studentList/main`. Tests and results are not touched.
+* **When I change a group, old results…** decides what the dashboard shows (`movedStudent`): *also go to the new group* empties `history`, so every result of the student is in the new group; *stay in the old group* adds the old group to `history`. A row with a history offers "Show all in …".
 * Two active students with the same name are shown in a warning, because analysis goes by name.
 
 ### G3. One test for many groups (`js/admin-modules/test-groups.js`)
@@ -188,6 +189,14 @@ graph TD
 * **Bundle Evaluation:** each paper's name is looked up in the student list (`matchStudent`). A sure match is saved in the student's own group; a close or shared name is asked; an unknown name is saved without a group.
 * **View Results:** `#resultsGroupPanel` shows results per group, students without a result, and papers to link. Choosing a group limits the table and every download to it.
 * Rules are in `js/group-utils.js` and `js/student-list.js`, tested by `tests/test-groups.mjs`, `tests/student-list.mjs` and `tests/group-comparison.mjs`.
+
+### G4. Tab: Backup (`#backupTab`)
+* `#backupRoot` is filled by `js/admin-modules/backup-manager.js`, loaded only when the tab is opened. Opening it reads nothing.
+* **Download backup:** reads `testSessions`, `testResults`, `studentList`, `questions` and `questionBatches` from the server (one read per record) into one JSON file. It stops if any part is not complete. `gateCredentials` is left out on purpose, because it holds passwords.
+* **Check a backup file:** reads only the file. **Compare** reads the database again and lists records deleted or changed since the backup.
+* **Put back:** writes only the ticked records, exactly as in the file, after downloading a `before-put-back` backup. Records made after the backup are never touched.
+* **Old copies of the same test / Old groups:** lists made from the backup already in memory (`js/test-copies.js`). They change nothing. **Copy both lists** gives them as text with counts only, no student names.
+* Rules are in `js/backup.js` and `js/test-copies.js`, tested by `tests/backup.mjs` and `tests/test-copies.mjs`.
 
 ### H. Complete Modal Inventory
 1. **`#editSessionModal`:** Modifies existing test session. Form `#editSessionForm`, inputs `#editSessionId`, `#editSessionName`, `#editSessionYear`, `#editSessionSet`, `#editSessionCustomSet`, `#editSessionClass`, `#editSessionSubject`, `#editSessionBatch`, `#editSessionMaxMarks`, `#editSessionQuestions`, `#editSessionMarkingScheme`, `#editSessionOtherInstructions`, close button `#btnCloseSessionModal`.

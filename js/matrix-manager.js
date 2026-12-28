@@ -2,7 +2,7 @@ import { formatExamName } from './student-progress-chart.js';
 import { getNerdAuthHeaders, apiUrl } from './client-auth.js';
 import { getQuestionTopic, shortAnswerNote } from './report-card/report-builder.js?v=13';
 import { studentKey, latestAttempts, bandOf, WEAK_BELOW, STRONG_FROM } from './analysis-rules.js?v=1';
-import { inGroup } from './group-utils.js?v=2';
+import { inGroup } from './group-utils.js?v=4';
 // ============================================
 // QUESTION PERFORMANCE MATRIX MODULE
 // Generates and manages the Question-by-Student Marks Grid

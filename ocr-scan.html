@@ -390,7 +390,7 @@
                         <label for="studentBatch">🏫 Coaching Batch / Group *</label>
                         <select id="studentBatch" required>
                             <option value="Both">Both (Show All Tests)</option>
-                            <option value="Nerd Tutors OSEM">Nerd Tutors OSEM</option>
+                            <option value="Nerd Tutors">Nerd Tutors</option>
                             <option value="Nerd Tutors Nalanda">Nerd Tutors Nalanda</option>
                             <option value="Others">Others</option>
                         </select>
@@ -517,8 +517,8 @@
         } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
         import { onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
         import { getNerdAuthHeaders } from './js/client-auth.js';
-        import { ALL_GROUPS, BUILT_IN_GROUPS, normalizeGroup, collectGroups, fillGroupSelect, groupOfResult, testGroups, testIsForGroup, pickedTestGroup } from './js/group-utils.js?v=2';
-        import { groupLabel } from './js/student-list.js?v=2';
+        import { ALL_GROUPS, BUILT_IN_GROUPS, normalizeGroup, collectGroups, fillGroupSelect, groupOfResult, testGroups, testIsForGroup, pickedTestGroup } from './js/group-utils.js?v=4';
+        import { groupLabel } from './js/student-list.js?v=3';
 
         // State variables
         let uploadedFiles = [];

@@ -12,10 +12,10 @@
 // ============================================
 
 import { formatExamName } from './student-progress-chart.js';
-import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=282';
+import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=283';
 import { toTime, studentKey, resultPct, resultMarks, resultTime, testTypeOf, testKeyOf, latestAttempts, bandOf, isWeak, WEAK_BELOW, BAND_LABEL } from './analysis-rules.js?v=1';
-import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups } from './group-utils.js?v=2';
-import { groupLabel } from './student-list.js?v=2';
+import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups, NOT_LISTED } from './group-utils.js?v=4';
+import { groupLabel } from './student-list.js?v=3';
 
 const ui = {
     charts: {},
@@ -373,7 +373,7 @@ export function compareGroups(tests, studentList = [], filter = 'all') {
         };
     };
     const byInstitute = new Map();
-    [...rows.values()].filter(g => inGroup(g.label, filter)).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })).forEach(g => {
+    [...rows.values()].filter(g => inGroup(g.label, filter)).sort((a, b) => (a.label === NOT_LISTED) - (b.label === NOT_LISTED) || a.label.localeCompare(b.label, undefined, { numeric: true })).forEach(g => {
         const { institute } = splitGroup(g.label);
         byInstitute.set(institute, [...(byInstitute.get(institute) || []), g]);
     });
@@ -381,6 +381,22 @@ export function compareGroups(tests, studentList = [], filter = 'all') {
         const alone = list.length === 1 && list[0].label === institute;
         return { ...sum(list, institute, alone ? institute : wholeInstitute(institute), false), subs: alone ? [] : list.map(g => sum([g], splitGroup(g.label).subGroup, g.label, true)) };
     });
+}
+
+/** Names on older papers that are not written as in the student list: which were matched, and which were not. */
+function nameNotes() {
+    const close = new Map(), missing = new Map();
+    const add = (map, text) => map.set(text, (map.get(text) || 0) + 1);
+    const WHY = { many: 'more than one student fits', class: 'only in the other class', both: 'different marks in the same test, maybe two people' };
+    ui.ctx.filtered.forEach(r => {
+        const saved = String(r.storedName || 'No name').trim();
+        if (r._closeName) add(close, `${saved} = ${r.studentName}`);
+        if (r._unlisted) add(missing, saved + (WHY[r._unlisted] ? ` – ${WHY[r._unlisted]}` : ''));
+    });
+    const list = (map) => [...map].sort((a, b) => a[0].localeCompare(b[0])).map(([text, n]) => `<li>${escapeHtml(text)} (${n} paper${n === 1 ? '' : 's'})</li>`).join('');
+    const names = (map) => `${map.size} name${map.size === 1 ? '' : 's'}`;
+    return (close.size ? `<details class="ai-desc"><summary>${names(close)} matched by the first part of the name. Please check them once</summary><ul style="margin:0.3rem 0 0.3rem 1.3rem">${list(close)}</ul></details>` : '')
+        + (missing.size ? `<details class="ai-desc"><summary>${names(missing)} not in your student list</summary><ul style="margin:0.3rem 0 0.3rem 1.3rem">${list(missing)}</ul>If a name is only spelled differently, correct it with ✏️ in Admin → View Results.</details>` : '');
 }
 
 function renderGroupTable(groups) {
@@ -394,7 +410,7 @@ function renderGroupTable(groups) {
     el.innerHTML = `<div class="ai-scroll"><table class="data-table ai-table">
         <thead><tr><th>Institute and sub-group</th><th>Students</th><th>Average</th><th>Papers below ${WEAK_BELOW}%</th><th>Papers received</th></tr></thead>
         <tbody>${groups.map(g => line(g) + g.subs.map(line).join('')).join('')}</tbody></table></div>
-        <p class="ai-desc">Click a group to see only its students on this page.${groups.some(g => g.due !== null) ? '' : ' “Papers received” is shown for tests given to ticked groups.'}</p>`;
+        <p class="ai-desc">Click a group to see only its students on this page.${groups.some(g => g.due !== null) ? '' : ' “Papers received” is shown for tests given to ticked groups.'}</p>${nameNotes()}`;
 }
 
 function renderBatchChart() {

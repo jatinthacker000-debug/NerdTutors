@@ -4,7 +4,7 @@
 // and the shared confirmation modal.
 // ============================================
 
-import { loadTestSessionsForDropdown, loadTestSessionsForManagement } from './session-manager.js?v=281';
+import { loadTestSessionsForDropdown, loadTestSessionsForManagement } from './session-manager.js?v=282';
 
 const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -34,8 +34,11 @@ export function switchTab(tabName) {
         loadTestSessionsForManagement();
     } else if (tabName === 'students') {
         // Loaded only when the tab is opened, so a problem there never affects the other tabs
-        import('./student-list-manager.js?v=2').then(m => m.openStudentList())
+        import('./student-list-manager.js?v=3').then(m => m.openStudentList())
             .catch(err => showToast('The student list could not open: ' + err.message, 'error'));
+    } else if (tabName === 'backup') {
+        import('./backup-manager.js?v=3').then(m => m.openBackup())
+            .catch(err => showToast('The backup page could not open: ' + err.message, 'error'));
     } else if (tabName === 'bundle-eval' && window.reloadBundleSessions) {
         window.reloadBundleSessions();
     } else if (tabName === 'gate-keys' && window.reloadGateCredentials) {
