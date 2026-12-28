@@ -84,7 +84,8 @@ export function findCopies(sessions = [], results = []) {
 
 /**
  * Old groups (results that do not have the student's own group yet) against the student list:
- * [{ name, results, students, now: [{ label, names }], unknown: [names] }]
+ * [{ name, results, students, now: [{ label, names }], unknown: [names], close }]
+ *   close  how many of the unknown names are like, or shared by, someone in the list
  */
 export function oldGroups(sessions = [], results = [], students = []) {
     const tests = new Map(sessions.map(s => [s.id, s]));
@@ -99,15 +100,38 @@ export function oldGroups(sessions = [], results = [], students = []) {
     });
     return [...groups.values()].map(g => {
         const now = new Map(), unknown = [];
+        let close = 0;
         g.people.forEach(name => {
             const found = matchStudent(name, students);
-            if (found.status !== 'match') { unknown.push(name); return; }
+            if (found.status !== 'match') { unknown.push(name); if (found.status !== 'none') close += 1; return; }
             const label = groupLabel(found.student);
             now.set(label, [...(now.get(label) || []), found.student.name]);
         });
         return {
-            name: g.name, results: g.results, students: g.people.size, unknown: unknown.sort((a, b) => a.localeCompare(b)),
+            name: g.name, results: g.results, students: g.people.size, close, unknown: unknown.sort((a, b) => a.localeCompare(b)),
             now: [...now].map(([label, names]) => ({ label, names: names.sort((a, b) => a.localeCompare(b)) })).sort((a, b) => b.names.length - a.names.length)
         };
     }).sort((a, b) => b.results - a.results);
+}
+
+/** Both lists and the names of the other tests as plain text. Student names are left out: only counts. */
+export function listsText({ copies, groups, sessions = [], results = [] }) {
+    const day = (t) => { const d = new Date(t); return t ? [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') : 'no date'; };
+    const perTest = new Map();
+    results.forEach(r => perTest.set(r.sessionId || '', (perTest.get(r.sessionId || '') || 0) + 1));
+    const known = new Set(sessions.map(s => s.id)), listed = new Set(copies.flatMap(f => f.tests.map(t => t.id)));
+    const others = sessions.filter(s => !listed.has(s.id)).sort((a, b) => toTime(a.createdAt) - toTime(b.createdAt));
+    const lost = results.filter(r => !known.has(r.sessionId)).length;
+    return [
+        `Tests: ${sessions.length}, results: ${results.length}${lost ? `, results of deleted tests: ${lost}` : ''}`,
+        '', `3. OLD COPIES OF THE SAME TEST (${copies.length})`,
+        ...copies.flatMap((f, i) => [
+            `${i + 1}) ${f.sure ? 'Same test' : 'Please check'} | ${f.class} | ${f.subject}${f.repeated.length ? ` | students in more than one copy: ${f.repeated.length}` : ''}`,
+            ...f.tests.map(t => `   - ${t.name} | ${t.groups.join(', ') || 'Both'} | ${day(t.date)} | ${t.maxMarks} marks | ${t.set || 'Standard'} | results ${t.results} | questions ${t.questions}% | scheme ${t.scheme}%`)
+        ]),
+        '', '4. OLD GROUPS',
+        ...groups.map(g => `- ${g.name}: results ${g.results}, students ${g.students} | now: ${g.now.map(n => `${n.label} ${n.names.length}`).join('; ') || 'none'} | not found: ${g.unknown.length}${g.close ? ` (${g.close} close)` : ''}`),
+        '', `OTHER TESTS (${others.length})`,
+        ...others.map(s => `- ${s.name || 'Test'} | ${s.class || ''} | ${s.subject || ''} | ${testGroupLabels(s).join(', ') || 'Both'} | ${day(toTime(s.createdAt))} | ${Number(s.maxMarks) || 0} marks | ${s.examSet || 'Standard'} | results ${perTest.get(s.id) || 0}`)
+    ].join('\n');
 }

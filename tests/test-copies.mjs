@@ -1,7 +1,7 @@
 // Finding old copies of a test, and where each old group's students are now.
 // Run: node tests/test-copies.mjs
 import assert from 'node:assert/strict';
-import { alike, plainTestName, findCopies, oldGroups } from '../js/test-copies.js';
+import { alike, plainTestName, findCopies, listsText, oldGroups } from '../js/test-copies.js';
 
 const paper = (n) => Array.from({ length: 30 }, (_, i) => `Q${i + 1}. Explain topic ${n} number ${i * n + 3} with one example and a diagram [3]`).join('\n');
 assert.equal(alike(paper(1), paper(1).toUpperCase().replace(/\n/g, '  \n')), 100, 'spaces and capitals do not matter');
@@ -39,5 +39,14 @@ assert.deepEqual(old.map(g => [g.name, g.results, g.students, g.now.map(n => `${
     ['Nerd Tutors Nalanda', 4, 3, ['Nerd Tutors: Asha', 'Nerd Tutors Nalanda: Ravi', 'IGNITE → Nalanda: Kabir'], []],
     ['Nerd Tutors OSEM', 2, 2, ['Nerd Tutors: Asha'], ['Old Friend']]
 ]);
+
+// The lists as text: every test once, counts only, never a student's name
+assert.equal(old[1].close, 0);
+const text = listsText({ copies: found, groups: old, sessions, results });
+assert.match(text, /^Tests: 10, results: 7, results of deleted tests: 1\n/);
+assert.match(text, /1\) Same test \| Class 12th \| Economics \| students in more than one copy: 1\n {3}- Eco Test 1 OSEM \| Nerd Tutors OSEM \| 2026-06-01 \| 40 marks \| Standard \| results 1 \| questions 100% \| scheme 100%/);
+assert.match(text, /- Nerd Tutors OSEM: results 2, students 2 \| now: Nerd Tutors 1 \| not found: 1\n/);
+sessions.forEach(s => assert.ok(text.includes(`- ${s.name} |`), s.name));
+['Asha', 'asha', 'Ravi', 'Old Friend', 'Meena', 'Kabir'].forEach(n => assert.ok(!text.includes(n), n));
 
 console.log('✅ test copies tests passed');

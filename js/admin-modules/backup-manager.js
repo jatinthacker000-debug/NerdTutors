@@ -12,7 +12,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
 import { BACKUP_COLLECTIONS, COLLECTION_NAMES, makeBackup, readBackup, compareBackups, decodeValue } from '../backup.js?v=1';
-import { findCopies, oldGroups } from '../test-copies.js?v=1';
+import { findCopies, listsText, oldGroups } from '../test-copies.js?v=2';
 import { studentRecord } from '../student-list.js?v=2';
 
 const MANY_READS = 20000;      // of the 50,000 free reads a day: ask first above this
@@ -31,7 +31,8 @@ const state = {
     saved: null,     // { fileName, counts, madeAt }: the backup downloaded in this visit
     file: null,      // { name, backup }: a file chosen to check
     compare: null,   // { now, rows }: that file against the database
-    lists: null      // { copies, groups, madeAt }
+    lists: null,     // { copies, groups, text, madeAt }
+    copied: ''       // the lists as text, shown after they were copied
 };
 const root = () => document.getElementById('backupRoot');
 
@@ -74,7 +75,9 @@ function makeLists(backup) {
     const list = (name) => Object.entries(data[name] || {}).map(([id, d]) => ({ ...d, id }));
     const tests = list('testSessions'), results = list('testResults');
     const students = Object.entries(data.studentList?.main?.students || {}).map(([key, s]) => ({ key, ...studentRecord(s) }));
-    return { copies: findCopies(tests, results), groups: oldGroups(tests, results, students), hasStudents: students.length > 0, madeAt: backup.madeAt };
+    const copies = findCopies(tests, results), groups = oldGroups(tests, results, students);
+    state.copied = '';
+    return { copies, groups, text: listsText({ copies, groups, sessions: tests, results }), hasStudents: students.length > 0, madeAt: backup.madeAt };
 }
 
 /** picks: [{ name, ids }]. Writes the records back exactly as they are in the file. */
@@ -135,7 +138,10 @@ function copiesHtml() {
         <td>${g.unknown.length ? `<details><summary>${num(g.unknown.length)}</summary>${esc(g.unknown.join(', '))}</details>` : '–'}</td></tr>`;
     return `<div class="sl-panel"><h3>3. Old copies of the same test</h3>
             <p class="sl-note">From the backup of ${esc(when(madeAt))}. This is only a list. Nothing is joined or changed.</p>
-            <p class="sl-note">${copies.length ? `${plural(copies.length, 'test')} found with more than one copy.` : 'No copies of the same test were found.'}</p></div>
+            <p class="sl-note">${copies.length ? `${plural(copies.length, 'test')} found with more than one copy.` : 'No copies of the same test were found.'}</p>
+            <button type="button" class="sl-btn sl-main" data-bk="copy">📋 Copy both lists</button>
+            <p class="sl-note">Copies parts 3 and 4 and your test names as text. Student names are not in it.</p>
+            ${state.copied ? `<textarea class="bk-text" id="bkText" readonly rows="8" aria-label="Both lists as text">${esc(state.copied)}</textarea>` : ''}</div>
         ${copies.map(family).join('')}
         <div class="sl-panel"><h3>4. Old groups and where those students are now</h3>
             <p class="sl-note">${hasStudents ? 'Old results have only the old group name. This shows where the same students are in your student list today.' : 'This backup has no student list, so today\'s groups are not known.'}</p>
@@ -189,6 +195,15 @@ const actions = {
         state.saved = { fileName: download(backup), counts: countsOf(backup) };
         state.lists = makeLists(backup);
     }),
+    copy: async () => {
+        state.copied = state.lists.text;
+        render();
+        const box = document.getElementById('bkText');
+        box.focus({ preventScroll: true });
+        box.select();
+        const done = await navigator.clipboard.writeText(state.copied).then(() => true, () => document.execCommand('copy'));
+        showToast(done ? 'Both lists are copied. Now paste them in the chat.' : 'Please copy the text in the box yourself.', done ? 'success' : 'error');
+    },
     compare: () => run('Comparing with the website…', async () => {
         const now = await takeBackup();
         if (now) state.compare = { now, rows: compareBackups(state.file.backup, now) };

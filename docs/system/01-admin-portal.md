@@ -194,7 +194,7 @@ graph TD
 * **Download backup:** reads `testSessions`, `testResults`, `studentList`, `questions` and `questionBatches` from the server (one read per record) into one JSON file. It stops if any part is not complete. `gateCredentials` is left out on purpose, because it holds passwords.
 * **Check a backup file:** reads only the file. **Compare** reads the database again and lists records deleted or changed since the backup.
 * **Put back:** writes only the ticked records, exactly as in the file, after downloading a `before-put-back` backup. Records made after the backup are never touched.
-* **Old copies of the same test / Old groups:** lists made from the backup already in memory (`js/test-copies.js`). They change nothing.
+* **Old copies of the same test / Old groups:** lists made from the backup already in memory (`js/test-copies.js`). They change nothing. **Copy both lists** gives them as text with counts only, no student names.
 * Rules are in `js/backup.js` and `js/test-copies.js`, tested by `tests/backup.mjs` and `tests/test-copies.mjs`.
 
 ### H. Complete Modal Inventory
