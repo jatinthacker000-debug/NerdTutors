@@ -166,7 +166,7 @@ When a user clicks a nav link:
 - Full tabular audit trail of all student examinations (`#resultsTableBody`).
 - Multi-parameter filter bar:
   - Text search (`#searchInput` matching student name).
-  - Batch select (`#batchFilter`: `all`, `Both`, `Nerd Tutors OSEM`, `Nerd Tutors Nalanda`, `Others`).
+  - Batch select (`#batchFilter`: `all`, `Both`, `Nerd Tutors`, `Nerd Tutors Nalanda`, `Others`).
   - Test type select (`#testTypeFilter`: `all`, `mcq`, `text`).
   - Score threshold select (`#scoreFilter`: `high` $\ge 75\%$, `medium` $50\text{--}74\%$, `low` $< 50\%$).
   - Date window select (`#dateFilter`: `all`, `today`, `week`, `month`).

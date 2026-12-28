@@ -83,7 +83,7 @@ graph TD
 * **Session Metadata Form (`#createSessionForm`):**
   * `#sessionClass`: Select dropdown (`Class 10th`, `Class 12th`).
   * `#sessionSubject`: Dynamically populated subject select (CBSE sync).
-  * `#sessionBatch`: Batch select (`Both`, `Nerd Tutors OSEM`, `Nerd Tutors Nalanda`, `Others`).
+  * `#sessionBatch`: Batch select (`Both`, `Nerd Tutors`, `Nerd Tutors Nalanda`, `Others`).
   * `#sessionName`: Text input for exam title.
   * `#sessionYear`: Exam year select (`2020`–`2026`, `Standard`).
   * `#sessionSet`: Exam set select (`Standard / All`, `Set 1`–`Set 4`, `custom`).

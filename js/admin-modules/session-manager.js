@@ -178,7 +178,7 @@ export function refreshGroupPickers() {
         if (!sel) return;
         const listOption = selId === 'sessionBatch' && Boolean(studentsForGroups?.length);
         const keep = listOption && !sel.dataset.touched ? LIST_GROUP_VALUE : sel.value === '__new_group__' ? undefined : (sel.value || ALL_GROUPS);
-        fillGroupSelect(sel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...groups])], { listOption, bothLabel: 'Both / all groups', newOption: true, value: keep });
+        fillGroupSelect(sel, [...new Set(['Nerd Tutors', 'Nerd Tutors Nalanda', 'Others', ...groups])], { listOption, bothLabel: 'Both / all groups', newOption: true, value: keep });
         wireNewGroupInput(sel, input);
         sel.dispatchEvent(new Event('change'));
     });
@@ -2069,7 +2069,7 @@ async function editSession(id) {
         if (editBatchSel) {
             const editNewGroup = document.getElementById('editSessionNewGroup');
             if (editNewGroup) editNewGroup.value = '';
-            fillGroupSelect(editBatchSel, [...new Set(['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others', ...knownTestGroups()])], {
+            fillGroupSelect(editBatchSel, [...new Set(['Nerd Tutors', 'Nerd Tutors Nalanda', 'Others', ...knownTestGroups()])], {
                 bothLabel: 'Both / all groups', newOption: true, value: groupOfResult({}, data)
             });
             wireNewGroupInput(editBatchSel, editNewGroup);

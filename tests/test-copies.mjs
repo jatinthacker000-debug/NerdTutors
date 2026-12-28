@@ -37,15 +37,15 @@ const S = (name, institute, subGroup) => ({ key: name, name, institute, subGroup
 const old = oldGroups(sessions, results, [S('Asha', 'Nerd Tutors', 'Nerd Tutors'), S('Ravi', 'Nerd Tutors Nalanda', 'Nerd Tutors Nalanda'), S('Kabir', 'IGNITE', 'Nalanda')]);
 assert.deepEqual(old.map(g => [g.name, g.results, g.students, g.now.map(n => `${n.label}: ${n.names}`), g.unknown]), [
     ['Nerd Tutors Nalanda', 4, 3, ['Nerd Tutors: Asha', 'Nerd Tutors Nalanda: Ravi', 'IGNITE → Nalanda: Kabir'], []],
-    ['Nerd Tutors OSEM', 2, 2, ['Nerd Tutors: Asha'], ['Old Friend']]
+    ['Nerd Tutors', 2, 2, ['Nerd Tutors: Asha'], ['Old Friend']]
 ]);
 
 // The lists as text: every test once, counts only, never a student's name
 assert.equal(old[1].close, 0);
 const text = listsText({ copies: found, groups: old, sessions, results });
 assert.match(text, /^Tests: 10, results: 7, results of deleted tests: 1\n/);
-assert.match(text, /1\) Same test \| Class 12th \| Economics \| students in more than one copy: 1\n {3}- Eco Test 1 OSEM \| Nerd Tutors OSEM \| 2026-06-01 \| 40 marks \| Standard \| results 1 \| questions 100% \| scheme 100%/);
-assert.match(text, /- Nerd Tutors OSEM: results 2, students 2 \| now: Nerd Tutors 1 \| not found: 1\n/);
+assert.match(text, /1\) Same test \| Class 12th \| Economics \| students in more than one copy: 1\n {3}- Eco Test 1 OSEM \| Nerd Tutors \| 2026-06-01 \| 40 marks \| Standard \| results 1 \| questions 100% \| scheme 100%/);
+assert.match(text, /- Nerd Tutors: results 2, students 2 \| now: Nerd Tutors 1 \| not found: 1\n/);
 sessions.forEach(s => assert.ok(text.includes(`- ${s.name} |`), s.name));
 ['Asha', 'asha', 'Ravi', 'Old Friend', 'Meena', 'Kabir'].forEach(n => assert.ok(!text.includes(n), n));
 

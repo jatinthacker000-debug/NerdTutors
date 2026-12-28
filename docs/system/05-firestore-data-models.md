@@ -112,7 +112,7 @@ erDiagram
 | `examGroup` | `string` | Yes | Exam grouping alias; defaults to `name`. |
 | `class` | `string` | Yes | Academic grade: strictly `'Class 10th'` or `'Class 12th'`. |
 | `subject` | `string` | Yes | Aligned subject: `'Social Science'` for 10th; `'Economics'`, `'Business Studies'`, or `'Accountancy'` for 12th. |
-| `targetGroup` | `string` | No | Group the test is for: `'Both'` (every group) or any group name. Built-in: `'Nerd Tutors OSEM'`, `'Nerd Tutors Nalanda'`, `'Others'`; new groups are typed in when making a test (no separate group collection). Defaults to `'Both'`. For a test with `targetGroups` it is that one group's text, or `'Both'` when there are several. See `js/group-utils.js`. |
+| `targetGroup` | `string` | No | Group the test is for: `'Both'` (every group) or any group name. Built-in: `'Nerd Tutors'` (older tests: `'Nerd Tutors OSEM'`, the same group), `'Nerd Tutors Nalanda'`, `'Others'`; new groups are typed in when making a test (no separate group collection). Defaults to `'Both'`. For a test with `targetGroups` it is that one group's text, or `'Both'` when there are several. See `js/group-utils.js`. |
 | `targetGroups` | `array` | No | Groups ticked from the student list: `{ institute, subGroup, at }`, `at` = when the group was given the test (ms). Missing on tests made with one typed group name. |
 | `earlierGroups` | `array` | No | `{ name, until }`: the test's only group before its groups were changed. Results without their own group that were saved before `until` stay in it, so no result is rewritten. |
 | `examYear` | `string` | No | Exam academic year: `'2023'`, `'2024'`, `'2026'`, or `'Standard'`. |

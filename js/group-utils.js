@@ -20,15 +20,20 @@ export const NEW_GROUP_VALUE = '__new_group__';
 export const LIST_GROUP_VALUE = '__student_list__';
 const ARROW = ' → ';
 
+/** Dashboard group of older results whose student is not in the student list. */
+export const NOT_LISTED = 'Not in student list';
+
 /** Groups that existed before custom groups; always offered when making a test. */
-export const BUILT_IN_GROUPS = ['Nerd Tutors OSEM', 'Nerd Tutors Nalanda', 'Others'];
+export const BUILT_IN_GROUPS = ['Nerd Tutors', 'Nerd Tutors Nalanda', 'Others'];
 
 const ALIASES = {
     'both': ALL_GROUPS,
     'all': ALL_GROUPS,
     'all groups': ALL_GROUPS,
     'nalanda': 'Nerd Tutors Nalanda',
-    'osem': 'Nerd Tutors OSEM'
+    // "Nerd Tutors OSEM" on older tests is the same group as "Nerd Tutors" in the student list
+    'osem': 'Nerd Tutors',
+    'nerd tutors osem': 'Nerd Tutors'
 };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -122,7 +127,8 @@ export function wasExpected(session, { student = null, seenGroups = [], doneGrou
 /**
  * "Missed a test" for the analysis pages: returns expected(session, studentKey).
  * `results` = every result (after placeResults), `students` = the student list or [].
- * Older tests go by the group name they were given to, so `testGroup` is used, not `batch`.
+ * Older tests go by the group name they were given to, so `testGroup` is used, not `batch`. When that
+ * name is a group of the student list, a student of another group has not missed the test.
  */
 export function expectedTests(results = [], students = []) {
     const listed = new Map(), seen = new Map(), done = new Map();
@@ -133,7 +139,13 @@ export function expectedTests(results = [], students = []) {
         add(seen, studentKey(r.studentName), g);
         if (r.sessionId) add(done, r.sessionId, g);
     });
-    return (session, key) => wasExpected(session, { student: listed.get(key) || null, seenGroups: seen.get(key) || [], doneGroups: session ? done.get(session.id) || [] : null });
+    const real = new Set(students.map(s => groupLabel(s).toLowerCase()));
+    const otherGroup = (session, s) => {
+        const labels = testGroupLabels(session);
+        if (!s || testGroups(session).length || labels.length !== 1 || !real.has(labels[0].toLowerCase())) return false;
+        return !sameText(groupLabel(groupAt(s, toTime(session.createdAt))), labels[0]);
+    };
+    return (session, key) => !otherGroup(session, listed.get(key)) && wasExpected(session, { student: listed.get(key) || null, seenGroups: seen.get(key) || [], doneGroups: session ? done.get(session.id) || [] : null });
 }
 
 /** The group to save on a result sent from the scan page: { institute, subGroup }, or null for older tests. */
@@ -201,26 +213,66 @@ export function groupOfResult(result, session = null) {
 }
 
 /**
- * Sets the group of every result for the analysis pages (in memory only, nothing is saved):
- *   batch      the student's own group: saved on the result, else found in the student list by
- *              name (their group on that day), else the older group name
- *   testGroup  the group by which the test was given
- *   _unlisted  true when an older result's student could not be found in the list
- * A name that two students share, or a student of the other class, is not placed.
+ * Finds the student of every name on the results, in the student list:
+ * Map("name|class" -> { student, close } or { why }).
+ *   close  the names are not equal, but one begins with the other ("Ashish" / "Ashish Rai") and
+ *          only one student of that class fits
+ *   why    not found: 'none' (nobody), 'many' (more than one fits), 'class' (only in the other class),
+ *          'both' (a close name, but both names have different marks in one test: maybe two people)
+ */
+export function findStudents(results = [], students = []) {
+    const list = students.map(s => ({ s, name: studentKey(s.name) }));
+    const names = new Map();
+    results.forEach(r => {
+        const k = nameAndClass(r);
+        if (!names.has(k)) names.set(k, { name: studentKey(savedName(r)), cls: r.class || '', papers: [] });
+        names.get(k).papers.push(r);
+    });
+    const found = new Map();
+    names.forEach(({ name, cls }, k) => {
+        const fits = ({ s }) => !(s.class && cls && s.class !== cls);
+        const same = list.filter(x => x.name === name), hit = same.filter(fits);
+        if (same.length) { found.set(k, hit.length === 1 ? { student: hit[0].s, close: false } : { why: hit.length ? 'many' : 'class' }); return; }
+        const near = list.filter(x => fits(x) && (x.name.startsWith(`${name} `) || name.startsWith(`${x.name} `)));
+        found.set(k, near.length === 1 ? { student: near[0].s, close: true } : { why: near.length ? 'many' : 'none' });
+    });
+    // The same marks in one test are one paper saved twice; different marks may be two people
+    const marks = (r) => `${r.score ?? r.totalScore}/${r.maxMarks ?? ''}`;
+    const clash = (a, b) => names.get(a).papers.some(p => p.sessionId && names.get(b).papers.some(q => q.sessionId === p.sessionId && marks(p) !== marks(q)));
+    const doubtful = [...found].filter(([k, f]) => f.close && [...found].some(([m, g]) => m !== k && g.student === f.student && clash(k, m)));
+    doubtful.forEach(([k]) => found.set(k, { why: 'both' }));
+    return found;
+}
+const savedName = (r) => (r.storedName === undefined ? r.studentName : r.storedName);
+const nameAndClass = (r) => `${studentKey(savedName(r))}|${r.class || ''}`;
+
+/**
+ * Sets the student and group of every result for the analysis pages (in memory only, nothing is saved),
+ * so each student is one person in one group:
+ *   studentName  the name in the student list, when the student is found there (storedName = as saved)
+ *   batch        the group saved on the result, else the student's group in the list on that day,
+ *                else NOT_LISTED. Without a student list: the older group name, as before.
+ *   testGroup    the group by which the test was given
+ *   _unlisted    why the student of an older result was not found ('' = found)
  */
 export function placeResults(results = [], sessions = [], students = []) {
     const tests = new Map(sessions.map(s => [s.id, s]));
     const canon = groupCanonicalizer(collectGroups(sessions, results));
-    const listed = new Map();
-    students.forEach(s => { const k = studentKey(s.name); listed.set(k, listed.has(k) ? null : s); }); // same name twice: not known
     results.forEach(r => {
         if (r.storedBatch === undefined) r.storedBatch = r.batch ?? null;
+        if (r.storedName === undefined) r.storedName = r.studentName ?? null;
+    });
+    const byKey = new Map(students.map(s => [s.key, s])), found = findStudents(results, students);
+    results.forEach(r => {
         r.testGroup = canon(groupOfResult({ ...r, batch: r.storedBatch }, tests.get(r.sessionId) || null)) || ALL_GROUPS;
-        const s = r.institute ? null : listed.get(studentKey(r.studentName));
-        const own = s && !(s.class && r.class && s.class !== r.class)
-            ? canon(groupLabel(groupAt(s, r._noDate ? 0 : toTime(r.createdAt || r.submittedAt)))) : '';
-        r.batch = own || r.testGroup;
-        r._unlisted = Boolean(students.length && !r.institute && !own);
+        const linked = byKey.get(r.studentRef), f = linked ? { student: linked } : found.get(nameAndClass(r));
+        const group = f.student && groupAt(f.student, r._noDate ? 0 : toTime(r.createdAt || r.submittedAt));
+        // A group picked on the scan page that is not the group of a "close" student: maybe someone else
+        const known = f.student && !(f.close && r.institute && groupKey(group) !== groupKey(r));
+        r.studentName = known ? f.student.name : r.storedName;
+        r.batch = r.institute || !students.length ? r.testGroup : known ? canon(groupLabel(group)) : NOT_LISTED;
+        r._unlisted = r.batch === NOT_LISTED ? f.why : '';
+        r._closeName = Boolean(known && f.close);
     });
 }
 
@@ -240,6 +292,7 @@ export function collectGroups(sessions = [], results = []) {
     (results || []).forEach(r => { add(r?.batch); add(r?.targetGroup); });
     const builtInOrder = BUILT_IN_GROUPS.map(g => g.toLowerCase());
     return [...byLower.values()].sort((a, b) => {
+        if (a === NOT_LISTED || b === NOT_LISTED) return (a === NOT_LISTED) - (b === NOT_LISTED);
         const ia = builtInOrder.indexOf(a.toLowerCase());
         const ib = builtInOrder.indexOf(b.toLowerCase());
         if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);

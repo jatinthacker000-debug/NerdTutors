@@ -7,7 +7,7 @@ const NEPS = { institute: 'IGNITE', subGroup: 'NEPS' }, NAL = { institute: 'IGNI
 const at = (d) => new Date(d);
 
 // Older tests work exactly as before
-assert.equal(groupOfResult({ batch: 'Both' }, { targetGroup: 'Nerd Tutors OSEM' }), 'Nerd Tutors OSEM');
+assert.equal(groupOfResult({ batch: 'Both' }, { targetGroup: 'Nerd Tutors OSEM' }), 'Nerd Tutors');
 assert.equal(groupOfResult({ batch: 'nalanda' }, { targetGroup: 'Both' }), 'Nerd Tutors Nalanda');
 assert.equal(groupOfResult({}, { targetGroup: 'Both' }), 'Both');
 assert.equal(groupOfResult({ batch: 'Others' }), 'Others');
@@ -21,13 +21,13 @@ assert.equal(groupOfResult(mine, { targetGroup: 'Nerd Tutors OSEM' }), 'IGNITE �
 const old = { targetGroup: 'Nerd Tutors OSEM', name: 'T' };
 const more = { ...old, ...groupFieldsForTest([NEPS, NTN], old, at('2026-12-27').getTime()) };
 assert.deepEqual([more.targetGroup, more.earlierGroups.length], ['Both', 1]);
-assert.equal(groupOfResult({ batch: 'Both', createdAt: at('2026-11-01') }, more), 'Nerd Tutors OSEM');
-assert.equal(groupOfResult({ batch: 'Both', createdAt: { seconds: at('2026-11-01') / 1000 } }, more), 'Nerd Tutors OSEM');
+assert.equal(groupOfResult({ batch: 'Both', createdAt: at('2026-11-01') }, more), 'Nerd Tutors');
+assert.equal(groupOfResult({ batch: 'Both', createdAt: { seconds: at('2026-11-01') / 1000 } }, more), 'Nerd Tutors');
 assert.equal(groupOfResult({ batch: 'IGNITE → NEPS', createdAt: at('2026-12-28') }, more), 'IGNITE → NEPS');
 // Adding one more group later changes nothing for them
 const evenMore = { ...more, ...groupFieldsForTest([NEPS, NTN, NAL], more, at('2027-01-05').getTime()) };
 assert.equal(evenMore.earlierGroups.length, 1);
-assert.equal(groupOfResult({ batch: 'Both', createdAt: at('2026-11-01') }, evenMore), 'Nerd Tutors OSEM');
+assert.equal(groupOfResult({ batch: 'Both', createdAt: at('2026-11-01') }, evenMore), 'Nerd Tutors');
 // Saving the same single group again remembers nothing; one ticked group, then two, does
 const one = { ...groupFieldsForTest([NEPS], null, 1000) };
 assert.deepEqual([one.targetGroup, one.earlierGroups], ['IGNITE → NEPS', []]);
@@ -74,8 +74,8 @@ assert.equal(pickedTestGroup(two, 'Both'), null);
 assert.deepEqual(pickedTestGroup(test, 'Both'), NEPS);
 assert.equal(pickedTestGroup({ targetGroup: 'Others' }, 'Others'), null);
 // An old result without a date stays in the test's earlier group
-assert.equal(groupOfResult({ batch: 'Both' }, more), 'Nerd Tutors OSEM');
-assert.equal(groupOfResult({ batch: 'Both', _noDate: true, submittedAt: at('2027-02-01') }, more), 'Nerd Tutors OSEM');
+assert.equal(groupOfResult({ batch: 'Both' }, more), 'Nerd Tutors');
+assert.equal(groupOfResult({ batch: 'Both', _noDate: true, submittedAt: at('2027-02-01') }, more), 'Nerd Tutors');
 
 // Filters: one sub-group, or a whole institute
 assert.deepEqual(['IGNITE → NEPS', 'IGNITE → Nalanda', 'Epsilon → NEPS', 'IGNITE'].map(g => inGroup(g, wholeInstitute('IGNITE'))), [true, true, false, true]);
@@ -90,37 +90,59 @@ assert.match(html, /<optgroup label="IGNITE"><option value="IGNITE → \*">All o
 assert.match(html, /<option value="IGNITE → NEPS" selected>/);
 assert.ok(!groupOptionsHtml(['<b>']).includes('<b>'));
 
-// Dashboard: an older result is shown in the group its student is in, found by name in the student list
+// "Nerd Tutors OSEM" on older tests and "Nerd Tutors" in the student list are one group
+assert.deepEqual(['Nerd Tutors OSEM', 'osem', 'Nerd Tutors', 'Nalanda'].map(n => groupOfResult({ batch: n })), ['Nerd Tutors', 'Nerd Tutors', 'Nerd Tutors', 'Nerd Tutors Nalanda']);
+assert.deepEqual(collectGroups([{ targetGroup: 'Nerd Tutors OSEM' }, { targetGroups: [{ institute: 'Nerd Tutors', subGroup: 'Nerd Tutors' }] }]), ['Nerd Tutors']);
+assert.equal(testIsForGroup({ targetGroup: 'Nerd Tutors OSEM' }, 'Nerd Tutors'), true);
+
+// Dashboard: each student is one person in one group, found by name in the student list
 {
-    const st = (name, g, more = {}) => ({ key: name + (more.key || ''), name, status: 'active', class: 'Class 10th', history: [], ...g, ...more });
-    const list = [st('Asha Rao', NEPS), st('Ravi', NAL, { history: [{ ...NEPS, until: '2026-12-20T00:00:00Z' }] }), st('Twin', NEPS, { key: '1' }), st('twin', NAL, { key: '2' }), st('Zoya', NTN, { class: 'Class 12th' }), st('Left', NAL, { status: 'suspended' })];
-    const T = [{ id: 'a', targetGroup: 'NEPS' }, { id: 'b', targetGroup: 'Both' }, { id: 'c', targetGroup: 'Both', targetGroups: [NEPS, NAL] }];
-    const R = (studentName, sessionId, d, more = {}) => ({ studentName, sessionId, class: 'Class 10th', batch: 'Both', createdAt: at(d), submittedAt: at(d), ...more });
-    const make = () => [
-        R(' asha  rao', 'a', '2026-11-01'), R('Ravi', 'b', '2026-11-01'), R('Ravi', 'b', '2026-12-25'), R('Twin', 'a', '2026-11-01'), R('Nobody', 'b', '2026-11-01', { batch: 'Others' }),
-        R('Zoya', 'a', '2026-11-01'), R('Left', 'a', '2026-11-01'), R('Asha Rao', 'c', '2026-12-26', { ...NAL, batch: 'IGNITE → Nalanda' }), R('Asha Rao', 'gone', '2026-11-01', { batch: 'Others' }), R('Ravi', 'b', '2026-12-28', { _noDate: true, createdAt: undefined })
+    const NT = { institute: 'Nerd Tutors', subGroup: 'Nerd Tutors' };
+    const st = (name, g, more = {}) => ({ key: name + (more.key || ''), name, status: 'active', class: 'Class 12th', history: [], ...g, ...more });
+    const list = [
+        st('Ashish Rai', NT), st('Asha Rao', NEPS), st('Ravi', NAL, { history: [{ ...NEPS, until: '2026-12-20T00:00:00Z' }] }), st('Twin', NEPS, { key: '1' }), st('twin', NAL, { key: '2' }),
+        st('Zoya', NTN, { class: 'Class 10th' }), st('Left', NAL, { status: 'suspended' }), st('Shivam Jha', NTN), st('Shivam Roy', NT), st('Om', NEPS), st('Kabir', NEPS), st('Kabir', NAL, { key: '10', class: 'Class 10th' }), st('Neha', NTN)
     ];
-    const now = make(), saved = JSON.stringify(make());
+    const T = [{ id: 'osem', targetGroup: 'Nerd Tutors OSEM' }, { id: 'nal', targetGroup: 'Nalanda' }, { id: 'both', targetGroup: 'Both' }, { id: 'new', targetGroup: 'Both', targetGroups: [NEPS, NAL] }, { id: 'neps', targetGroup: 'NEPS' }];
+    const R = (studentName, sessionId, d, more = {}) => ({ studentName, sessionId, class: 'Class 12th', batch: 'Both', score: 5, maxMarks: 10, createdAt: at(d), submittedAt: at(d), ...more });
+    const make = () => [
+        // One student, written two ways, in tests of three old groups
+        R('Ashish', 'osem', '2026-11-01'), R('Ashish', 'nal', '2026-11-02'), R('ashish  rai', 'both', '2026-11-03'), R('Ashish', 'both', '2026-11-03'),
+        R(' asha  rao', 'neps', '2026-11-01'), R('Ravi', 'both', '2026-11-01'), R('Ravi', 'both', '2026-12-25', { score: 9 }), R('Left', 'neps', '2026-11-01'),
+        R('Twin', 'neps', '2026-11-01'), R('Nobody', 'both', '2026-11-01', { batch: 'Others' }), R('Zoya', 'neps', '2026-11-01'), R('Shivam', 'both', '2026-11-01'),
+        R('Om', 'both', '2026-11-01', { score: 3 }), R('Om Prakash', 'both', '2026-11-01', { score: 8 }),                               // two people
+        R('Kabir', 'both', '2026-11-01'), R('Kabir', 'both', '2026-11-01', { class: 'Class 10th' }),                                    // told apart by class
+        R('Neha', 'new', '2026-12-26', { ...NAL, batch: 'IGNITE → Nalanda' }), R('Neha Sen', 'new', '2026-12-26', { ...NEPS, batch: 'IGNITE → NEPS' }),
+        R('A. Rai', 'new', '2026-12-26', { ...NEPS, batch: 'IGNITE → NEPS', studentRef: 'Ashish Rai' }), R('Ravi', 'both', '2026-12-28', { _noDate: true, createdAt: undefined, score: 9 })
+    ];
+    const now = make(), none = 'Not in student list';
     placeResults(now, T, list);
-    // Spaces and capitals do not matter; a moved student keeps older results in the older group; a shared
-    // name, an unknown name and a student of the other class stay under the old group name
-    assert.deepEqual(now.map(r => r.batch), ['IGNITE → NEPS', 'IGNITE → NEPS', 'IGNITE → Nalanda', 'NEPS', 'Others', 'NEPS', 'IGNITE → Nalanda', 'IGNITE → Nalanda', 'IGNITE → NEPS', 'IGNITE → NEPS']);
-    assert.deepEqual(now.map(r => r.testGroup), ['NEPS', 'Both', 'Both', 'NEPS', 'Others', 'NEPS', 'NEPS', 'IGNITE → Nalanda', 'Others', 'Both']);
-    assert.deepEqual(now.map(r => r._unlisted), [false, false, false, true, true, true, false, false, false, false]);
+    assert.deepEqual(now.map(r => `${r.studentName}: ${r.batch}${r._unlisted && ` (${r._unlisted})`}${r._closeName ? ' *' : ''}`), [
+        'Ashish Rai: Nerd Tutors *', 'Ashish Rai: Nerd Tutors *', 'Ashish Rai: Nerd Tutors', 'Ashish Rai: Nerd Tutors *',
+        'Asha Rao: IGNITE → NEPS', 'Ravi: IGNITE → NEPS', 'Ravi: IGNITE → Nalanda', 'Left: IGNITE → Nalanda', // Ravi moved on 20 December
+        `Twin: ${none} (many)`, `Nobody: ${none} (none)`, `Zoya: ${none} (class)`, `Shivam: ${none} (many)`,
+        'Om: IGNITE → NEPS', `Om Prakash: ${none} (both)`, 'Kabir: IGNITE → NEPS', 'Kabir: IGNITE → Nalanda',
+        'Neha: IGNITE → Nalanda', 'Neha Sen: IGNITE → NEPS', 'Ashish Rai: IGNITE → NEPS', 'Ravi: IGNITE → NEPS'
+    ]);
+    assert.deepEqual(now.slice(0, 4).map(r => r.testGroup), ['Nerd Tutors', 'Nerd Tutors Nalanda', 'Both', 'Both']);
     const once = JSON.stringify(now);
     placeResults(now, T, list);
     assert.equal(JSON.stringify(now), once, 'the same after a second time (live updates)');
-    // Only the shown group changes: marks, names, tests and saved groups are as they were
-    assert.deepEqual(JSON.parse(JSON.stringify(now.map(({ storedBatch, testGroup, _unlisted, ...r }) => ({ ...r, batch: storedBatch })))), JSON.parse(saved));
+    // Only the shown name and group change: marks, tests, dates and what was saved are as they were
+    assert.deepEqual(JSON.parse(JSON.stringify(now.map(({ storedBatch, storedName, testGroup, _unlisted, _closeName, ...r }) => ({ ...r, studentName: storedName, batch: storedBatch })))), JSON.parse(JSON.stringify(make())));
+    assert.equal(collectGroups([], now.map(r => ({ batch: r.batch }))).at(-1), none);
 
-    // No student list: every result is where it was before
+    // No student list: every result is where it was before, under the name it was saved with
     const plain = make();
     placeResults(plain, T, []);
-    plain.forEach((r, i) => { assert.equal(r.batch, now[i].testGroup); assert.equal(r._unlisted, false); });
-    // "Missed a test" is counted as before, by the group the older test was given to
-    const before = expectedTests(plain, list), after = expectedTests(now, list);
-    T.forEach(t => list.forEach(s => { const k = s.name.toLowerCase(); assert.equal(after(t, k), before(t, k), `${s.name} ${t.id}`); }));
-    assert.equal(after(T[0], 'asha rao'), true);
+    plain.forEach((r, i) => assert.deepEqual([r.batch, r.studentName, r._unlisted, r._closeName], [now[i].testGroup, make()[i].studentName, '', false]));
+
+    // Missed tests: a Nerd Tutors student who once took a Nalanda test has not missed the other Nalanda tests
+    const nal2 = { id: 'nal2', targetGroup: 'Nerd Tutors Nalanda', createdAt: at('2026-11-05') }, osem2 = { id: 'osem2', targetGroup: 'Nerd Tutors OSEM', createdAt: at('2026-11-05') };
+    const more = [...now, { studentName: 'Neha', sessionId: 'nal2', batch: 'Nerd Tutors Nalanda' }, { studentName: 'Shivam Roy', sessionId: 'osem2', batch: 'Nerd Tutors' }];
+    const missed = expectedTests(more, list);
+    assert.deepEqual([missed(nal2, 'ashish rai'), missed(osem2, 'ashish rai')], [false, true]);
+    assert.equal(expectedTests(more, [])(nal2, 'ashish rai'), true, 'without a list, as before');
 }
 
 console.log('✅ test group rules passed');
