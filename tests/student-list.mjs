@@ -50,7 +50,7 @@ assert.equal(groupLabel(got.students[2]), 'Nerd Tutors');
 
 // Importing again adds only new students and never undoes a move made in the app
 const list = got.students.map(studentRecord);
-list[0] = movedStudent(list[0], { institute: 'Velocity', subGroup: 'Lakshya' }, new Date('2026-12-27T10:00:00Z'));
+list[0] = movedStudent(list[0], { institute: 'Velocity', subGroup: 'Lakshya' }, { when: new Date('2026-12-27T10:00:00Z') });
 const again = planImport(list, [...got.students, { name: 'Esha', id: '1009', institute: 'Velocity', subGroup: 'Prayas' }]);
 assert.deepEqual(again.fresh.map(s => s.name), ['Esha']);
 assert.equal(again.known.length, 3);
@@ -61,7 +61,10 @@ assert.deepEqual(list[0].history, [{ institute: 'IGNITE coaching class', subGrou
 assert.deepEqual(groupAt(list[0], '2026-12-01'), { institute: 'IGNITE coaching class', subGroup: 'NEPS' });
 assert.deepEqual(groupAt(list[0], '2026-12-28'), { institute: 'Velocity', subGroup: 'Lakshya' });
 assert.equal(movedStudent(list[0], { institute: 'velocity', subGroup: 'LAKSHYA' }).history.length, 1);
-const twice = movedStudent(list[0], { institute: 'Velocity', subGroup: 'Prayas' }, new Date('2027-01-10T00:00:00Z'));
+const twice = movedStudent(list[0], { institute: 'Velocity', subGroup: 'Prayas' }, { when: new Date('2027-01-10T00:00:00Z') });
+// Correcting a group with "old results go too": nothing stays in the old groups
+assert.deepEqual([movedStudent(twice, { institute: 'IGNITE', subGroup: 'NEPS' }, { follow: true })].map(s => [s.institute, s.subGroup, s.history]), [['IGNITE', 'NEPS', []]]);
+assert.equal(movedStudent(twice, { institute: 'Velocity', subGroup: 'Prayas' }, { follow: true }).history.length, 2, 'same group: nothing changes');
 assert.deepEqual(['2026-12-01', '2027-01-01', '2027-02-01'].map(d => groupAt(twice, d).subGroup), ['NEPS', 'Lakshya', 'Prayas']);
 
 assert.deepEqual(sameSpelling(list, { institute: ' velocity', subGroup: 'lakshya' }), { institute: 'Velocity', subGroup: 'Lakshya' });

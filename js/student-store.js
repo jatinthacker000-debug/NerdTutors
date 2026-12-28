@@ -4,7 +4,7 @@
  */
 import { db } from '../firebase-config.js';
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-import { studentRecord } from './student-list.js?v=2';
+import { studentRecord } from './student-list.js?v=3';
 
 export const studentListRef = () => doc(db, 'studentList', 'main');
 let cached = null;

@@ -11,7 +11,7 @@
  * dashboard shows them in the student's own group from the student list (placeResults).
  */
 
-import { groupAt, groupKey, groupLabel } from './student-list.js?v=2';
+import { groupAt, groupKey, groupLabel } from './student-list.js?v=3';
 import { studentKey, toTime } from './analysis-rules.js?v=1';
 
 export const ALL_GROUPS = 'Both';
@@ -137,7 +137,7 @@ export function expectedTests(results = [], students = []) {
     results.forEach(r => {
         const g = r.testGroup || r.batch || r.targetGroup || ALL_GROUPS;
         add(seen, studentKey(r.studentName), g);
-        if (r.sessionId) add(done, r.sessionId, g);
+        if (r.sessionId) { add(done, r.sessionId, g); add(done, r.sessionId, r.batch || g); }
     });
     const real = new Set(students.map(s => groupLabel(s).toLowerCase()));
     const otherGroup = (session, s) => {
@@ -250,8 +250,8 @@ const nameAndClass = (r) => `${studentKey(savedName(r))}|${r.class || ''}`;
  * Sets the student and group of every result for the analysis pages (in memory only, nothing is saved),
  * so each student is one person in one group:
  *   studentName  the name in the student list, when the student is found there (storedName = as saved)
- *   batch        the group saved on the result, else the student's group in the list on that day,
- *                else NOT_LISTED. Without a student list: the older group name, as before.
+ *   batch        the student's group in the list on that day; not found there: the group saved on
+ *                the result, else NOT_LISTED. Without a student list: the older group name, as before.
  *   testGroup    the group by which the test was given
  *   _unlisted    why the student of an older result was not found ('' = found)
  */
@@ -270,7 +270,7 @@ export function placeResults(results = [], sessions = [], students = []) {
         // A group picked on the scan page that is not the group of a "close" student: maybe someone else
         const known = f.student && !(f.close && r.institute && groupKey(group) !== groupKey(r));
         r.studentName = known ? f.student.name : r.storedName;
-        r.batch = r.institute || !students.length ? r.testGroup : known ? canon(groupLabel(group)) : NOT_LISTED;
+        r.batch = known ? canon(groupLabel(group)) : r.institute || !students.length ? r.testGroup : NOT_LISTED;
         r._unlisted = r.batch === NOT_LISTED ? f.why : '';
         r._closeName = Boolean(known && f.close);
     });

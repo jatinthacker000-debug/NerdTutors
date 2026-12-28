@@ -28,7 +28,7 @@ import { parseR14, getModelPoints, getSchemeBlock, cleanSchemeLine, esc, fmtMark
 import { band, bandColor } from './analytics-insights.js?v=16';
 import { syllabusChapters, matchSyllabusChapter } from './syllabus.js?v=1';
 import { studentKey, resultPct, toTime, resultTime, latestAttempts, overallPct, bandOf, isWeak, isStrong, WEAK_BELOW, pointMarksLost } from './analysis-rules.js?v=1';
-import { inGroup, groupOptionsHtml, groupFilterText, expectedTests } from './group-utils.js?v=3';
+import { inGroup, groupOptionsHtml, groupFilterText, expectedTests } from './group-utils.js?v=4';
 
 const SUBJECTS_BY_GRADE = {
     'Class 10th': ['Social Science', 'Mathematics'],

@@ -179,7 +179,8 @@ graph TD
 ### G2. Tab: Students (`#studentsTab`)
 * `#studentListRoot` is filled by `js/admin-modules/student-list-manager.js`, which `switchTab` loads only when the tab is opened. The rules for reading and moving students are in `js/student-list.js` (tested by `tests/student-list.mjs`).
 * Import from Excel reads only the name, institute, sub-group, class, Student ID and status columns. Any other column, such as a password, is never saved. Students already in the list are left as they are.
-* Moving a student writes only `studentList/main`; tests and results are not touched.
+* Every student is one row of boxes: name, institute, sub-group, class, Student ID and status. Changed rows are kept in `state.drafts` until **Save** (one row) or **Save all changes**; both write only those students to `studentList/main`. Tests and results are not touched.
+* **When I change a group, old results…** decides what the dashboard shows (`movedStudent`): *also go to the new group* empties `history`, so every result of the student is in the new group; *stay in the old group* adds the old group to `history`. A row with a history offers "Show all in …".
 * Two active students with the same name are shown in a warning, because analysis goes by name.
 
 ### G3. One test for many groups (`js/admin-modules/test-groups.js`)

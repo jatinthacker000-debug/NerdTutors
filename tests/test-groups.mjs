@@ -122,7 +122,8 @@ assert.equal(testIsForGroup({ targetGroup: 'Nerd Tutors OSEM' }, 'Nerd Tutors'),
         'Asha Rao: IGNITE → NEPS', 'Ravi: IGNITE → NEPS', 'Ravi: IGNITE → Nalanda', 'Left: IGNITE → Nalanda', // Ravi moved on 20 December
         `Twin: ${none} (many)`, `Nobody: ${none} (none)`, `Zoya: ${none} (class)`, `Shivam: ${none} (many)`,
         'Om: IGNITE → NEPS', `Om Prakash: ${none} (both)`, 'Kabir: IGNITE → NEPS', 'Kabir: IGNITE → Nalanda',
-        'Neha: IGNITE → Nalanda', 'Neha Sen: IGNITE → NEPS', 'Ashish Rai: IGNITE → NEPS', 'Ravi: IGNITE → NEPS'
+        // The student list decides, so correcting a student's group there also moves these; a close name in another group is someone else
+        'Neha: Nerd Tutors Nalanda', 'Neha Sen: IGNITE → NEPS', 'Ashish Rai: Nerd Tutors', 'Ravi: IGNITE → NEPS'
     ]);
     assert.deepEqual(now.slice(0, 4).map(r => r.testGroup), ['Nerd Tutors', 'Nerd Tutors Nalanda', 'Both', 'Both']);
     const once = JSON.stringify(now);

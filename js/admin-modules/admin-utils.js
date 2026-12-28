@@ -34,7 +34,7 @@ export function switchTab(tabName) {
         loadTestSessionsForManagement();
     } else if (tabName === 'students') {
         // Loaded only when the tab is opened, so a problem there never affects the other tabs
-        import('./student-list-manager.js?v=2').then(m => m.openStudentList())
+        import('./student-list-manager.js?v=3').then(m => m.openStudentList())
             .catch(err => showToast('The student list could not open: ' + err.message, 'error'));
     } else if (tabName === 'backup') {
         import('./backup-manager.js?v=3').then(m => m.openBackup())

@@ -14,8 +14,8 @@
 import { formatExamName } from './student-progress-chart.js';
 import { buildQuestionIndex, resolveQuestionTopic, naturalQuestionSort, escapeHtml } from './matrix-manager.js?v=283';
 import { toTime, studentKey, resultPct, resultMarks, resultTime, testTypeOf, testKeyOf, latestAttempts, bandOf, isWeak, WEAK_BELOW, BAND_LABEL } from './analysis-rules.js?v=1';
-import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups, NOT_LISTED } from './group-utils.js?v=3';
-import { groupLabel } from './student-list.js?v=2';
+import { inGroup, splitGroup, wholeInstitute, expectedTests, dueGroup, testGroups, NOT_LISTED } from './group-utils.js?v=4';
+import { groupLabel } from './student-list.js?v=3';
 
 const ui = {
     charts: {},

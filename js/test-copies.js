@@ -3,8 +3,8 @@
  * are in now. It only reads; nothing here changes a test or a result.
  * No Firebase and no page code here, so everything is tested by tests/test-copies.mjs.
  */
-import { BUILT_IN_GROUPS, collectGroups, groupOfResult, isSpecificGroup, normalizeGroup, testGroupLabels } from './group-utils.js?v=3';
-import { groupLabel, matchStudent } from './student-list.js?v=2';
+import { BUILT_IN_GROUPS, collectGroups, groupOfResult, isSpecificGroup, normalizeGroup, testGroupLabels } from './group-utils.js?v=4';
+import { groupLabel, matchStudent } from './student-list.js?v=3';
 import { studentKey, toTime } from './analysis-rules.js?v=1';
 
 export const NEARLY_SAME = 90;  // % of the wording two papers share to be called the same paper
