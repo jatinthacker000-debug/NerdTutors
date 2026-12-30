@@ -60,8 +60,8 @@ import { getNerdAuthHeaders, apiUrl } from '../client-auth.js';
 import { buildReportHtml, buildClassSummaryHtml, getReportCss, buildPrintableDocument, normQ } from '../report-card/report-builder.js?v=14';
 import { openWarningReview, warningCount } from './warning-review.js?v=10';
 import { ALL_GROUPS, LIST_GROUP_VALUE, collectGroups, fillGroupSelect, wireNewGroupInput, readGroupChoice, groupOfResult, groupFieldsForTest, testGroups, testGroupLabels } from '../group-utils.js?v=4';
-import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=2';
-import { loadStudents } from '../student-store.js?v=2';
+import { createGroupPicker, groupsShort, openGroupsDialog, renderResultsGroupPanel, renameFields } from './test-groups.js?v=3';
+import { loadStudents } from '../student-store.js?v=3';
 
 export async function createTestSession() {
     const btn = document.getElementById('btnCreateSession');
@@ -164,6 +164,15 @@ function syncSessionGroupPicker() {
     box.hidden = sel.value !== LIST_GROUP_VALUE;
     if (!box.hidden) sessionGroupPicker.show({ students: studentsForGroups || [], cls: document.getElementById('sessionClass')?.value });
 }
+
+// Students were added, moved or removed in the Students tab: show the groups as they are now
+window.addEventListener('students-loaded', (e) => {
+    if (!sessionGroupPicker) return; // the form is not filled yet: it reads the list itself
+    const had = Boolean(studentsForGroups?.length);
+    studentsForGroups = e.detail.length ? e.detail : null;
+    if (had && studentsForGroups) syncSessionGroupPicker(); // keeps what is already chosen in the form
+    else refreshGroupPickers();
+});
 
 /** Fill the Group dropdowns of the "make a test" and "edit test" forms. */
 export function refreshGroupPickers() {

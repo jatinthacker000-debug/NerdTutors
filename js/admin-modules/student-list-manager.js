@@ -13,7 +13,7 @@ import {
     STUDENT_CLASSES, readStudentRows, planImport, newStudentKey, studentRecord, movedStudent,
     groupTree, groupKey, groupLabel, sameSpelling, sameNameStudent
 } from '../student-list.js?v=3';
-import { readStudents, studentListRef } from '../student-store.js?v=2';
+import { readStudents, studentListRef } from '../student-store.js?v=3';
 
 const NEW_GROUP = '__new__';
 const esc = (v) => escapeHtml(String(v ?? ''));

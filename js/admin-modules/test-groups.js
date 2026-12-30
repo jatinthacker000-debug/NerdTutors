@@ -12,7 +12,7 @@ import { showToast, escapeHtml } from './admin-utils.js';
 import { groupTree, groupKey, groupLabel, matchStudent, studentResultFields } from '../student-list.js?v=3';
 import { groupFieldsForTest, groupOfResult, testGroups, testGroupLabels, dueGroup, ALL_GROUPS } from '../group-utils.js?v=4';
 import { latestAttempts, studentKey, toTime } from '../analysis-rules.js?v=1';
-import { loadStudents } from '../student-store.js?v=2';
+import { loadStudents } from '../student-store.js?v=3';
 
 const esc = (v) => escapeHtml(String(v ?? ''));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -55,6 +55,8 @@ export function createGroupPicker(box) {
             const shown = ofClass.length ? ofClass : active;
             const have = new Set(shown.map(groupKey));
             const extra = [...picked.values()].filter(g => !have.has(groupKey(g))).map(g => ({ ...g, extra: true }));
+            const other = ofClass.length ? active.filter(s => !have.has(groupKey(s)) && !picked.has(groupKey(s))) : [];
+            const hidden = [...new Map(other.map(s => [groupKey(s), `${groupLabel(s)} (${s.class})`])).values()].sort();
             const n = new Map();
             shown.forEach(s => n.set(groupKey(s), (n.get(groupKey(s)) || 0) + 1));
             box.innerHTML = groupTree([...shown, ...extra]).map(i => {
@@ -65,7 +67,7 @@ export function createGroupPicker(box) {
                 const subs = i.subs.map(line);
                 if (subs.length === 1 && subs[0].name === i.name) return `<div class="tg-inst">${subs[0].html(`<b>${esc(i.name)}</b>`)}</div>`;
                 return `<div class="tg-inst"><label><input type="checkbox" data-inst="1"> <b>${esc(i.name)}</b></label><div class="tg-subs">${subs.map(s => s.html(esc(s.name))).join('')}</div></div>`;
-            }).join('') + `<p class="sl-note tg-sum" role="status"></p>${cls && !ofClass.length ? `<p class="sl-note">No student is in ${esc(cls)} yet, so all groups are shown.</p>` : ''}`;
+            }).join('') + `<p class="sl-note tg-sum" role="status"></p>${cls && !ofClass.length ? `<p class="sl-note">No student is in ${esc(cls)} yet, so all groups are shown.</p>` : ''}${hidden.length ? `<p class="sl-note">Not shown, because their class is different: ${hidden.map(esc).join(', ')}. You can change a class in the Students tab.</p>` : ''}`;
             sync();
         }
     };

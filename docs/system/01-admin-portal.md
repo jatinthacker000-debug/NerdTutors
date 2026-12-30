@@ -184,6 +184,7 @@ graph TD
 * Two active students with the same name are shown in a warning, because analysis goes by name.
 
 ### G3. One test for many groups (`js/admin-modules/test-groups.js`)
+* The tick list shows the groups of the test's class (students without a class count for both), and names the groups left out because of their class. `readStudents()` sends a `students-loaded` event, so students added or moved in the Students tab show in the form without a page refresh.
 * **Making a test:** `#sessionBatch` offers "Tick groups from my student list" when the list can be read; `#sessionGroupPicker` is the tick list. The older choices (Both, one group, a new name) still work.
 * **Existing test:** the 👥 Groups button in the test list (`window.editSessionGroups`) opens the same tick list and writes only the group fields. `#editSessionForm` leaves ticked groups alone.
 * **Bundle Evaluation:** each paper's name is looked up in the student list (`matchStudent`). A sure match is saved in the student's own group; a close or shared name is asked; an unknown name is saved without a group.

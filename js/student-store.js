@@ -17,6 +17,8 @@ export async function readStudents() {
         .map(([key, s]) => ({ key, ...studentRecord(s) }))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
     cached = Promise.resolve(students);
+    // Open forms on this page show the new list at once (session-manager.js: groups of a test)
+    window.dispatchEvent(new CustomEvent('students-loaded', { detail: students }));
     return students;
 }
 

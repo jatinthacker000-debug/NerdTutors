@@ -24,9 +24,9 @@ import {
 } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
 import { showToast, escapeHtml } from './admin-utils.js';
 import { testGroups } from '../group-utils.js?v=4';
-import { groupsShort, renameFields } from './test-groups.js?v=2';
+import { groupsShort, renameFields } from './test-groups.js?v=3';
 import { groupKey, groupLabel, matchStudent, studentResultFields } from '../student-list.js?v=3';
-import { loadStudents } from '../student-store.js?v=2';
+import { loadStudents } from '../student-store.js?v=3';
 
 let bundleSessionsList = [];
 let selectedBundleSession = null;

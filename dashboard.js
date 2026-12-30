@@ -24,7 +24,7 @@ import { renderTeacherInsights } from './js/teacher-insights.js?v=38';
 import { renderWeaknessReport } from './js/weakness-report.js?v=15';
 import { apiUrl, getNerdAuthHeaders } from './js/client-auth.js';
 import { ALL_GROUPS, collectGroups, fillGroupSelect, inGroup, placeResults } from './js/group-utils.js?v=4';
-import { loadStudents } from './js/student-store.js?v=2';
+import { loadStudents } from './js/student-store.js?v=3';
 import { studentKey as nameKey, resultPct, resultMarks, overallPct as overallPct_, latestAttempts, bandOf, BAND_LABEL, BAND_COLOR, WEAK_BELOW, STRONG_FROM } from './js/analysis-rules.js?v=1';
 import { initStudentProgressChart, loadRealDataIntoProgressChart, formatExamName } from './js/student-progress-chart.js?v=264';
 
